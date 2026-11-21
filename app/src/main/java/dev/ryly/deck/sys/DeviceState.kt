@@ -1,0 +1,247 @@
+package dev.ryly.deck.sys
+
+import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.KeyEvent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+data class Battery(val level: Int = 0, val charging: Boolean = false, val plugged: Boolean = false)
+
+enum class NetType { NONE, WIFI, ETHERNET, OTHER }
+data class Net(val type: NetType = NetType.NONE, val level: Int = 0)
+
+/**
+ * Live device state (brightness, volume, battery, network, radios) plus setters.
+ * Call [start] in onStart and [stop] in onStop.
+ */
+class DeviceState(private val context: Context) {
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val wifi = context.getSystemService(WifiManager::class.java)
+    private val bt: BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val notif = context.getSystemService(NotificationManager::class.java)
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val _brightness = MutableStateFlow(readBrightness())
+    val brightness: StateFlow<Float> = _brightness
+
+    private val _volume = MutableStateFlow(readVolume())
+    val volume: StateFlow<Float> = _volume
+
+    private val _battery = MutableStateFlow(Battery())
+    val battery: StateFlow<Battery> = _battery
+
+    private val _net = MutableStateFlow(Net())
+    val net: StateFlow<Net> = _net
+
+    private val _wifiOn = MutableStateFlow(false)
+    val wifiOn: StateFlow<Boolean> = _wifiOn
+
+    private val _btOn = MutableStateFlow(false)
+    val btOn: StateFlow<Boolean> = _btOn
+
+    /** A Bluetooth device (headset, controller...) is connected. */
+    private val _btConnected = MutableStateFlow(false)
+    val btConnected: StateFlow<Boolean> = _btConnected
+    private val aclDevices = HashSet<String>()
+
+    private val _dnd = MutableStateFlow(false)
+    val dnd: StateFlow<Boolean> = _dnd
+
+    private val _playing = MutableStateFlow(false)
+    val playing: StateFlow<Boolean> = _playing
+
+    private val brightnessObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) { _brightness.value = readBrightness() }
+    }
+
+    private val netCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            _net.value = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Net(NetType.ETHERNET, 4)
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Net(NetType.WIFI, rssiLevel(caps.signalStrength))
+                else -> Net(NetType.OTHER, 4)
+            }
+        }
+        override fun onLost(network: Network) { _net.value = Net() }
+    }
+
+    private val receiver = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION")
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
+                    val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                    val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
+                    val docked = isDocked()
+                    _battery.value = Battery(
+                        level = level * 100 / scale,
+                        charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
+                        plugged = docked || i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
+                    )
+                }
+                VOLUME_CHANGED -> _volume.value = readVolume()
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> _wifiOn.value = wifi.isWifiEnabled
+                BluetoothAdapter.ACTION_STATE_CHANGED -> { _btOn.value = bt?.isEnabled == true; refreshBt() }
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> _dnd.value = readDnd()
+                BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val dev = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    val addr = runCatching { dev?.address }.getOrNull()
+                    if (addr != null) {
+                        if (i.action == BluetoothDevice.ACTION_ACL_CONNECTED) aclDevices += addr else aclDevices -= addr
+                    }
+                    refreshBt()
+                }
+            }
+        }
+    }
+
+    private val poll = object : Runnable {
+        override fun run() {
+            _playing.value = audio.isMusicActive
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    fun start() {
+        context.contentResolver.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, brightnessObserver,
+        )
+        context.registerReceiver(
+            receiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(VOLUME_CHANGED)
+                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            },
+            // Android 13 drops sticky system broadcasts for NOT_EXPORTED receivers.
+            Context.RECEIVER_EXPORTED,
+        )
+        runCatching { connectivity.registerDefaultNetworkCallback(netCallback) }
+        _brightness.value = readBrightness()
+        _volume.value = readVolume()
+        _wifiOn.value = wifi.isWifiEnabled
+        _btOn.value = bt?.isEnabled == true
+        _dnd.value = readDnd()
+        refreshBt()
+        handler.post(poll)
+    }
+
+    fun stop() {
+        context.contentResolver.unregisterContentObserver(brightnessObserver)
+        runCatching { context.unregisterReceiver(receiver) }
+        runCatching { connectivity.unregisterNetworkCallback(netCallback) }
+        handler.removeCallbacks(poll)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun refreshBt() {
+        val adapter = bt ?: return
+        if (!adapter.isEnabled) { aclDevices.clear(); _btConnected.value = false; return }
+        // Profiles: HEADSET=1, A2DP=2, HID_HOST=4, LE_AUDIO=22. Needs BLUETOOTH_CONNECT (granted via root).
+        val profile = runCatching {
+            listOf(1, 2, 4, 22).any { adapter.getProfileConnectionState(it) == BluetoothAdapter.STATE_CONNECTED }
+        }.getOrDefault(false)
+        _btConnected.value = profile || aclDevices.isNotEmpty()
+    }
+
+    private fun rssiLevel(rssi: Int) = when {
+        rssi == NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED -> 3
+        rssi >= -55 -> 4
+        rssi >= -67 -> 3
+        rssi >= -78 -> 2
+        else -> 1
+    }
+
+    private fun readDnd() = notif.currentInterruptionFilter.let {
+        it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+    }
+
+    // Brightness: the slider is perceptual (0..1), the setting is linear 1..255.
+    private fun readBrightness(): Float {
+        val raw = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+        return sqrt(raw / 255f).coerceIn(0f, 1f)
+    }
+
+    fun setBrightness(value: Float) {
+        val v = value.coerceIn(0f, 1f)
+        _brightness.value = v
+        if (!Settings.System.canWrite(context)) return
+        val cr = context.contentResolver
+        Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+        Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, (v * v * 255).roundToInt().coerceIn(1, 255))
+    }
+
+    /** Number of media volume steps (the slider's "absolute" scale). */
+    val maxVolume: Int get() = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    private fun readVolume(): Float {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
+    }
+
+    fun setVolume(value: Float) {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val step = (value.coerceIn(0f, 1f) * max).roundToInt()
+        _volume.value = value.coerceIn(0f, 1f)
+        if (step != audio.getStreamVolume(AudioManager.STREAM_MUSIC)) {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0)
+        }
+    }
+
+    /** Sends a media key to whichever app owns the active media session. */
+    fun mediaKey(code: Int) {
+        val t = SystemClock.uptimeMillis()
+        audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
+        audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
+        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) handler.postDelayed({ _playing.value = audio.isMusicActive }, 400)
+    }
+
+    // Radio toggles go through root; the state flows update from the system broadcasts.
+    suspend fun setWifi(on: Boolean) { _wifiOn.value = on; Root.run("svc wifi ${if (on) "enable" else "disable"}") }
+    suspend fun setBluetooth(on: Boolean) { _btOn.value = on; Root.run("svc bluetooth ${if (on) "enable" else "disable"}") }
+    suspend fun setDnd(on: Boolean) { _dnd.value = on; Root.run("cmd notification set_dnd ${if (on) "on" else "off"}") }
+
+    companion object {
+        private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private val USB_PRESENT = File("/sys/class/power_supply/usb/present")
+
+        /**
+         * Docked = VBUS present on the USB-C port. The charge limiter suspends USB
+         * input when draining, which makes Android report "unplugged", so the
+         * power_supply node is the reliable signal. Falls back to Android's view.
+         */
+        fun isDocked(context: Context? = null): Boolean {
+            runCatching { return USB_PRESENT.readText().trim() == "1" }
+            val i = context?.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            return (i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        }
+    }
+}

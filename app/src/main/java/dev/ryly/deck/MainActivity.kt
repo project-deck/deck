@@ -1,0 +1,253 @@
+package dev.ryly.deck
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.runtime.snapshotFlow
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import dev.ryly.deck.sys.DeviceState
+import dev.ryly.deck.ui.App
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModels()
+
+    private var lastInput = SystemClock.uptimeMillis()
+    private var swallowTouch = false
+    private var swallowKey = -1
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        hideSystemBars()
+
+        // A home screen never finishes on back; Compose BackHandlers take priority over this.
+        onBackPressedDispatcher.addCallback(this) {}
+
+        setContent { App(vm) }
+
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { watchDock() } }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { watchIdle() } }
+        lifecycleScope.launch {
+            snapshotFlow {
+                val st = vm.settings
+                listOf(vm.screen, vm.idle, st.dimFactor, st.deckBrightnessOn, st.deckBrightness)
+            }.collect { applyWindow() }
+        }
+        // System brightness is a StateFlow, not snapshot state; dimming is relative to it.
+        lifecycleScope.launch {
+            vm.device.brightness.collect { if (vm.idle == Idle.DIM) applyWindow() }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.device.start()
+    }
+
+    override fun onStop() {
+        vm.device.stop()
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideSystemBars()
+        lastInput = SystemClock.uptimeMillis()
+        vm.idle = Idle.AWAKE
+        vm.refreshApps()
+        vm.refocusHome()
+        if (vm.settings.autoHome && vm.screen == Screen.DECK && !DeviceState.isDocked(this)) vm.goHome()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Home button pressed while we're already the home task.
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) vm.goHome()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    /** Polls the USB presence node (cheap sysfs read) and reacts to edges only. */
+    private suspend fun watchDock() {
+        var stable = DeviceState.isDocked(this)
+        var candidate = stable
+        var count = 0
+        while (true) {
+            delay(500)
+            val now = DeviceState.isDocked(this)
+            if (now == candidate) count++ else { candidate = now; count = 1 }
+            if (count >= 2 && now != stable) {
+                stable = now
+                onDockChanged(now)
+            }
+        }
+    }
+
+    private fun onDockChanged(docked: Boolean) {
+        wake()
+        if (docked) {
+            // Only from the plain launcher; never yank the user out of a menu.
+            if (vm.settings.autoDeck && vm.screen == Screen.LAUNCHER && !vm.allApps && vm.panel == null && !vm.settingsOpen) vm.openDeck()
+        } else if (vm.settings.autoHome && vm.screen == Screen.DECK) {
+            vm.goHome()
+        }
+    }
+
+    private suspend fun watchIdle() {
+        while (true) {
+            delay(1000)
+            val s = vm.settings
+            if (vm.screen != Screen.DECK || vm.editing || vm.panel != null || vm.settingsOpen || vm.idle == Idle.OFF) continue
+            val idleMs = SystemClock.uptimeMillis() - lastInput
+            vm.idle = when {
+                s.offAfterMin > 0 && idleMs >= s.offAfterMin * 60_000L -> Idle.OFF
+                s.dimAfterSec > 0 && idleMs >= s.dimAfterSec * 1000L -> Idle.DIM
+                else -> Idle.AWAKE
+            }
+        }
+    }
+
+    private fun wake() {
+        lastInput = SystemClock.uptimeMillis()
+        vm.idle = Idle.AWAKE
+    }
+
+    private fun applyWindow() {
+        val deck = vm.screen == Screen.DECK
+        if (deck) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        // Perceptual 0..1; the backlight is linear, so square it (same curve as DeviceState).
+        val s = vm.settings
+        val base = if (deck && s.deckBrightnessOn) s.deckBrightness else vm.device.brightness.value
+        fun linear(v: Float) = (v * v).coerceIn(0.002f, 1f)
+        window.attributes = window.attributes.apply {
+            screenBrightness = when {
+                vm.idle == Idle.OFF -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
+                vm.idle == Idle.DIM -> linear(base * s.dimFactor)
+                deck && s.deckBrightnessOn -> linear(base)
+                else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+        }
+    }
+
+    // --- input --------------------------------------------------------------
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            lastInput = SystemClock.uptimeMillis()
+            // The tap that wakes a dimmed/black deck shouldn't also press a button.
+            if (vm.idle != Idle.AWAKE) { wake(); swallowTouch = true }
+        }
+        if (swallowTouch) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) swallowTouch = false
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // The bare deck ignores the gamepad except B (back) and Home; the buttons are reserved
+        // for shortcuts. Menus opened over it (settings, panels) still take the gamepad.
+        if (vm.screen == Screen.DECK && vm.panel == null && !vm.settingsOpen && isPadKey(event.keyCode)) return true
+        lastInput = SystemClock.uptimeMillis()
+        if (event.action == KeyEvent.ACTION_DOWN && vm.idle != Idle.AWAKE) {
+            wake(); swallowKey = event.keyCode; return true
+        }
+        if (event.keyCode == swallowKey) {
+            if (event.action == KeyEvent.ACTION_UP) swallowKey = -1
+            return true
+        }
+
+        // Holding A fires repeated key-downs. Compose's key long-press uses a timer, not these, and
+        // if a long-press opens a menu the repeats would land on its first item, so the release
+        // would select it. Drop them.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && event.keyCode in CONFIRM_KEYS) return true
+
+        val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A -> return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_DPAD_CENTER))
+            KeyEvent.KEYCODE_BUTTON_B -> return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_BACK))
+            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y ->
+                return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_MENU))
+            KeyEvent.KEYCODE_BUTTON_L1 -> { if (down) shoulder(-1); return true }
+            KeyEvent.KEYCODE_BUTTON_R1 -> { if (down) shoulder(+1); return true }
+            // The deck is touch-only; Start does nothing there.
+            KeyEvent.KEYCODE_BUTTON_START -> return true
+            KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                if (down) { if (vm.screen == Screen.DECK) vm.goHome() else vm.openDeck() }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** Deck pages sit to the right of the launcher: R1 moves right, L1 moves left. */
+    private fun shoulder(dir: Int) {
+        if (vm.panel != null) return
+        if (vm.settingsOpen) {
+            val all = SettingsSection.entries
+            vm.settingsSection = all[(vm.settingsSection.ordinal + dir).coerceIn(0, all.lastIndex)]
+            return
+        }
+        if (vm.allApps) { vm.allAppsTab = if (dir > 0) 1 else 0; return }
+        when (vm.screen) {
+            Screen.LAUNCHER -> if (dir > 0) vm.openDeck()
+            Screen.DECK -> {
+                val next = vm.deckPage + dir
+                when {
+                    next < 0 -> vm.goHome()
+                    next < vm.layout.pages -> vm.deckPage = next
+                }
+            }
+        }
+    }
+
+    /** Gamepad buttons and the d-pad (including stick-generated d-pad keys), minus B and Home. */
+    private fun isPadKey(code: Int) = when (code) {
+        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_MODE -> false
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP_LEFT, KeyEvent.KEYCODE_DPAD_UP_RIGHT,
+        KeyEvent.KEYCODE_DPAD_DOWN_LEFT, KeyEvent.KEYCODE_DPAD_DOWN_RIGHT,
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MENU -> true
+        else -> KeyEvent.isGamepadButton(code)
+    }
+
+    private companion object {
+        val CONFIRM_KEYS = setOf(
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_MENU,
+        )
+    }
+
+    private fun remap(e: KeyEvent, code: Int) = KeyEvent(
+        e.downTime, e.eventTime, e.action, code, e.repeatCount, e.metaState,
+        e.deviceId, e.scanCode, e.flags, e.source,
+    )
+}

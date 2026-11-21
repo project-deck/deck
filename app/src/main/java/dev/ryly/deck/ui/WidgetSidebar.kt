@@ -1,0 +1,327 @@
+package dev.ryly.deck.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import dev.ryly.deck.data.Kind
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.ryly.deck.MainViewModel
+import dev.ryly.deck.Panel
+import dev.ryly.deck.R
+import dev.ryly.deck.data.CLEAR
+import dev.ryly.deck.data.COLOR_PRESETS
+import dev.ryly.deck.data.GLYPHS
+import dev.ryly.deck.data.ROLE_COLORS
+import dev.ryly.deck.data.SHAPE_COUNT
+import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.WidgetType
+
+/**
+ * Side panel for customizing one widget; edits apply live to the widget on the grid.
+ * Swipe it toward its screen edge to close it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
+    val w = vm.layout.widgets.find { it.id == initial.id } ?: initial
+    val c = MaterialTheme.colorScheme
+    fun set(n: Widget) = vm.updateWidget(n)
+
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissPx = with(density) { 110.dp.toPx() }
+    val drag = remember(w.id) { Animatable(0f) }
+    // Only toward the edge it came from.
+    fun clamp(x: Float) = if (left) x.coerceAtMost(0f) else x.coerceAtLeast(0f)
+    val outward = if (left) -1f else 1f
+    val shape = RoundedCornerShape(32.dp)
+
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .width(400.dp)
+            .padding(16.dp)
+            .offset { IntOffset(drag.value.roundToInt(), 0) }
+            .draggable(
+                rememberDraggableState { dx -> scope.launch { drag.snapTo(clamp(drag.value + dx)) } },
+                Orientation.Horizontal,
+                onDragStopped = { velocity ->
+                    if (drag.value * outward > dismissPx || velocity * outward > 1200f) {
+                        vm.editingWidget = null
+                    } else {
+                        drag.animateTo(0f)
+                    }
+                },
+            )
+            .dropShadow(shape, Shadow(radius = 28.dp, color = Color.Black.copy(alpha = 0.7f), spread = 2.dp))
+            .pointerInput(Unit) { detectTapGestures { } }, // keep taps from reaching the grid
+    ) {
+        Surface(Modifier.fillMaxSize(), shape = shape, color = c.surfaceContainer) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).background(c.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) { Ico(w.type.icon, tint = c.onSecondaryContainer) }
+                    Spacer(Modifier.width(14.dp))
+                    Text(w.type.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    IconButton({ vm.editingWidget = null }, IconButtonDefaults.shapes()) { Ico(R.drawable.ic_close) }
+                }
+
+                if (w.type == WidgetType.TEXT) {
+                    Field("Text") {
+                        OutlinedTextField(
+                            value = w.label,
+                            onValueChange = { set(w.copy(label = it.take(40))) },
+                            placeholder = { Text(w.type.title) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Field("Size") {
+                        Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") {
+                            set(w.withOpt("size", if (it == "m") null else it))
+                        }
+                    }
+                    Field("Align") {
+                        Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") {
+                            set(w.withOpt("align", if (it) "center" else null))
+                        }
+                    }
+                }
+                if (w.type.hasIcon) {
+                    Column {
+                        // The Icon widget is its icon, so it can't be switched off.
+                        if (w.type != WidgetType.ICON) SwitchLine("Icon", w.showIcon) { set(w.withShowIcon(it)) }
+                        AnimatedVisibility(w.showIcon || w.type == WidgetType.ICON) {
+                            val glyph = w.opt("glyph")?.takeIf { it in GLYPHS }
+                            Box(Modifier.padding(top = if (w.type == WidgetType.ICON) 0.dp else 10.dp)) {
+                                PickerButton(
+                                    title = glyph?.let { glyphName(it) } ?: "Default",
+                                    isDefault = glyph == null,
+                                    onClick = { vm.panel = Panel.PickIcon(w.id) },
+                                    onReset = { set(w.withOpt("glyph", null)) },
+                                ) {
+                                    val app = if (w.type == WidgetType.APP) widgetApp(vm, w) else null
+                                    when {
+                                        glyph != null -> Ico(GLYPHS.getValue(glyph), tint = c.onSurface)
+                                        app != null -> Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
+                                        else -> Ico(defaultGlyph(w), tint = c.onSurface)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (w.type.isSlider) {
+                    SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
+                    Field("Value") {
+                        Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) {
+                            set(w.withOpt("fmt", if (it) "abs" else null))
+                        }
+                    }
+                }
+                if (w.type.hasLabel) {
+                    Column {
+                        SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
+                        AnimatedVisibility(w.showLabel) {
+                            OutlinedTextField(
+                                value = w.label,
+                                onValueChange = { set(w.copy(label = it.take(24))) },
+                                placeholder = { Text(w.type.title) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            )
+                        }
+                    }
+                }
+
+                Field("Color") {
+                    if (w.type.toned) {
+                        Choice(listOf(true to "Bright", false to "Dim"), w.bright) {
+                            set(w.withOpt("tone", if (it) "bright" else null))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
+                            val ac = widgetColors(key)
+                            // Preview exactly what the widget will show.
+                            val dim = w.type.toned && !w.bright
+                            val bg = if (dim) ac.container else ac.fill
+                            val fg = if (dim) ac.onContainer else ac.onFill
+                            if (key == CLEAR) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Swatch(bg, key == w.color, c.onSurface, size = 40.dp) { set(w.copy(color = key)) }
+                                    if (key != w.color) Ico(R.drawable.ic_g_format_color_reset, tint = c.onSurfaceVariant, size = 20.dp)
+                                }
+                            } else {
+                                Swatch(bg, key == w.color, fg, size = 40.dp, dot = dim) { set(w.copy(color = key)) }
+                            }
+                        }
+                    }
+                }
+
+                if (w.type.hasShape) {
+                    val toggle = w.type.kind == Kind.TOGGLE
+                    Field(if (toggle) "Shape when off" else "Shape") {
+                        // Without its own pick, the on-shape follows this one.
+                        ShapePicker(w.shape, widgetColors(w.color).container) { set(w.copy(shape = it)) }
+                    }
+                    if (toggle) {
+                        Field("Shape when on") {
+                            ShapePicker(w.shapeOn, widgetColors(w.color).fill) {
+                                set(w.withOpt("shapeOn", if (it == w.shape) null else "$it"))
+                            }
+                        }
+                    }
+                }
+
+                when (w.type) {
+                    WidgetType.POWER -> Field("Action") {
+                        Choice(
+                            listOf("off" to "Power off", "restart" to "Restart", "sleep" to "Sleep"),
+                            w.opt("action") ?: "off",
+                        ) { set(w.withOpt("action", it)) }
+                    }
+                    WidgetType.CLOCK -> SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
+                    WidgetType.BATTERY -> {
+                        Field("Fill direction") {
+                            Choice(
+                                listOf("up" to "Up", "down" to "Down", "right" to "Right", "left" to "Left"),
+                                w.opt("dir") ?: "up",
+                            ) { set(w.withOpt("dir", if (it == "up") null else it)) }
+                        }
+                        Field("Fill edge") {
+                            Choice(listOf(false to "Flat", true to "Wave"), w.opt("wave") == "1") {
+                                set(w.withOpt("wave", if (it) "1" else null))
+                            }
+                        }
+                    }
+                    WidgetType.APP -> Field("App") {
+                        val app = widgetApp(vm, w)
+                        PickerButton(
+                            title = app?.label ?: "Choose app",
+                            isDefault = false,
+                            onClick = { vm.panel = Panel.PickApp(w.id) },
+                        ) {
+                            if (app != null) Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
+                            else Ico(R.drawable.ic_add, tint = c.onSurface)
+                        }
+                    }
+                    else -> {}
+                }
+
+                FilledTonalButton(
+                    { vm.removeWidget(w.id) },
+                    ButtonDefaults.shapes(),
+                    Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer),
+                ) {
+                    Ico(R.drawable.ic_delete, size = 20.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Remove")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShapePicker(selected: Int, fill: Color, onPick: (Int) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        repeat(SHAPE_COUNT) { i ->
+            val sel = i == selected
+            val shape = widgetShape(i, preview = true)
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .ring(if (sel) 1f else 0f, focusBrush(), shape, gap = 3.dp)
+                    .clip(shape)
+                    .background(if (sel) fill else c.surfaceContainerHighest)
+                    .clickable { onPick(i) },
+            )
+        }
+    }
+}
+
+/** A titled on/off line; the whole row toggles. */
+@Composable
+private fun SwitchLine(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Switch(checked, null)
+    }
+}
+
+@Composable
+private fun Field(title: String, content: @Composable () -> Unit) {
+    Column {
+        Text(
+            title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+        content()
+    }
+}

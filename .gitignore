@@ -1,0 +1,46 @@
+# Build outputs & caches
+build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine & signing config
+local.properties
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# Device backups & dumps
+backups/
+*.img
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Logs & profiling
+*.log
+*.hprof
+
+# IDEs & editors
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
