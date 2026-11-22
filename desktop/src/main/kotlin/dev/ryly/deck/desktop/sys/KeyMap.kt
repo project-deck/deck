@@ -51,6 +51,7 @@ object KeyMap {
                 "menu" to 127, // KEY_COMPOSE: the PC "context menu" key (KEY_MENU 139 is a remote's menu)
                 "volumeup" to 115, "volumedown" to 114, "mute" to 113, "micmute" to 248, "playpause" to 164,
                 "nextsong" to 163, "previoussong" to 165, "stopcd" to 166,
+                "brightnessdown" to 224, "brightnessup" to 225,
             ),
         )
     }

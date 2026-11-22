@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -80,6 +82,7 @@ import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.CommandDto
 import dev.ryly.deck.protocol.DeckInfo
 import dev.ryly.deck.protocol.EditOp
+import dev.ryly.deck.protocol.KeyNames
 import dev.ryly.deck.protocol.LookDto
 import dev.ryly.deck.protocol.toDto
 import dev.ryly.deck.protocol.toLook
@@ -428,7 +431,7 @@ private fun KeysFields(w: Widget, set: (Widget) -> Unit) {
     }
 }
 
-/** Click, then press the shortcut. Modifiers alone don't finish it; Esc on its own cancels. */
+/** Click, then press the shortcut. Click outside to cancel, or use the search button to pick/type a combo. */
 @Composable
 fun KeyRecorder(combo: String?, onSet: (String) -> Unit) {
     val interaction = remember { MutableInteractionSource() }
@@ -437,41 +440,199 @@ fun KeyRecorder(combo: String?, onSet: (String) -> Unit) {
     val bg by animateColorAsState(if (focused) c.primaryContainer else c.surfaceContainerHigh)
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     var live by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    Box(
-        Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(20.dp)).background(bg)
-            .then(if (focused) Modifier.border(2.dp, c.primary, RoundedCornerShape(20.dp)) else Modifier)
-            .focusRequester(focus)
-            .onPreviewKeyEvent { e ->
-                if (!focused) return@onPreviewKeyEvent false
-                val mods = buildList { if (e.isCtrlPressed) add("ctrl"); if (e.isShiftPressed) add("shift"); if (e.isAltPressed) add("alt"); if (e.isMetaPressed) add("super") }
-                val name = keyName(e.key.nativeKeyCode)
-                if (e.type == KeyEventType.KeyDown) {
-                    if (name == null) { live = mods.joinToString("+").ifEmpty { null }; return@onPreviewKeyEvent true }
-                    if (name == "esc" && mods.isEmpty()) { live = null; focusManager.clearFocus(); return@onPreviewKeyEvent true }
-                    onSet((mods + name).joinToString("+"))
-                    live = null
-                    focusManager.clearFocus()
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(20.dp)).background(bg)
+                .then(if (focused) Modifier.border(2.dp, c.primary, RoundedCornerShape(20.dp)) else Modifier)
+                .focusRequester(focus)
+                .onPreviewKeyEvent { e ->
+                    if (!focused) return@onPreviewKeyEvent false
+                    val vk = e.key.nativeKeyCode
+                    val mod = modName(vk)
+                    val mods = buildList {
+                        if (e.isCtrlPressed || mod == "ctrl") add("ctrl")
+                        if (e.isShiftPressed || mod == "shift") add("shift")
+                        if (e.isAltPressed || mod == "alt") add("alt")
+                        if (e.isMetaPressed || mod == "super") add("super")
+                    }
+                    val name = keyName(vk)
+                    when (e.type) {
+                        KeyEventType.KeyDown -> {
+                            if (name == null) {
+                                live = mods.joinToString("+").ifEmpty { null }
+                            } else {
+                                onSet((mods + name).joinToString("+"))
+                                live = null
+                                focusManager.clearFocus()
+                            }
+                        }
+                        KeyEventType.KeyUp -> {
+                            live?.let {
+                                onSet(it)
+                                live = null
+                                focusManager.clearFocus()
+                            }
+                        }
+                    }
+                    true
                 }
-                true
-            }
-            .focusable(interactionSource = interaction)
-            .clickable(interaction, null) { focus.requestFocus() },
-        contentAlignment = Alignment.Center,
-    ) {
-        val shown = if (focused) live ?: "" else combo.orEmpty()
-        if (shown.isEmpty()) {
-            Ico(Res.drawable.ic_g_keyboard, tint = if (focused) c.onPrimaryContainer else c.onSurfaceVariant)
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                shown.split('+').forEach { k ->
-                    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(c.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        Text(k.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelLarge)
+                .focusable(interactionSource = interaction)
+                .clickable(interaction, null) { focus.requestFocus() },
+            contentAlignment = Alignment.Center,
+        ) {
+            val shown = if (focused) live ?: "" else combo.orEmpty()
+            if (shown.isEmpty()) {
+                Ico(Res.drawable.ic_g_keyboard, tint = if (focused) c.onPrimaryContainer else c.onSurfaceVariant)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    shown.split('+').forEach { k ->
+                        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(c.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(k.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
         }
+        Box(
+            Modifier.size(56.dp, 64.dp).clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
+                .clickable { live = null; focusManager.clearFocus(); picking = true },
+            contentAlignment = Alignment.Center,
+        ) { Ico(Res.drawable.ic_search, tint = c.onSurfaceVariant) }
     }
+    if (picking) {
+        KeyPicker(
+            current = combo,
+            onDismiss = { picking = false },
+            onPick = { onSet(it); picking = false },
+        )
+    }
+}
+
+private data class KeyEntry(
+    val combo: String,
+    val label: String = combo.replaceFirstChar { it.uppercase() },
+    val icon: org.jetbrains.compose.resources.DrawableResource? = null,
+)
+
+private val PRESET_KEYS: List<KeyEntry> = listOf(
+    // System & shell
+    KeyEntry("super", "Activities / Super"),
+    KeyEntry("super+a", "App grid"),
+    KeyEntry("super+l", "Lock screen"),
+    KeyEntry("super+d", "Show desktop"),
+    KeyEntry("super+v", "Notifications"),
+    KeyEntry("printscreen", "Screenshot"),
+    KeyEntry("esc", "Escape"),
+    // Workspaces
+    KeyEntry("ctrl+alt+left", "Previous workspace"),
+    KeyEntry("ctrl+alt+right", "Next workspace"),
+    KeyEntry("ctrl+alt+shift+left", "Move window to previous workspace"),
+    KeyEntry("ctrl+alt+shift+right", "Move window to next workspace"),
+    KeyEntry("super+pageup", "Workspace up"),
+    KeyEntry("super+pagedown", "Workspace down"),
+    KeyEntry("shift+super+pageup", "Move window workspace up"),
+    KeyEntry("shift+super+pagedown", "Move window workspace down"),
+    // Window management
+    KeyEntry("super+left", "Tile window left"),
+    KeyEntry("super+right", "Tile window right"),
+    KeyEntry("super+up", "Maximize window"),
+    KeyEntry("super+down", "Restore / unmaximize window"),
+    KeyEntry("super+h", "Minimize window"),
+    KeyEntry("alt+tab", "Switch window"),
+    KeyEntry("alt+f4", "Close window"),
+    KeyEntry("alt+f10", "Toggle maximize"),
+    KeyEntry("f11", "Fullscreen"),
+    // Media & brightness
+    KeyEntry("brightnessdown", "Brightness down", Res.drawable.ic_g_brightness_low),
+    KeyEntry("brightnessup", "Brightness up", Res.drawable.ic_brightness_high),
+    KeyEntry("volumedown", "Volume down", Res.drawable.ic_g_volume_down),
+    KeyEntry("volumeup", "Volume up", Res.drawable.ic_volume_up),
+    KeyEntry("mute", "Mute", Res.drawable.ic_volume_off),
+    KeyEntry("micmute", "Mute microphone", Res.drawable.ic_g_mic_off),
+    KeyEntry("previoussong", "Previous track", Res.drawable.ic_skip_previous),
+    KeyEntry("playpause", "Play / pause", Res.drawable.ic_play_arrow),
+    KeyEntry("nextsong", "Next track", Res.drawable.ic_skip_next),
+    KeyEntry("stopcd", "Stop media", Res.drawable.ic_g_stop),
+)
+
+private val PICKER_KEYS: List<KeyEntry> = buildList {
+    addAll(PRESET_KEYS)
+    val seen = PRESET_KEYS.mapTo(mutableSetOf()) { it.combo }
+    (KeyNames.MODIFIERS + KeyNames.KEYS).forEach { if (seen.add(it)) add(KeyEntry(it)) }
+}
+
+/** Searchable list of system shortcuts & all protocol keys, plus direct entry of any custom combo. */
+@Composable
+private fun KeyPicker(current: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val c = MaterialTheme.colorScheme
+    val normalized = remember(q) { KeyNames.normalize(q) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            OutlinedTextField(
+                q, { q = it.take(64) }, Modifier.fillMaxWidth(),
+                placeholder = { Text("Search or type combo") },
+                leadingIcon = { Ico(Res.drawable.ic_search) },
+                singleLine = true, shape = CircleShape,
+            )
+        },
+        text = {
+            val term = q.trim()
+            val list = PICKER_KEYS.filter {
+                term.isEmpty() || it.label.contains(term, ignoreCase = true) || it.combo.contains(term, ignoreCase = true)
+            }
+            LazyColumn(Modifier.width(440.dp).height(380.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(list, key = { it.combo }) { entry ->
+                    val active = current == entry.combo
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (active) c.primaryContainer else c.surfaceContainerHigh)
+                            .clickable { onPick(entry.combo) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        entry.icon?.let { icon ->
+                            Ico(icon, size = 20.dp, tint = if (active) c.onPrimaryContainer else c.onSurfaceVariant)
+                        }
+                        Text(
+                            entry.label,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (active) c.onPrimaryContainer else c.onSurface,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!entry.label.equals(entry.combo, ignoreCase = true)) {
+                            Text(
+                                entry.combo,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) c.onPrimaryContainer else c.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (normalized != null) {
+                    TextButton({ onPick(normalized) }) { Text("Use") }
+                }
+                TextButton(onDismiss) { Text("Close") }
+            }
+        },
+    )
+}
+
+private fun modName(vk: Int): String? = when (vk) {
+    KeyEvent.VK_CONTROL -> "ctrl"
+    KeyEvent.VK_SHIFT -> "shift"
+    KeyEvent.VK_ALT, KeyEvent.VK_ALT_GRAPH -> "alt"
+    KeyEvent.VK_META, KeyEvent.VK_WINDOWS -> "super"
+    else -> null
 }
 
 /** AWT key code -> protocol KeyNames name; null for modifiers and keys the deck can't send. */

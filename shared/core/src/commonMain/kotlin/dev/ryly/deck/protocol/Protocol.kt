@@ -329,6 +329,7 @@ object KeyNames {
                 "up", "down", "left", "right", "minus", "equal", "leftbrace", "rightbrace", "backslash", "semicolon",
                 "apostrophe", "grave", "comma", "dot", "slash", "capslock", "printscreen", "pause", "menu",
                 "volumeup", "volumedown", "mute", "micmute", "playpause", "nextsong", "previoussong", "stopcd",
+                "brightnessup", "brightnessdown",
             ),
         )
     }
