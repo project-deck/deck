@@ -50,7 +50,7 @@ app/src/main/java/dev/ryly/deck/
     Widgets.kt        widget rendering (shaped buttons, toggles, media, clock, battery)
     WidgetSidebar.kt  per-widget editor (label, color, shape, options)
     Panels.kt         modal panels: sliders, power, app options, add widget, page settings
-    SettingsScreen.kt settings: Appearance, Home, Deck, About
+    SettingsScreen.kt settings: Appearance, Home, Deck, Setup, About (+ Android shortcut)
     Components.kt     shared pieces: focus ring, menu item, BigSlider, AppIcon
     Theme.kt          dynamic color, seed presets, per-page themes and blending, container-color repair
 ```
@@ -78,7 +78,7 @@ Gamepad focus (everywhere except the deck):
 
 - **Home:** the most recent app is focused by default: on start, on Home, and on returning from an app. Under touch nothing can be focused, so the first d-pad press focuses it. Tapping an app tile on Home or in All apps selects it first (showing its focus ring and name); a second tap launches it.
 - **All apps:** the top-left app is focused when the screen opens and when the tab changes. Up from the grid's top row goes to the filter/sort header dropdowns; down from the header goes back to the grid. The d-pad never changes tabs (use L/R or tap a tab).
-- **Settings:** each setting is one row (label left, control right) and one focus stop with a focus ring. A toggles or cycles; left/right steps choices, sliders, steppers and the color row. The controls inside a row are touch-only. Focusing a section in the rail opens it.
+- **Settings:** each setting is one row (label left, control right) and one focus stop with a focus ring. Pressing Right from the sidebar focuses the first setting in the current section; pressing Left returns to the sidebar. For toggles/actions, A activates them; for adjustable controls (choices, sliders, steppers, color swatches), A enters edit mode on the control so Left/Right adjusts the value, and A or B exits back to row navigation. Touch operates controls directly. Focusing a section in the rail opens it (except the Android shortcut below About, which requires A/tap).
 
 On the deck, the first touch or B press after the screen dims only wakes it; it doesn't also press anything.
 

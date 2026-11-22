@@ -40,7 +40,7 @@ Test on the device with `dev` or `release` builds (`isDebuggable = false`); `deb
 - **State:** all of it lives in `MainViewModel` as Compose state. Settings are stored as JSON strings in SharedPreferences. When adding a setting, update both `SettingsStore.load` and `SettingsStore.save`.
 - **Root calls** go through `sys/Root.kt` and must be best effort: no crash and no blocking if `su` is denied.
 - **Touch on the deck is single-pointer** (`MainActivity.dispatchPrimaryOnly`). Extra fingers are dropped so they can't start a second drag or resize mid-gesture. Don't design deck gestures that need two fingers, and keep any new edit-mode gesture safe against a second pointer anyway.
-- **Gamepad:** key remapping is in `MainActivity.dispatchKeyEvent`. Held-A repeats are dropped deliberately (`CONFIRM_KEYS`). The bare deck ignores the gamepad except B and Home (`isPadKey`), because the buttons are reserved for shortcuts.
+- **Gamepad:** key remapping is in `MainActivity.dispatchKeyEvent`. Held-A repeats are dropped deliberately (`CONFIRM_KEYS`). The bare deck ignores the gamepad except B and Home (`isPadKey`), because the buttons are reserved for shortcuts. Don't hijack D-pad navigation directions (such as Left/Right) to directly edit values on a focused row—that breaks navigating between panes (e.g., returning to a sidebar). Require pressing A to enter/focus the control for editing, use Left/Right to adjust it, and A or B to exit back to row navigation.
 - **Charge script:** POSIX `sh`/mksh only. Keep the exit handler that restores normal charging, and keep the re-applying of values on every loop.
 
 ## Keep docs current

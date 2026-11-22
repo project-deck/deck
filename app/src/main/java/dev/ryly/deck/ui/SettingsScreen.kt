@@ -3,12 +3,18 @@ package dev.ryly.deck.ui
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +32,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +43,6 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -42,16 +50,31 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ripple
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,99 +84,219 @@ import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.data.ClockFormat
-import dev.ryly.deck.data.PALETTE_STYLES
-import dev.ryly.deck.data.ScreenOffMethod
-import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Look
+import dev.ryly.deck.data.PALETTE_STYLES
 import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
+import dev.ryly.deck.data.ScreenOffMethod
+import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.UI_SCALES
-import androidx.compose.foundation.border
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.graphics.luminance
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val SECTIONS = listOf(
     Triple(SettingsSection.APPEARANCE, R.drawable.ic_palette, "Appearance"),
     Triple(SettingsSection.HOME, R.drawable.ic_home, "Home"),
     Triple(SettingsSection.DECK, R.drawable.ic_dashboard, "Deck"),
-    Triple(SettingsSection.SYSTEM, R.drawable.ic_settings, "System"),
+    Triple(SettingsSection.SETUP, R.drawable.ic_tune, "Setup"),
     Triple(SettingsSection.ABOUT, R.drawable.ic_info, "About"),
 )
 
+/** Lets the first [SettingRow] in a section claim focus when moving Right from the sidebar. */
+private class FirstSettingSlot(val requester: FocusRequester) {
+    var claimed = false
+}
+
+private val LocalFirstSetting = compositionLocalOf<FirstSettingSlot?> { null }
+
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
-    BackHandler { vm.settingsOpen = false }
-    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(
-            Modifier.width(300.dp).fillMaxHeight().padding(start = 28.dp, top = 28.dp, end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 20.dp)) {
-                val back = remember { MutableInteractionSource() }
-                val backFocused by back.collectIsFocusedAsState()
-                IconButton(
-                    { vm.settingsOpen = false }, IconButtonDefaults.shapes(),
-                    Modifier.focusRing(backFocused, CircleShape, gap = 2.dp),
-                    interactionSource = back,
-                ) { Ico(R.drawable.ic_arrow_back) }
-                Spacer(Modifier.width(8.dp))
-                Text("Settings", style = MaterialTheme.typography.headlineSmall)
-            }
-            // Left from the content lands back on the selected section, not the nearest one.
-            Column(Modifier.focusRestorer().focusGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SECTIONS.forEach { (sec, icon, label) ->
-                    NavItem(icon, label, vm.settingsSection == sec, if (sec == vm.settingsSection) Modifier.focusRequester(autoFocus()) else Modifier) {
-                        vm.settingsSection = sec
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    BackHandler {
+        if (vm.hiddenAppsOpen) vm.hiddenAppsOpen = false else vm.settingsOpen = false
+    }
+
+    val railFocus = remember { FocusRequester() }
+    val sectionFirst = remember { SettingsSection.entries.associateWith { FocusRequester() } }
+    val sectionScrolls = remember { SettingsSection.entries.associateWith { androidx.compose.foundation.ScrollState(0) } }
+
+    fun focusSectionTop() {
+        val sec = vm.settingsSection
+        sectionScrolls[sec]?.let { sc -> scope.launch { sc.animateScrollTo(0) } }
+        sectionFirst[sec]?.let { r -> runCatching { r.requestFocus() } }
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        FocusLayer(blocked = vm.hiddenAppsOpen, Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.width(300.dp).fillMaxHeight().padding(start = 28.dp, top = 28.dp, end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 20.dp)) {
+                        val back = remember { MutableInteractionSource() }
+                        val backFocused by back.collectIsFocusedAsState()
+                        IconButton(
+                            { vm.settingsOpen = false }, IconButtonDefaults.shapes(),
+                            Modifier.focusRing(backFocused, CircleShape, gap = 2.dp),
+                            interactionSource = back,
+                        ) { Ico(R.drawable.ic_arrow_back) }
+                        Spacer(Modifier.width(8.dp))
+                        Text("Settings", style = MaterialTheme.typography.headlineSmall)
+                    }
+                    // Left from the content lands back on the selected section, not the nearest one.
+                    // Right from the sidebar always jumps to the first item of the current section.
+                    Column(
+                        Modifier
+                            .focusRequester(railFocus)
+                            .focusRestorer()
+                            .focusGroup(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SECTIONS.forEach { (sec, icon, label) ->
+                            NavItem(
+                                icon = icon,
+                                label = label,
+                                selected = vm.settingsSection == sec,
+                                modifier = (if (sec == vm.settingsSection) Modifier.focusRequester(autoFocus()) else Modifier)
+                                    .onKeyEvent {
+                                        if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                            focusSectionTop()
+                                            true
+                                        } else false
+                                    },
+                            ) { vm.settingsSection = sec }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        NavItem(
+                            icon = R.drawable.ic_android,
+                            label = "Android",
+                            selected = false,
+                            selectOnFocus = false,
+                            modifier = Modifier.onKeyEvent {
+                                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                    focusSectionTop()
+                                    true
+                                } else false
+                            },
+                        ) { runCatching { context.startActivity(AppRepository.SETTINGS) } }
+                    }
+                }
+                val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                AnimatedContent(
+                    vm.settingsSection,
+                    transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
+                    modifier = Modifier.weight(1f),
+                    label = "section",
+                ) { sec ->
+                    val slot = remember(sec) { FirstSettingSlot(sectionFirst.getValue(sec)) }
+                    val scroll = sectionScrolls.getValue(sec)
+                    CompositionLocalProvider(LocalFirstSetting provides slot) {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .focusProperties { left = railFocus }
+                                .focusGroup()
+                                .verticalScroll(scroll)
+                                .padding(start = 24.dp, end = 56.dp, top = 40.dp, bottom = 48.dp)
+                                .widthIn(max = 820.dp),
+                            verticalArrangement = Arrangement.spacedBy(28.dp),
+                        ) {
+                            when (sec) {
+                                SettingsSection.APPEARANCE -> AppearanceSection(vm)
+                                SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { vm.hiddenAppsOpen = true })
+                                SettingsSection.DECK -> DeckSection(vm)
+                                SettingsSection.SETUP -> SetupSection()
+                                SettingsSection.ABOUT -> AboutSection()
+                            }
+                        }
                     }
                 }
             }
         }
-        val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-        AnimatedContent(
-            vm.settingsSection,
-            transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
-            modifier = Modifier.weight(1f),
-            label = "section",
-        ) { sec ->
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .focusRestorer()
-                    .focusGroup()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 56.dp, top = 40.dp, bottom = 48.dp)
-                    .widthIn(max = 820.dp),
-                verticalArrangement = Arrangement.spacedBy(28.dp),
-            ) {
-                when (sec) {
-                    SettingsSection.APPEARANCE -> AppearanceSection(vm)
-                    SettingsSection.HOME -> HomeSection(vm)
-                    SettingsSection.DECK -> DeckSection(vm)
-                    SettingsSection.SYSTEM -> SystemSection()
-                    SettingsSection.ABOUT -> AboutSection()
-                }
+
+        val motion = MaterialTheme.motionScheme
+        AnimatedVisibility(
+            vm.hiddenAppsOpen,
+            enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
+            exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            FocusLayer(blocked = !vm.hiddenAppsOpen, Modifier.fillMaxSize()) {
+                HiddenAppsScreen(vm) { vm.hiddenAppsOpen = false }
             }
         }
     }
 }
 
-/** A section in the rail. Moving focus onto it opens it, so up/down on the rail flips sections. */
 @Composable
-internal fun NavItem(@DrawableRes icon: Int, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
+    val hiddenPkgs = vm.appPrefs.hideAll + vm.appPrefs.hideRecent
+    val c = MaterialTheme.colorScheme
+    AppBrowserScreen(
+        vm = vm,
+        includeHidden = true,
+        twoTapTouch = false,
+        isDim = { it.pkg in hiddenPkgs },
+        onAppClick = { vm.toggleHidden(it) },
+        onBack = onBack,
+        badge = { app ->
+            if (app.pkg in hiddenPkgs) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(c.surfaceContainerHighest.copy(alpha = 0.92f)),
+                    contentAlignment = Alignment.Center,
+                ) { Ico(R.drawable.ic_visibility_off, tint = c.onSurface, size = 16.dp) }
+            }
+        },
+        headerAction = if (hiddenPkgs.isNotEmpty()) {
+            { focusReq, onRight, onDown ->
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
+                Row(
+                    Modifier
+                        .height(44.dp)
+                        .focusRequester(focusReq)
+                        .focusRing(focused, CircleShape, gap = 3.dp)
+                        .clip(CircleShape)
+                        .background(c.secondaryContainer)
+                        .onKeyEvent {
+                            if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            when (it.key) {
+                                Key.DirectionRight -> { onRight(); true }
+                                Key.DirectionDown -> { onDown(); true }
+                                Key.DirectionLeft, Key.DirectionUp -> true
+                                else -> false
+                            }
+                        }
+                        .clickable(interaction, ripple()) { vm.unhideAll() }
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Ico(R.drawable.ic_visibility, tint = c.onSecondaryContainer, size = 18.dp)
+                    Text("Unhide all (${hiddenPkgs.size})", style = MaterialTheme.typography.labelLarge, color = c.onSecondaryContainer)
+                }
+            }
+        } else null,
+    )
+}
+
+/** A section (or action, when [selectOnFocus] is false) in the rail. */
+@Composable
+internal fun NavItem(
+    @DrawableRes icon: Int,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier,
+    selectOnFocus: Boolean = true,
+    onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val c = MaterialTheme.colorScheme
@@ -163,7 +306,7 @@ internal fun NavItem(@DrawableRes icon: Int, label: String, selected: Boolean, m
         label = "bg",
     )
     val select by rememberUpdatedState(onClick)
-    LaunchedEffect(focused) { if (focused && !selected) select() }
+    LaunchedEffect(focused) { if (selectOnFocus && focused && !selected) select() }
     Row(
         modifier
             .fillMaxWidth()
@@ -209,48 +352,74 @@ fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 private val ROW_SHAPE = RoundedCornerShape(20.dp)
 
 /**
- * One setting: label on the left, its control on the right. The whole row is a single gamepad
- * stop with a focus ring; A runs [onClick] and left/right runs [onStep] (-1 / +1). The control
- * itself is touch-only, so the d-pad never stops inside a row. [wide] gives the control the
- * remaining width instead of the label.
+ * One setting: label (and optional short [description]) on the left, its control on the right.
+ *
+ * Gamepad navigation: the whole row is a single focus stop. Left/Right never edits a setting
+ * directly—Left returns to the sidebar. For adjustable settings ([onStep] != null), pressing A
+ * enters edit mode (passing `editing = true` to [trailing] so the active control/chip highlights
+ * itself), after which Left/Right steps the value and A or B returns to row navigation.
  */
 @Composable
 fun SettingRow(
     title: String,
     modifier: Modifier = Modifier,
+    description: String? = null,
     @DrawableRes icon: Int? = null,
     enabled: Boolean = true,
     wide: Boolean = false,
     onStep: ((Int) -> Unit)? = null,
     onClick: (() -> Unit)? = null,
-    trailing: @Composable () -> Unit = {},
+    trailing: @Composable (editing: Boolean) -> Unit = {},
 ) {
+    val slot = LocalFirstSetting.current
+    val firstModifier = remember(slot) {
+        if (slot != null && !slot.claimed) {
+            slot.claimed = true
+            Modifier.focusRequester(slot.requester)
+        } else Modifier
+    }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    var editing by remember { mutableStateOf(false) }
+    LaunchedEffect(focused, enabled) { if (!focused || !enabled) editing = false }
+    BackHandler(enabled = editing) { editing = false }
+
     val c = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (focused) c.surfaceContainerHighest else Color.Transparent, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
+    val bg by animateColorAsState(
+        if (focused) c.surfaceContainerHighest else Color.Transparent,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "bg",
+    )
     val step by rememberUpdatedState(onStep)
+    val activate = when {
+        onStep != null -> { { editing = !editing } }
+        onClick != null -> onClick
+        else -> null
+    }
+
     Row(
         modifier
+            .then(firstModifier)
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .clip(ROW_SHAPE)
             .background(bg)
-            .innerFocusRing(focused, ROW_SHAPE)
+            .innerFocusRing(focused && !editing, ROW_SHAPE)
             .onKeyEvent { e ->
-                val s = step
-                if (s == null || !enabled || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (!editing || !enabled || e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (e.key) {
-                    Key.DirectionLeft -> { s(-1); true }
-                    Key.DirectionRight -> { s(1); true }
+                    Key.DirectionLeft -> { step?.invoke(-1); true }
+                    Key.DirectionRight -> { step?.invoke(1); true }
+                    // Stay inside the control while editing; A or B exits.
+                    Key.DirectionUp, Key.DirectionDown -> true
                     else -> false
                 }
             }
             .then(
-                if (onClick != null) Modifier.clickable(interaction, ripple(), enabled = enabled, onClick = onClick)
-                else Modifier.focusable(enabled, interaction),
+                if (activate != null) Modifier.clickable(interaction, ripple(), enabled = enabled, onClick = activate)
+                else Modifier,
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.4f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -258,52 +427,82 @@ fun SettingRow(
             Ico(icon, tint = c.onSurfaceVariant)
             Spacer(Modifier.width(16.dp))
         }
-        Text(
-            title, style = MaterialTheme.typography.titleMedium,
+        Column(
             modifier = (if (wide) Modifier else Modifier.weight(1f)).padding(end = 16.dp),
-        )
-        Box((if (wide) Modifier.weight(1f) else Modifier).noFocus(), contentAlignment = Alignment.CenterEnd) { trailing() }
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (description != null) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.onSurfaceVariant,
+                )
+            }
+        }
+        Box(
+            (if (wide) Modifier.weight(1f) else Modifier).noFocus(),
+            contentAlignment = Alignment.CenterEnd,
+        ) { trailing(editing) }
     }
 }
 
 @Composable
-fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) =
-    SettingRow(title, onClick = { onChange(!checked) }) { Switch(checked, null) }
+fun SwitchRow(title: String, checked: Boolean, description: String? = null, onChange: (Boolean) -> Unit) =
+    SettingRow(title, description = description, onClick = { onChange(!checked) }) { Switch(checked, null) }
 
-/** Left/right steps through the options; A cycles. */
+/** Press A to focus the active chip, then Left/Right steps through options; A or B exits. */
 @Composable
-fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, enabled: Boolean = true, onSelect: (T) -> Unit) {
+fun <T> ChoiceRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    description: String? = null,
+    enabled: Boolean = true,
+    onSelect: (T) -> Unit,
+) {
     val i = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     SettingRow(
         title,
+        description = description,
         enabled = enabled,
         onStep = { d -> options.getOrNull(i + d)?.let { onSelect(it.first) } },
-        onClick = { onSelect(options[(i + 1) % options.size].first) },
-    ) { Choice(options, selected, enabled, compact = true, onSelect = onSelect) }
+    ) { editing -> Choice(options, selected, enabled, compact = true, highlightSelected = editing, onSelect = onSelect) }
 }
 
 /** Connected single-select button group. [compact] sizes it to its content (for the end of a row). */
 @Composable
-fun <T> Choice(options: List<Pair<T, String>>, selected: T, enabled: Boolean = true, compact: Boolean = false, onSelect: (T) -> Unit) {
+fun <T> Choice(
+    options: List<Pair<T, String>>,
+    selected: T,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+    highlightSelected: Boolean = false,
+    onSelect: (T) -> Unit,
+) {
     Row(
         if (compact) Modifier else Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
         options.forEachIndexed { i, (value, label) ->
+            val checked = value == selected
+            val shapes = when (i) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            val activeShape = if (checked) shapes.checkedShape else shapes.shape
             ToggleButton(
-                checked = value == selected,
+                checked = checked,
                 onCheckedChange = { onSelect(value) },
                 enabled = enabled,
-                modifier = if (compact) Modifier.widthIn(min = 76.dp) else Modifier.weight(1f),
+                modifier = (if (compact) Modifier.widthIn(min = 76.dp) else Modifier.weight(1f))
+                    .focusRing(highlightSelected && checked, activeShape, gap = 3.dp, width = 3.dp),
                 colors = ToggleButtonDefaults.colors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
-                shapes = when (i) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
+                shapes = shapes,
             ) { Text(label, maxLines = 1) }
         }
     }
@@ -312,30 +511,49 @@ fun <T> Choice(options: List<Pair<T, String>>, selected: T, enabled: Boolean = t
 @Composable
 private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     val step = (range.endInclusive - range.start) / 20f
-    SettingRow(title, onStep = { d -> onChange((value + d * step).coerceIn(range)) }) {
-        Slider(value, onChange, valueRange = range, modifier = Modifier.width(360.dp))
+    SettingRow(title, onStep = { d -> onChange((value + d * step).coerceIn(range)) }) { editing ->
+        Slider(
+            value, onChange, valueRange = range,
+            modifier = Modifier
+                .width(360.dp)
+                .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
+        )
     }
 }
 
 @Composable
 private fun StepperRow(title: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
-    SettingRow(title, onStep = { d -> (value + d).takeIf { it in min..max }?.let(onChange) }) {
+    SettingRow(title, onStep = { d -> (value + d).takeIf { it in min..max }?.let(onChange) }) { editing ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             FilledTonalIconButton({ onChange(value - 1) }, IconButtonDefaults.shapes(), enabled = value > min) { Ico(R.drawable.ic_remove) }
-            Text(
-                "$value", style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.width(56.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
+            Box(
+                Modifier
+                    .width(56.dp)
+                    .height(36.dp)
+                    .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$value", style = MaterialTheme.typography.titleLarge,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
             FilledTonalIconButton({ onChange(value + 1) }, IconButtonDefaults.shapes(), enabled = value < max) { Ico(R.drawable.ic_add) }
         }
     }
 }
 
 @Composable
-private fun ActionRow(@DrawableRes icon: Int, title: String, detail: String? = null, enabled: Boolean = true, onClick: () -> Unit) =
-    SettingRow(title, icon = icon, enabled = enabled, onClick = onClick) {
-        if (detail != null) Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+private fun ActionRow(
+    @DrawableRes icon: Int,
+    title: String,
+    description: String? = null,
+    detail: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) = SettingRow(title, description = description, icon = icon, enabled = enabled, onClick = onClick) {
+    if (detail != null) Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
 
 /**
  * Color swatch: a circle that turns into a rounded square with a check when selected.
@@ -344,13 +562,14 @@ private fun ActionRow(@DrawableRes icon: Int, title: String, detail: String? = n
 @Composable
 fun Swatch(
     color: Color, selected: Boolean, check: Color, size: androidx.compose.ui.unit.Dp = 48.dp,
-    dot: Boolean = false, onClick: () -> Unit,
+    dot: Boolean = false, focused: Boolean = false, onClick: () -> Unit,
 ) {
     val corner by animateFloatAsState(if (selected) 28f else 50f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "corner")
     val shape = RoundedCornerShape(percent = corner.roundToInt())
     Box(
         Modifier
             .size(size)
+            .focusRing(focused, shape, gap = 3.dp, width = 3.dp)
             .clip(shape)
             .background(color)
             .then(if (color.luminance() < 0.06f) Modifier.border(1.dp, check.copy(alpha = 0.25f), shape) else Modifier)
@@ -408,20 +627,25 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
         "Color",
         wide = true,
         onStep = { d -> seeds.getOrNull(idx + d)?.let { onChange(look.copy(seed = it)) } },
-    ) {
-        LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+    ) { editing ->
+        LazyRow(
+            state = list,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
             items(seeds) { seed ->
+                val isSelected = look.seed == seed
                 if (seed == SEED_SYSTEM) {
                     // System (Material You from the wallpaper / system theme).
                     Box(contentAlignment = Alignment.Center) {
-                        Swatch(c.surfaceContainerHighest, look.seed == SEED_SYSTEM, c.onSurface, size = 40.dp) {
+                        Swatch(c.surfaceContainerHighest, isSelected, c.onSurface, size = 40.dp, focused = editing && isSelected) {
                             onChange(look.copy(seed = SEED_SYSTEM))
                         }
-                        if (look.seed != SEED_SYSTEM) Ico(R.drawable.ic_android, tint = c.onSurfaceVariant, size = 20.dp)
+                        if (!isSelected) Ico(R.drawable.ic_android, tint = c.onSurfaceVariant, size = 20.dp)
                     }
                 } else {
                     val preview = remember(seed, look.style, dark) { seedScheme(seed, look.style, dark).let { it.primary to it.onPrimary } }
-                    Swatch(preview.first, look.seed == seed, preview.second, size = 40.dp) { onChange(look.copy(seed = seed)) }
+                    Swatch(preview.first, isSelected, preview.second, size = 40.dp, focused = editing && isSelected) { onChange(look.copy(seed = seed)) }
                 }
             }
         }
@@ -435,15 +659,19 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
         ) { onChange(look.copy(style = it)) }
     }
     ChoiceRow("Theme", THEME_OPTIONS, look.theme) { onChange(look.copy(theme = it)) }
-    SwitchRow("Pure black", look.pureBlack) { onChange(look.copy(pureBlack = it)) }
+    SwitchRow("Pure black", look.pureBlack, description = "Use true black backgrounds for OLED.") {
+        onChange(look.copy(pureBlack = it))
+    }
 }
 
 @Composable
-private fun HomeSection(vm: MainViewModel) {
+private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
     val s = vm.settings
     Group("Appearance") {
         LookRows(s.home) { vm.updateSettings(s.copy(home = it)) }
-        SwitchRow("Colorful buttons", s.colorfulButtons) { vm.updateSettings(s.copy(colorfulButtons = it)) }
+        SwitchRow("Colorful buttons", s.colorfulButtons, description = "Tint the bottom row of home icons.") {
+            vm.updateSettings(s.copy(colorfulButtons = it))
+        }
     }
     Group("Home") {
         ChoiceRow("Recent apps", listOf(8, 12, 16, 24).map { it to "$it" }, s.recentCount) {
@@ -460,10 +688,19 @@ private fun HomeSection(vm: MainViewModel) {
             "Close all",
             listOf(false to "Foreground", true to "All"),
             s.closeAllBackground,
+            description = if (s.closeAllBackground) {
+                "Closes open apps and stops background services too."
+            } else {
+                "Only closes open apps, keeping background services running."
+            },
         ) { vm.updateSettings(s.copy(closeAllBackground = it)) }
-        ActionRow(R.drawable.ic_visibility, "Unhide all apps", detail = if (hidden > 0) "$hidden" else null, enabled = hidden > 0) {
-            vm.unhideAll()
-        }
+        ActionRow(
+            R.drawable.ic_visibility_off,
+            "Hidden apps",
+            description = "Choose which apps are hidden from Home and All apps.",
+            detail = if (hidden > 0) "$hidden hidden" else "None",
+            onClick = onOpenHiddenApps,
+        )
     }
 }
 
@@ -471,7 +708,11 @@ private fun HomeSection(vm: MainViewModel) {
 private fun DeckSection(vm: MainViewModel) {
     val s = vm.settings
     Group("Brightness") {
-        SwitchRow("Deck brightness", s.deckBrightnessOn) { vm.updateSettings(s.copy(deckBrightnessOn = it)) }
+        SwitchRow(
+            "Custom deck brightness",
+            s.deckBrightnessOn,
+            description = "Use a separate brightness level while on the deck.",
+        ) { vm.updateSettings(s.copy(deckBrightnessOn = it)) }
         if (s.deckBrightnessOn) {
             SliderRow("Level", s.deckBrightness, 0.02f..1f) { vm.updateSettings(s.copy(deckBrightness = it)) }
         }
@@ -486,16 +727,29 @@ private fun DeckSection(vm: MainViewModel) {
             "Screen off method",
             listOf(ScreenOffMethod.BLANK to "Blank screen", ScreenOffMethod.LOCK to "Lock screen"),
             s.screenOffMethod,
+            description = when (s.screenOffMethod) {
+                ScreenOffMethod.BLANK -> "Turns the screen black without locking so a tap wakes it."
+                ScreenOffMethod.LOCK -> "Locks the device and puts it to sleep."
+            },
         ) { vm.updateSettings(s.copy(screenOffMethod = it)) }
         if (s.screenOffMethod == ScreenOffMethod.BLANK) {
-            ChoiceRow("Sleep after", listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h"), s.sleepAfterMin) {
-                vm.updateSettings(s.copy(sleepAfterMin = it))
-            }
+            ChoiceRow(
+                "Sleep after",
+                listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h"),
+                s.sleepAfterMin,
+                description = "Lock the device after the screen has been blank this long.",
+            ) { vm.updateSettings(s.copy(sleepAfterMin = it)) }
         }
-        SwitchRow("Pixel shift", s.pixelShift) { vm.updateSettings(s.copy(pixelShift = it)) }
+        SwitchRow(
+            "Pixel shift",
+            s.pixelShift,
+            description = "Slightly shifts widgets every minute to reduce OLED burn-in.",
+        ) { vm.updateSettings(s.copy(pixelShift = it)) }
     }
     Group("Sound") {
-        SwitchRow("Tap sounds", s.tapSounds) { vm.setTapSounds(it) }
+        SwitchRow("Tap sounds", s.tapSounds, description = "Play click sounds when tapping deck widgets.") {
+            vm.setTapSounds(it)
+        }
     }
     Group("Docking") {
         SwitchRow("Open deck when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }
@@ -508,11 +762,14 @@ private fun DeckSection(vm: MainViewModel) {
 }
 
 @Composable
-private fun SystemSection() {
+private fun SetupSection() {
     val context = LocalContext.current
-    Group("System") {
-        ActionRow(R.drawable.ic_settings, "Android settings") { runCatching { context.startActivity(AppRepository.SETTINGS) } }
-        ActionRow(R.drawable.ic_home_app_logo, "Default home app") { runCatching { context.startActivity(AppRepository.HOME_SETTINGS) } }
+    Group("Setup") {
+        ActionRow(
+            R.drawable.ic_home_app_logo,
+            "Default home app",
+            description = "Set Deck as your default launcher.",
+        ) { runCatching { context.startActivity(AppRepository.HOME_SETTINGS) } }
     }
 }
 

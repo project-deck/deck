@@ -38,7 +38,7 @@ enum class Screen { LAUNCHER, DECK }
 /** Light-out state of the deck: normal, dimmed backlight, or black. */
 enum class Idle { AWAKE, DIM, OFF }
 
-enum class SettingsSection { APPEARANCE, HOME, DECK, SYSTEM, ABOUT }
+enum class SettingsSection { APPEARANCE, HOME, DECK, SETUP, ABOUT }
 
 sealed interface Panel {
     data object Brightness : Panel
@@ -76,6 +76,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var allAppsTab by mutableStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
     var settingsOpen by mutableStateOf(false)
+    var hiddenAppsOpen by mutableStateOf(false)
     var settingsSection by mutableStateOf(SettingsSection.APPEARANCE)
     var idle by mutableStateOf(Idle.AWAKE)
 
@@ -108,14 +109,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Apps for an All-apps tab after the current filter and sort. */
-    fun tabApps(games: Boolean): List<AppEntry> {
+    fun tabApps(games: Boolean, includeHidden: Boolean = false): List<AppEntry> {
         val p = appPrefs
         val s = settings
         val filtered = appList.filter { a ->
             isGame(a) == games && when (s.filter) {
-                AppFilter.ALL -> a.pkg !in p.hideAll
-                AppFilter.INSTALLED -> a.pkg !in p.hideAll && !a.system
-                AppFilter.SYSTEM -> a.pkg !in p.hideAll && a.system
+                AppFilter.ALL -> includeHidden || a.pkg !in p.hideAll
+                AppFilter.INSTALLED -> (includeHidden || a.pkg !in p.hideAll) && !a.system
+                AppFilter.SYSTEM -> (includeHidden || a.pkg !in p.hideAll) && a.system
                 AppFilter.HIDDEN -> a.pkg in p.hideAll || a.pkg in p.hideRecent
             }
         }
@@ -167,6 +168,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         switcherOpen = false
         panel = null
         settingsOpen = false
+        hiddenAppsOpen = false
         editing = false
         editingWidget = null
         pending = null
@@ -180,6 +182,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         switcherOpen = false
         panel = null
         settingsOpen = false
+        hiddenAppsOpen = false
         screen = Screen.DECK
     }
 
@@ -229,6 +232,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun hideRecent(a: AppEntry) = commitApps(appPrefs.copy(hideRecent = appPrefs.hideRecent + a.pkg))
     fun hideEverywhere(a: AppEntry) = commitApps(appPrefs.copy(hideAll = appPrefs.hideAll + a.pkg))
     fun unhide(a: AppEntry) = commitApps(appPrefs.copy(hideRecent = appPrefs.hideRecent - a.pkg, hideAll = appPrefs.hideAll - a.pkg))
+    fun toggleHidden(a: AppEntry) = if (a.pkg in appPrefs.hideAll || a.pkg in appPrefs.hideRecent) unhide(a) else hideEverywhere(a)
 
     fun unhideAll() = commitApps(appPrefs.copy(hideRecent = emptySet(), hideAll = emptySet()))
 
