@@ -112,7 +112,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.AppOptions -> AppOptionsPanel(vm, p)
             is Panel.HideApp -> HideAppPanel(vm, p)
             is Panel.AddWidget -> AddWidgetPanel(vm, p)
-            is Panel.PickIcon -> vm.layout.widgets.find { it.id == p.widget }?.let { IconPickerPanel(vm, it) }
+            is Panel.PickIcon -> vm.layout.widgets.find { it.id == p.widget }?.let { IconPickerPanel(vm, it, badge = p.badge) }
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
             is Panel.NewCommand -> vm.layout.widgets.find { it.id == p.widget }?.let { NewCommandPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)

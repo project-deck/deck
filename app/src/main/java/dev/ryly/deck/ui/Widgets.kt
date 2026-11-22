@@ -90,9 +90,9 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         }
         WidgetType.APP -> WidgetLive(label = app(w)?.label)
         WidgetType.PC_VOLUME, WidgetType.PC_MIC, WidgetType.PC_MUTE, WidgetType.PC_MIC_MUTE, WidgetType.PC_COMMAND, WidgetType.PC_KEYS,
-        WidgetType.PC_PLAY_PAUSE, WidgetType.PC_NEXT, WidgetType.PC_PREV, WidgetType.PC_SCRUBBER -> {
+        WidgetType.PC_MEDIA, WidgetType.PC_PLAY_PAUSE, WidgetType.PC_NEXT, WidgetType.PC_PREV, WidgetType.PC_SCRUBBER -> {
             val conn = vm.link.pc(w.src)
-            val isMedia = w.type == WidgetType.PC_PLAY_PAUSE || w.type == WidgetType.PC_NEXT || w.type == WidgetType.PC_PREV || w.type == WidgetType.PC_SCRUBBER
+            val isMedia = w.type == WidgetType.PC_MEDIA || w.type == WidgetType.PC_PLAY_PAUSE || w.type == WidgetType.PC_NEXT || w.type == WidgetType.PC_PREV || w.type == WidgetType.PC_SCRUBBER
             val mic = w.type == WidgetType.PC_MIC || w.type == WidgetType.PC_MIC_MUTE
             val key = when {
                 isMedia -> StateKeys.MEDIA
@@ -146,13 +146,24 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
                 WidgetType.PC_PLAY_PAUSE -> vm.link.invoke(w.src, w.id, Actions.MEDIA_PLAY_PAUSE)
                 else -> {}
             }
-            is WidgetAction.Media -> vm.device.mediaKey(
-                when (a.key) {
-                    MediaKey.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                    MediaKey.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                    MediaKey.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
-                },
-            )
+            is WidgetAction.Media -> if (w.type == WidgetType.PC_MEDIA) {
+                vm.link.invoke(
+                    w.src, w.id,
+                    when (a.key) {
+                        MediaKey.PREVIOUS -> Actions.MEDIA_PREVIOUS
+                        MediaKey.PLAY_PAUSE -> Actions.MEDIA_PLAY_PAUSE
+                        MediaKey.NEXT -> Actions.MEDIA_NEXT
+                    },
+                )
+            } else {
+                vm.device.mediaKey(
+                    when (a.key) {
+                        MediaKey.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                        MediaKey.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                        MediaKey.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    },
+                )
+            }
             is WidgetAction.Hold -> w.opt("keys")?.let { keys ->
                 vm.link.invoke(w.src, w.id, Actions.KEYS, mapOf("keys" to keys, "hold" to "1"), if (a.down) Event.PRESS else Event.RELEASE)
             }

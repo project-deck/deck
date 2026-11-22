@@ -86,6 +86,8 @@ import dev.ryly.deck.protocol.toLook
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.GLYPHS
 import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.badgeGlyph
+import dev.ryly.deck.ui.common.defaultBadgeGlyph
 import dev.ryly.deck.ui.common.defaultGlyph
 import dev.ryly.deck.ui.common.glyphName
 import dev.ryly.deck.ui.common.hex
@@ -232,6 +234,7 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
     val c = MaterialTheme.colorScheme
     fun set(n: Widget) = op(EditOp.Update(n.toDto()))
     var picking by remember(w.id) { mutableStateOf(false) }
+    var pickingBadge by remember(w.id) { mutableStateOf(false) }
 
     PanelColumn(t.title, onClose = { st.selected = null; st.side = Side.PAGE }) {
         if (t == WidgetType.TEXT) {
@@ -258,6 +261,21 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
                         Spacer(Modifier.width(12.dp))
                         Text(glyph?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
                         if (glyph != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("glyph", null)) }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SwitchLine("Badge", w.showBadge) { set(w.withShowBadge(it)) }
+                if (w.showBadge) {
+                    val badge = w.opt("badgeGlyph")?.takeIf { it in GLYPHS }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { pickingBadge = true }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Ico(w.badgeGlyph ?: defaultBadgeGlyph(w), tint = c.onSurface)
+                        Spacer(Modifier.width(12.dp))
+                        Text(badge?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
+                        if (badge != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("badgeGlyph", null)) }
                     }
                 }
             }
@@ -314,6 +332,7 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
         ) { Ico(Res.drawable.ic_delete, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Remove") }
     }
     if (picking) GlyphPicker(onDismiss = { picking = false }) { set(w.withOpt("glyph", it)); picking = false }
+    if (pickingBadge) GlyphPicker(onDismiss = { pickingBadge = false }) { set(w.withOpt("badgeGlyph", it)); pickingBadge = false }
 }
 
 /** A text field that keeps its own value while typing (the deck's echo would otherwise move the cursor). */

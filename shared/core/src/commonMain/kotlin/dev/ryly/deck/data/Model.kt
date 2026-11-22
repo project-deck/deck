@@ -78,6 +78,7 @@ enum class WidgetType(
     PC_MIC_MUTE("ic_g_mic_off", "Mic mute", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_COMMAND("ic_g_terminal", "Command", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_KEYS("ic_g_keyboard", "Keystroke", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
+    PC_MEDIA("ic_play_arrow", "Media", Kind.MEDIA, 1, 1, ANY, ANY, 2, 1, remote = true),
     PC_PLAY_PAUSE("ic_play_arrow", "Play / pause", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_NEXT("ic_skip_next", "Skip", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
@@ -166,6 +167,10 @@ data class Widget(
             else -> "0"
         },
     )
+
+    /** Small secondary icon in the bottom-right corner to distinguish sources (off by default). */
+    val showBadge: Boolean get() = opts["badge"] == "1"
+    fun withShowBadge(on: Boolean) = withOpt("badge", if (on) "1" else null)
 
     /** Sliders: show the value all the time, not just while touched. */
     val alwaysShowValue: Boolean get() = opts["value"] == "1"

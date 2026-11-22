@@ -96,6 +96,8 @@ class DeviceState(private val context: Context) {
 
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing
+    private var optimisticPlaying: Boolean? = null
+    private var optimisticUntilMs: Long = 0L
 
     private val _mediaProgress = MutableStateFlow(MediaProgress())
     val mediaProgress: StateFlow<MediaProgress> = _mediaProgress
@@ -158,13 +160,29 @@ class DeviceState(private val context: Context) {
         }
     }
 
+    private fun resolvePlaying(actual: Boolean): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val opt = optimisticPlaying
+        return if (opt != null && now < optimisticUntilMs) {
+            if (actual == opt) {
+                optimisticPlaying = null
+                actual
+            } else {
+                opt
+            }
+        } else {
+            optimisticPlaying = null
+            actual
+        }
+    }
+
     private val poll = object : Runnable {
         override fun run() {
             val ctrl = activeMediaController()
             if (ctrl != null) {
                 val ps = ctrl.playbackState
                 val isPlaying = ps?.state == PlaybackState.STATE_PLAYING
-                _playing.value = isPlaying || audio.isMusicActive
+                _playing.value = resolvePlaying(isPlaying || audio.isMusicActive)
                 val dur = ctrl.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
                 val pos = if (ps != null && dur > 0L) {
                     val base = ps.position.coerceAtLeast(0L)
@@ -177,7 +195,7 @@ class DeviceState(private val context: Context) {
                 } else 0L
                 _mediaProgress.value = MediaProgress(pos, dur)
             } else {
-                _playing.value = audio.isMusicActive
+                _playing.value = resolvePlaying(audio.isMusicActive)
                 if (_mediaProgress.value.durationMs != 0L) _mediaProgress.value = MediaProgress()
             }
             handler.postDelayed(this, 1000)
@@ -294,9 +312,14 @@ class DeviceState(private val context: Context) {
     /** Sends a media key to whichever app owns the active media session. */
     fun mediaKey(code: Int) {
         val t = SystemClock.uptimeMillis()
+        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            val target = !_playing.value
+            optimisticPlaying = target
+            optimisticUntilMs = t + OPTIMISTIC_HOLD_MS
+            _playing.value = target
+        }
         audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
         audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
-        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) handler.postDelayed({ _playing.value = audio.isMusicActive }, 400)
     }
 
     /** Seeks the active media session to [fraction] (0..1) of its duration. */
@@ -347,6 +370,7 @@ class DeviceState(private val context: Context) {
     companion object {
         private val VIBRATION_KEYS = listOf("ring_vibration_intensity", "notification_vibration_intensity")
         private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val OPTIMISTIC_HOLD_MS = 3000L
         private val USB_PRESENT = File("/sys/class/power_supply/usb/present")
 
         /**

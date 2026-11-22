@@ -30,6 +30,8 @@ class MprisMedia : MediaBackend {
     @Volatile private var activeTrackId: String? = null
     @Volatile private var activeDurationUs: Long = 0L
     @Volatile private var activePosUs: Long = 0L
+    @Volatile private var optimisticPlaying: Boolean? = null
+    @Volatile private var optimisticUntilMs: Long = 0L
 
     private var scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
@@ -44,10 +46,13 @@ class MprisMedia : MediaBackend {
 
     override fun playPause() {
         val prev = _state.value
-        _state.value = prev.copy(playing = !prev.playing)
+        val target = !prev.playing
+        optimisticPlaying = target
+        optimisticUntilMs = System.currentTimeMillis() + OPTIMISTIC_HOLD_MS
+        _state.value = prev.copy(playing = target)
         scope.launch {
             callPlayer("PlayPause")
-            delay(150)
+            delay(200)
             refresh()
         }
     }
@@ -185,8 +190,21 @@ class MprisMedia : MediaBackend {
         activeDurationUs = pickedDurUs
         activePosUs = pickedPosUs
         if (seekIdle()) {
+            val now = System.currentTimeMillis()
+            val opt = optimisticPlaying
+            val effectivePlaying = if (opt != null && now < optimisticUntilMs) {
+                if (pickedPlaying == opt) {
+                    optimisticPlaying = null
+                    pickedPlaying
+                } else {
+                    opt
+                }
+            } else {
+                optimisticPlaying = null
+                pickedPlaying
+            }
             _state.value = MediaState(
-                playing = pickedPlaying,
+                playing = effectivePlaying,
                 positionMs = (pickedPosUs / 1000L).coerceAtLeast(0L),
                 durationMs = (pickedDurUs / 1000L).coerceAtLeast(0L),
             )
@@ -217,6 +235,7 @@ class MprisMedia : MediaBackend {
         const val MPRIS_PREFIX = "org.mpris.MediaPlayer2."
         const val MPRIS_PATH = "/org/mpris/MediaPlayer2"
         const val PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
+        const val OPTIMISTIC_HOLD_MS = 3000L
 
         val STATUS_RE = Regex("""'PlaybackStatus':\s*<'([^']+)'>""")
         val POSITION_RE = Regex("""'Position':\s*<(?:int64\s+)?(-?\d+)>""")

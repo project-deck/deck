@@ -241,10 +241,12 @@ fun BigSlider(
     format: ((Float) -> String)? = null,
     track: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     handle: Boolean = false,
+    commitOnRelease: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableStateOf<Float?>(null) }
     // Finger down, and a counter bumped on every release or nudge to restart the linger timer.
     var touching by remember { mutableStateOf(false) }
     var poke by remember { mutableIntStateOf(0) }
@@ -264,7 +266,7 @@ fun BigSlider(
     val current by rememberUpdatedState(value)
     val onChange by rememberUpdatedState(onValueChange)
     val shown by animateFloatAsState(
-        value,
+        dragValue ?: value,
         if (dragging) snap() else tween(180),
         label = "slider",
     )
@@ -288,7 +290,7 @@ fun BigSlider(
                 poke++
                 true
             }
-            .pointerInput(enabled, vertical) {
+            .pointerInput(enabled, vertical, commitOnRelease) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -305,9 +307,13 @@ fun BigSlider(
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!ch.pressed) {
-                                if (!dragged) {
-                                    val pos = if (vertical) size.height - ch.position.y else ch.position.x
-                                    onChange(((pos - minFill / 2) / span).coerceIn(0f, 1f))
+                                if (!ch.isConsumed) {
+                                    if (!dragged) {
+                                        val pos = if (vertical) size.height - ch.position.y else ch.position.x
+                                        onChange(((pos - minFill / 2) / span).coerceIn(0f, 1f))
+                                    } else if (commitOnRelease) {
+                                        onChange(v)
+                                    }
                                 }
                                 break
                             }
@@ -318,11 +324,12 @@ fun BigSlider(
                             if (!dragged && abs(travel) > slop) { dragged = true; dragging = true }
                             if (dragged) {
                                 v = (v + along / span).coerceIn(0f, 1f)
-                                onChange(v)
+                                if (commitOnRelease) dragValue = v else onChange(v)
                                 ch.consume()
                             }
                         }
                     } finally {
+                        dragValue = null
                         dragging = false
                         touching = false
                         poke++

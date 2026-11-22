@@ -140,6 +140,13 @@ fun iconByName(name: String): DrawableResource = Res.allDrawableResources[name] 
 /** Custom glyph replacing the default icon, or null. */
 val Widget.glyph: DrawableResource? get() = opts["glyph"]?.let { GLYPHS[it] }
 
+/** Custom badge glyph, or null for the source default. */
+val Widget.badgeGlyph: DrawableResource? get() = opts["badgeGlyph"]?.let { GLYPHS[it] }
+
+/** Default badge icon based on the widget's source (paired desktop vs this device). */
+fun defaultBadgeGlyph(w: Widget): DrawableResource =
+    if (w.type.remote) Res.drawable.ic_g_computer else Res.drawable.ic_g_videogame_asset
+
 /** The custom glyph if one is set, otherwise [default]. */
 fun Widget.iconOr(default: DrawableResource): DrawableResource = glyph ?: default
 
@@ -215,6 +222,7 @@ fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
                 live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live), colors, Modifier.fillMaxSize(),
                 vertical = !w.type.isHorizontalSlider,
                 enabled = active, corner = 32.dp, showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
+                commitOnRelease = w.type.isHorizontalSlider,
                 absolute = if (w.absoluteValue && w.type.hasAbsoluteFormat) live.absolute else null,
                 format = live.format,
             )
@@ -233,6 +241,19 @@ fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
                     val shown = if (live.label != null) w.copy(label = w.label.ifBlank { live.label }) else w
                     ButtonWidget(shown, colors, w.iconOr(defaultGlyph(w)), active, edit) { env.act(w, WidgetAction.Press) }
                 }
+            }
+        }
+        if (w.type.hasIcon && w.showBadge) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .size(26.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(c.surfaceContainerHighest.copy(alpha = 0.92f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Ico(w.badgeGlyph ?: defaultBadgeGlyph(w), tint = c.onSurface, size = 16.dp)
             }
         }
     }

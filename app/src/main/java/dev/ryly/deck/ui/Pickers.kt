@@ -164,14 +164,15 @@ private fun PickTile(selected: Boolean, modifier: Modifier = Modifier, onClick: 
 }
 
 @Composable
-fun IconPickerPanel(vm: MainViewModel, w: Widget) {
+fun IconPickerPanel(vm: MainViewModel, w: Widget, badge: Boolean = false) {
     var query by remember { mutableStateOf("") }
-    val default = defaultGlyph(w)
-    val selected = w.opt("glyph")?.takeIf { it in GLYPHS }
+    val optKey = if (badge) "badgeGlyph" else "glyph"
+    val default = if (badge) defaultBadgeGlyph(w) else defaultGlyph(w)
+    val selected = w.opt(optKey)?.takeIf { it in GLYPHS }
     val results = GLYPHS.entries.filter { (k, _) -> query.isBlank() || matches(query, "${glyphName(k)} ${GLYPH_KEYWORDS[k].orEmpty()}") }
     val c = MaterialTheme.colorScheme
     fun pick(key: String?) {
-        vm.updateWidget(w.withOpt("glyph", key))
+        vm.updateWidget(w.withOpt(optKey, key))
         vm.panel = null
     }
     PickerFrame(
@@ -180,7 +181,7 @@ fun IconPickerPanel(vm: MainViewModel, w: Widget) {
             Spacer(Modifier.width(16.dp))
             // The widget's own icon. Filled while it's in use, so it's obvious nothing custom is set.
             ToggleButton(checked = selected == null, onCheckedChange = { pick(null) }, modifier = Modifier.height(56.dp)) {
-                if (w.type == WidgetType.APP) {
+                if (!badge && w.type == WidgetType.APP) {
                     val app = widgetApp(vm, w)
                     if (app != null) Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
                     else Ico(Res.drawable.ic_apps)

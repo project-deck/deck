@@ -172,6 +172,22 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             }
                         }
                     }
+                    Column {
+                        SwitchLine("Badge", w.showBadge) { set(w.withShowBadge(it)) }
+                        AnimatedVisibility(w.showBadge) {
+                            val badgeGlyph = w.opt("badgeGlyph")?.takeIf { it in GLYPHS }
+                            Box(Modifier.padding(top = 10.dp)) {
+                                PickerButton(
+                                    title = badgeGlyph?.let { glyphName(it) } ?: "Default",
+                                    isDefault = badgeGlyph == null,
+                                    onClick = { vm.panel = Panel.PickIcon(w.id, badge = true) },
+                                    onReset = { set(w.withOpt("badgeGlyph", null)) },
+                                ) {
+                                    Ico(badgeGlyph?.let { GLYPHS.getValue(it) } ?: defaultBadgeGlyph(w), tint = c.onSurface)
+                                }
+                            }
+                        }
+                    }
                 }
                 if (w.type.isSlider) {
                     SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
