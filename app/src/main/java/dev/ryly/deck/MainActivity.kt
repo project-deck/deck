@@ -81,9 +81,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.device.start()
+        vm.foreground = true
     }
 
     override fun onStop() {
+        vm.foreground = false
         vm.device.stop()
         super.onStop()
     }

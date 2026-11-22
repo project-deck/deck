@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Web widgets talk to servers on the home network, which rarely have TLS, so plain http is
+  allowed. The desktop link is unaffected: it's TLS with a pinned certificate (link/DeckLink.kt).
+  For TLS without running a certificate authority, see docs/widgets.md (Tailscale).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

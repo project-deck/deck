@@ -1,0 +1,136 @@
+package dev.ryly.deck.web
+
+import dev.ryly.deck.data.Widget
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+// A web widget's own settings live in its opts (so the layout format and the protocol don't change):
+//
+//   url          state endpoint: http(s) (JSON, or an SSE stream) or ws(s) (WebSocket, JSON messages)
+//   poll         refetch interval when the endpoint doesn't say ("30s"); empty = only on wake and after actions
+//   headers      "Name: value" lines, sent with every request to the url's origin
+//   pressUrl / pressMethod / pressBody    what a tap does (when the endpoint doesn't send onPress)
+//   valueUrl / valueMethod / valueBody    what a slider or seek does ({value})
+//   min / max / unit / step               defaults for sliders and progress
+//   defIcon                               icon when the endpoint sends none (from a plugin manifest)
+//   plugin / pw / o.<key>                 plugin widgets: manifest URL, widget id, option values
+//
+// Pictures use src (a URL, or "file:<name>" for an image stored on the deck), fit and poll.
+//
+// Templates: {value} {fraction} {on} anywhere; {<option>} for plugin options; {secret:<name>} only
+// in what the user configured (never in actions an endpoint sends, so it can't ask for secrets).
+
+/** An HTTP request a widget makes. [trusted]: configured by the user, so secrets may be expanded. */
+data class HttpAction(
+    val method: String,
+    val url: String,
+    val body: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val trusted: Boolean = false,
+)
+
+private val METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE")
+
+/** Actions without a method are POSTs: they change something. */
+const val DEFAULT_ACTION_METHOD = "POST"
+
+/**
+ * An endpoint's action: `"https://x/stop"`, `"GET https://x/seek?v={value}"`, or
+ * `{"method": "PUT", "url": "...", "body": "..." | {...}, "headers": {...}}`. Relative URLs
+ * resolve against [base] (the state URL).
+ */
+fun parseAction(e: JsonElement?, base: String?): HttpAction? = when (e) {
+    is JsonPrimitive -> e.contentOrNull?.let { shorthand(it, base) }
+    is JsonObject -> (e["url"] as? JsonPrimitive)?.contentOrNull?.let { url ->
+        val body = when (val b = e["body"]) {
+            null -> null
+            is JsonPrimitive -> b.contentOrNull
+            else -> b.toString()
+        }
+        HttpAction(
+            method = ((e["method"] as? JsonPrimitive)?.contentOrNull?.uppercase()?.takeIf { it in METHODS }) ?: DEFAULT_ACTION_METHOD,
+            url = resolveUrl(base, url),
+            body = body,
+            headers = (e["headers"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
+        )
+    }
+    else -> null
+}
+
+private fun shorthand(s: String, base: String?): HttpAction? {
+    val t = s.trim()
+    if (t.isEmpty()) return null
+    val first = t.substringBefore(' ').uppercase()
+    return if (first in METHODS && ' ' in t) {
+        HttpAction(first, resolveUrl(base, t.substringAfter(' ').trim()))
+    } else {
+        HttpAction(DEFAULT_ACTION_METHOD, resolveUrl(base, t))
+    }
+}
+
+/** The action the user configured under [prefix] ("press" or "value"), or null. */
+fun Widget.configuredAction(prefix: String): HttpAction? {
+    val url = opt("${prefix}Url")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return HttpAction(
+        method = opt("${prefix}Method")?.uppercase()?.takeIf { it in METHODS } ?: DEFAULT_ACTION_METHOD,
+        url = resolveUrl(opt("url"), url),
+        body = opt("${prefix}Body")?.takeIf { it.isNotEmpty() },
+        trusted = true,
+    )
+}
+
+/** "Name: value" lines. */
+fun parseHeaders(s: String?): Map<String, String> =
+    s.orEmpty().lines().mapNotNull { line ->
+        val i = line.indexOf(':')
+        if (i <= 0) null else line.substring(0, i).trim().takeIf { it.isNotEmpty() }?.let { it to line.substring(i + 1).trim() }
+    }.toMap()
+
+/** The state URL template, or null for widgets without one (plain buttons). */
+val Widget.stateUrl: String? get() = opt("url")?.trim()?.takeIf { it.isNotEmpty() }
+
+/** Plugin option values (opts "o.<key>"). */
+val Widget.options: Map<String, String> get() = opts.filterKeys { it.startsWith("o.") }.mapKeys { it.key.removePrefix("o.") }
+
+private val TEMPLATE = Regex("""\{([A-Za-z][A-Za-z0-9_.:-]*)\}""")
+
+/**
+ * Replaces `{name}` with [vars] (names it doesn't know stay as they are, so JSON bodies are safe).
+ * [encode] URL-encodes the values (for URLs).
+ */
+fun expand(template: String, encode: Boolean, vars: (String) -> String?): String =
+    TEMPLATE.replace(template) { m -> vars(m.groupValues[1])?.let { if (encode) urlEncode(it) else it } ?: m.value }
+
+fun urlEncode(s: String): String = buildString {
+    for (b in s.encodeToByteArray()) {
+        val c = b.toInt().toChar()
+        if (c.isLetterOrDigit() && c.code < 128 || c in "-_.~") append(c) else append('%').append(HEXDIGITS[(b.toInt() shr 4) and 15]).append(HEXDIGITS[b.toInt() and 15])
+    }
+}
+
+private const val HEXDIGITS = "0123456789ABCDEF"
+
+/** "https://host:port" in lower case, or null. */
+fun originOf(url: String?): String? {
+    val u = url?.trim() ?: return null
+    val i = u.indexOf("://").takeIf { it > 0 } ?: return null
+    val end = u.indexOfAny(charArrayOf('/', '?', '#'), i + 3).let { if (it < 0) u.length else it }
+    return u.substring(0, end).lowercase()
+}
+
+/** [url] against [base]: absolute URLs stay, "/x" is on base's origin, "x" is next to base's path. */
+fun resolveUrl(base: String?, url: String): String {
+    val u = url.trim()
+    if ("://" in u || base == null) return u
+    val origin = originOf(base) ?: return u
+    if (u.startsWith("/")) return origin + u
+    val path = base.substring(origin.length).substringBefore('?').substringBefore('#')
+    val dir = path.substringBeforeLast('/', "")
+    return "$origin$dir/$u"
+}
+
+/** True for http(s) URLs (WebSockets and files aren't fetched with plain requests). */
+fun isHttp(url: String?) = url != null && (url.startsWith("http://", true) || url.startsWith("https://", true))
+fun isWebSocket(url: String?) = url != null && (url.startsWith("ws://", true) || url.startsWith("wss://", true))

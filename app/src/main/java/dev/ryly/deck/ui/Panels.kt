@@ -304,7 +304,8 @@ private fun DeletePagePanel(vm: MainViewModel, page: Int) {
 @Composable
 private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     var query by remember { mutableStateOf("") }
-    // Widget sources: this device ("" key), then each paired desktop (its id).
+    // Widget sources: this device ("" key), then each paired desktop (its id). Web widgets need
+    // URLs, so they're added from a desktop's editor (docs/widgets.md).
     val sources = listOf("" to LOCAL_SOURCE) + vm.link.pcs.map { it.pc.id to it.pc.name }
     var source by remember { mutableStateOf<String?>(null) } // null = all
     val c = MaterialTheme.colorScheme
@@ -314,7 +315,7 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     // Removed widgets keep their settings for a day; they come first.
     val removed = vm.layout.pruned().parked.filter { shown(it.type, parkedName(vm, it), it.src.orEmpty()) }
     val groups = sources.map { (key, title) ->
-        Triple(key, title, WidgetType.entries.filter { it.remote == key.isNotEmpty() && shown(it, it.title, key) })
+        Triple(key, title, WidgetType.entries.filter { it.remote == key.isNotEmpty() && !it.web && shown(it, it.title, key) })
     }.filter { it.third.isNotEmpty() }
     fun make(t: WidgetType, src: String) = vm.newWidget(t).let { if (src.isEmpty()) it else it.withOpt("src", src) }
     /** Close the panel; if the page was full, overflow mode has taken over. */

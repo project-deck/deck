@@ -26,6 +26,7 @@ import dev.ryly.deck.ui.common.MediaKey
 import dev.ryly.deck.ui.common.WidgetAction
 import dev.ryly.deck.ui.common.WidgetEnv
 import dev.ryly.deck.ui.common.WidgetLive
+import dev.ryly.deck.ui.common.webLive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -51,7 +52,14 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
     override val editing get() = vm.editing
 
     @Composable
-    override fun live(w: Widget): WidgetLive = when (w.type) {
+    override fun live(w: Widget): WidgetLive = when {
+        w.type.web -> webLive(w, vm.web.views[w.id], online = vm.web.offline[w.id] != true, failedAt = vm.web.failed[w.id])
+        w.type == WidgetType.PICTURE -> WidgetLive(image = vm.web.pictures[w.id])
+        else -> deviceLive(w)
+    }
+
+    @Composable
+    private fun deviceLive(w: Widget): WidgetLive = when (w.type) {
         WidgetType.BRIGHTNESS -> {
             val system by vm.device.brightness.collectAsState()
             WidgetLive(
@@ -125,7 +133,15 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
     override fun act(w: Widget, a: WidgetAction) {
         when (a) {
             WidgetAction.Edit -> vm.editing = true
-            WidgetAction.ClearFailed -> vm.link.failed.remove(w.id)
+            WidgetAction.ClearFailed -> { vm.link.failed.remove(w.id); vm.web.failed.remove(w.id) }
+            // Web widgets: a tap that isn't set up yet opens the widget's editor.
+            else -> if (w.type.web) { if (!vm.web.act(w, a) && a == WidgetAction.Press) editWidget(w) } else deviceAct(w, a)
+        }
+    }
+
+    private fun deviceAct(w: Widget, a: WidgetAction) {
+        when (a) {
+            WidgetAction.Edit, WidgetAction.ClearFailed -> {}
             is WidgetAction.Level -> when (w.type) {
                 WidgetType.BRIGHTNESS -> vm.setDeckBrightness(a.value)
                 WidgetType.VOLUME -> vm.device.setVolume(a.value)

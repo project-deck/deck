@@ -59,8 +59,8 @@ class DeckStore(context: Context) {
             x = w.getInt("x"), y = w.getInt("y"),
             w = w.getInt("w"), h = w.getInt("h"),
             label = w.optString("label"),
-            // "accent" is the pre-presets field name.
-            color = w.optString("color").ifBlank { w.optString("accent", "primary").lowercase() },
+            // "accent" is the pre-presets field name. An empty color is kept: web widgets use the endpoint's.
+            color = if (w.has("color")) w.getString("color") else w.optString("accent", "primary").lowercase(),
             shape = w.optInt("shape").coerceIn(0, SHAPE_COUNT - 1),
             showLabel = w.optBoolean("showLabel"),
             opts = opts?.keys()?.asSequence()?.associateWith { opts.getString(it) }.orEmpty(),

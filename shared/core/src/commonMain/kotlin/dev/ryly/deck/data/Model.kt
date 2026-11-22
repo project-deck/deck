@@ -33,7 +33,13 @@ data class Look(
 )
 
 
-enum class Kind { SLIDER, BUTTON, TOGGLE, DISPLAY, MEDIA, LABEL }
+enum class Kind {
+    SLIDER, BUTTON, TOGGLE, DISPLAY, MEDIA, LABEL,
+    /** A fill bar with a value (read-only, or seekable when it has a value action). */
+    PROGRESS,
+    /** An image filling the widget. */
+    PICTURE,
+}
 
 internal const val ANY = 99
 
@@ -47,6 +53,11 @@ enum class WidgetType(
     val defW: Int, val defH: Int,
     /** Acts on a paired desktop (opts["src"] = its id) instead of this device. */
     val remote: Boolean = false,
+    /**
+     * State comes from an HTTP endpoint and actions are HTTP requests (opts, see web/WebConfig.kt
+     * and docs/widgets.md). Plugin widgets are these too, created from a plugin's manifest.
+     */
+    val web: Boolean = false,
 ) {
     BRIGHTNESS("ic_brightness_high", "Brightness", Kind.SLIDER, 1, 2, 2, ANY, 1, 3),
     VOLUME("ic_volume_up", "Volume", Kind.SLIDER, 1, 2, 2, ANY, 1, 3),
@@ -83,16 +94,31 @@ enum class WidgetType(
     PC_NEXT("ic_skip_next", "Skip", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_SCRUBBER("ic_play_arrow", "Playback", Kind.SLIDER, 2, 1, ANY, 2, 3, 1, remote = true),
+
+    /** An image (uploaded, picked on the deck, or a URL such as a camera snapshot). opts: src, fit, poll. */
+    PICTURE("ic_g_image", "Picture", Kind.PICTURE, 1, 1, ANY, ANY, 2, 2),
+
+    // Web widgets: the view is fixed per type, everything else comes from the endpoint and opts.
+    WEB_BUTTON("ic_g_link", "Button", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, web = true),
+    WEB_TOGGLE("ic_g_mode_off_on", "Toggle", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, web = true),
+    WEB_SLIDER("ic_tune", "Slider", Kind.SLIDER, 1, 1, ANY, ANY, 1, 3, web = true),
+    WEB_PROGRESS("ic_g_hourglass_empty", "Progress", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, web = true),
+    WEB_TEXT("ic_g_text_fields", "Text", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true),
     ;
 
     val isSlider get() = kind == Kind.SLIDER
     val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
+    /** Sliders that run along their longer side (web sliders can be either way). */
+    fun horizontal(w: Int, h: Int) = isHorizontalSlider || (this == WEB_SLIDER && w > h)
     val hasAbsoluteFormat get() = this == BRIGHTNESS || this == VOLUME
     val hasShape get() = kind == Kind.BUTTON || kind == Kind.TOGGLE
-    val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || this == BATTERY || this == ICON
+    val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || this == BATTERY || this == ICON
 
     /** Widgets with an icon that can be hidden or swapped for another glyph. */
-    val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || this == BATTERY
+    val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || kind == Kind.PROGRESS || this == BATTERY
+
+    /** Widgets with a color (pictures draw only their image). */
+    val hasColor get() = kind != Kind.PICTURE
 
     /**
      * Single-color widgets offer a bright (dark on light), dim (light on dark) or flat (colored
@@ -125,11 +151,20 @@ enum class Tone(val key: String?) {
 /** Recently removed widgets are forgotten after this long. */
 const val PARKED_TTL_MS = 24L * 60 * 60 * 1000
 
+/** Web widgets: no color of the widget's own, so the endpoint's (or primary) is used. */
+const val AUTO_COLOR = ""
+
 /** A new widget of [type] with the defaults both the deck and the desktop editor start from. */
 fun newWidget(type: WidgetType, id: Long, page: Int) = Widget(
     id = id, type = type, page = page, x = 0, y = 0, w = type.defW, h = type.defH,
-    color = if (type.kind == Kind.LABEL) "white" else "primary",
-    opts = if (type.kind == Kind.LABEL) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
+    color = when {
+        type.web -> AUTO_COLOR
+        type.kind == Kind.LABEL -> "white"
+        else -> "primary"
+    },
+    // Web widgets show the endpoint's label when it sends one.
+    showLabel = type.web && type.kind != Kind.LABEL,
+    opts = if (type.kind == Kind.LABEL && !type.web) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
 )
 
 data class Widget(
@@ -151,6 +186,12 @@ data class Widget(
 
     /** Toned widgets only: bright fill with dark content, dim container with light content, or flat. */
     val tone: Tone get() = Tone.of(opts["tone"])
+
+    /**
+     * Sets the tone. Web widgets store dim explicitly: no value there means "the endpoint's style",
+     * and the user's choice must win over it.
+     */
+    fun withTone(t: Tone) = withOpt("tone", t.key ?: if (type.web) "dim" else null)
 
     /** Toggles only: shape while on (defaults to the off [shape]). */
     val shapeOn: Int get() = opts["shapeOn"]?.toIntOrNull()?.coerceIn(0, SHAPE_COUNT - 1) ?: shape

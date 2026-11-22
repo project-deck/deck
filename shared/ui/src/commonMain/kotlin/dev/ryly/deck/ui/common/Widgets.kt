@@ -103,6 +103,10 @@ data class WidgetLive(
     val online: Boolean = true,
     /** When the last action failed (the widget flashes the error color), or null. */
     val failedAt: Long? = null,
+    /** Web widgets: what the endpoint sent (see WebWidgets.kt). */
+    val view: dev.ryly.deck.web.ViewState? = null,
+    /** Pictures: the image, once loaded. */
+    val image: androidx.compose.ui.graphics.ImageBitmap? = null,
 )
 
 enum class MediaKey { PREVIOUS, PLAY_PAUSE, NEXT }
@@ -144,8 +148,11 @@ val Widget.glyph: DrawableResource? get() = opts["glyph"]?.let { GLYPHS[it] }
 val Widget.badgeGlyph: DrawableResource? get() = opts["badgeGlyph"]?.let { GLYPHS[it] }
 
 /** Default badge icon based on the widget's source (paired desktop vs this device). */
-fun defaultBadgeGlyph(w: Widget): DrawableResource =
-    if (w.type.remote) Res.drawable.ic_g_computer else Res.drawable.ic_g_videogame_asset
+fun defaultBadgeGlyph(w: Widget): DrawableResource = when {
+    w.type.remote -> Res.drawable.ic_g_computer
+    w.type.web -> Res.drawable.ic_g_public
+    else -> Res.drawable.ic_g_videogame_asset
+}
 
 /** The custom glyph if one is set, otherwise [default]. */
 fun Widget.iconOr(default: DrawableResource): DrawableResource = glyph ?: default
@@ -200,8 +207,10 @@ fun formatDuration(ms: Long): String {
 
 /** One widget, drawn and wired up like the deck does. [enabled] false = edit mode (no actions). */
 @Composable
-fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
-    val live = env.live(w)
+fun WidgetContent(env: WidgetEnv, widget: Widget, enabled: Boolean) {
+    val live = env.live(widget)
+    // Web widgets draw with their endpoint's state folded in under the user's styling.
+    val w = widget.withView(live.view, rememberTimerNow(live.view))
     // Remote actions that failed flash the error color for a moment.
     var flash by remember { mutableStateOf(false) }
     LaunchedEffect(live.failedAt) {
@@ -220,7 +229,7 @@ fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
         when (w.type.kind) {
             Kind.SLIDER -> BigSlider(
                 live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live), colors, Modifier.fillMaxSize(),
-                vertical = !w.type.isHorizontalSlider,
+                vertical = !w.type.horizontal(w.w, w.h),
                 enabled = active, corner = 32.dp, showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
                 commitOnRelease = w.type.isHorizontalSlider,
                 absolute = if (w.absoluteValue && w.type.hasAbsoluteFormat) live.absolute else null,
@@ -231,8 +240,10 @@ fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
                 ToggleWidget(w, colors, live.on, onIcon, offIcon, active, edit) { env.act(w, WidgetAction.Toggle) }
             }
             Kind.MEDIA -> MediaWidget(env, live, w, colors, active)
+            Kind.PROGRESS -> ProgressWidget(env, live, w, colors, active, edit)
+            Kind.PICTURE -> PictureWidget(live, w)
             Kind.DISPLAY -> if (w.type == WidgetType.CLOCK) ClockWidget(live, w, colors) else BatteryWidget(live, w, colors)
-            Kind.LABEL -> if (w.type == WidgetType.TEXT) TextWidget(w, colors) else IconWidget(w, colors)
+            Kind.LABEL -> if (w.type == WidgetType.TEXT || w.type == WidgetType.WEB_TEXT) TextWidget(w, colors) else IconWidget(w, colors)
             Kind.BUTTON -> when (w.type) {
                 WidgetType.POWER -> PowerWidget(env, w, colors, active, edit)
                 WidgetType.APP -> AppWidget(env, live, w, colors, active, edit)
@@ -244,16 +255,34 @@ fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
             }
         }
         if (w.type.hasIcon && w.showBadge) {
+            val badgeIcon = w.badgeGlyph ?: defaultBadgeGlyph(w)
+            val badgeSize = 22.dp
+            val outlineTarget = when {
+                w.type.kind == Kind.SLIDER || w.type == WidgetType.BATTERY -> c.surfaceContainerHigh
+                w.type.kind == Kind.TOGGLE -> if (live.on) colors.fill else c.surfaceContainerHigh
+                colors.container == Color.Transparent -> c.background
+                else -> colors.container
+            }
+            val outline by animateColorAsState(outlineTarget, MaterialTheme.motionScheme.fastEffectsSpec(), label = "badgeOutline")
+            val r = 2.dp
+            val d = 1.4.dp
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp)
-                    .size(26.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(c.surfaceContainerHighest.copy(alpha = 0.92f)),
+                    .size(badgeSize + r * 2),
                 contentAlignment = Alignment.Center,
             ) {
-                Ico(w.badgeGlyph ?: defaultBadgeGlyph(w), tint = c.onSurface, size = 16.dp)
+                // Silhouette outline around the icon itself (no circular background).
+                Ico(badgeIcon, Modifier.graphicsLayer { translationX = -r.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, Modifier.graphicsLayer { translationX = r.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, Modifier.graphicsLayer { translationY = -r.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, Modifier.graphicsLayer { translationY = r.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, Modifier.graphicsLayer { translationX = -d.toPx(); translationY = -d.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, Modifier.graphicsLayer { translationX = d.toPx(); translationY = -d.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, Modifier.graphicsLayer { translationX = -d.toPx(); translationY = d.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, Modifier.graphicsLayer { translationX = d.toPx(); translationY = d.toPx() }, tint = outline, size = badgeSize)
+                Ico(badgeIcon, tint = c.onSurface, size = badgeSize)
             }
         }
     }
@@ -313,7 +342,8 @@ private fun TextWidget(w: Widget, colors: AccentColors) {
             var actual by remember(max) { mutableStateOf(max) }
             val base = MaterialTheme.typography.headlineLarge
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (w.showIcon) {
+                // Web text shows an icon only when it has one (its own or the endpoint's).
+                if (w.showIcon && (w.type != WidgetType.WEB_TEXT || w.glyph != null)) {
                     Ico(w.iconOr(w.type.iconRes), tint = colors.onContainer, size = with(d) { actual.toDp() } * 1.15f)
                     Spacer(Modifier.width(with(d) { actual.toDp() } * 0.4f))
                 }
@@ -733,7 +763,7 @@ private fun BatteryWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
 }
 
 /** The wavy edge is static: the deck has no idle animation (see docs/launcher.md). */
-private fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean, color: Color) {
+internal fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean, color: Color) {
     if (level <= 0f) return
     val vertical = dir == "up" || dir == "down"
     val along = if (vertical) size.height else size.width

@@ -2,6 +2,8 @@ package dev.ryly.deck.protocol
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import dev.ryly.deck.web.PluginDto
+import dev.ryly.deck.web.ViewState
 import kotlinx.serialization.json.Json
 
 /**
@@ -83,6 +85,22 @@ sealed interface DeckMsg {
 
     @Serializable @SerialName("cmd.delete")
     data class DeleteCommand(val id: String) : DeckMsg
+
+    /** What every web widget shows now, by widget id (sent whole on change). */
+    @Serializable @SerialName("web")
+    data class Web(val states: Map<Long, ViewState> = emptyMap(), val offline: Set<Long> = emptySet()) : DeckMsg
+
+    /** A picture widget's image as a small JPEG (base64) for the editor's preview; null = none. */
+    @Serializable @SerialName("image")
+    data class Image(val id: Long, val data: String? = null) : DeckMsg
+
+    /** The plugins added on the deck, with their manifests. */
+    @Serializable @SerialName("plugins")
+    data class Plugins(val plugins: List<PluginDto> = emptyList()) : DeckMsg
+
+    /** Names of the secrets stored on the deck (never their values). */
+    @Serializable @SerialName("secrets")
+    data class Secrets(val names: List<String> = emptyList()) : DeckMsg
 }
 
 @Serializable
@@ -133,6 +151,31 @@ sealed interface PcMsg {
     /** A change to the deck layout from the desktop editor. The deck applies it and sends a new Layout. */
     @Serializable @SerialName("edit")
     data class Edit(val op: EditOp) : PcMsg
+
+    /** Stores a secret on the deck (null [value] deletes it). The deck answers with Secrets. */
+    @Serializable @SerialName("secret.set")
+    data class SetSecret(val name: String, val value: String? = null) : PcMsg
+
+    @Serializable @SerialName("plugin.add")
+    data class AddPlugin(val url: String) : PcMsg
+
+    @Serializable @SerialName("plugin.remove")
+    data class RemovePlugin(val url: String) : PcMsg
+
+    /** Fetches every plugin manifest again. */
+    @Serializable @SerialName("plugin.refresh")
+    data object RefreshPlugins : PcMsg
+
+    /**
+     * Sets picture widget [id]'s image: [data] is the encoded image (base64 PNG/JPEG/WebP). The deck
+     * stores it and points the widget at it (an ordinary, undoable widget change).
+     */
+    @Serializable @SerialName("image.set")
+    data class SetImage(val id: Long, val data: String) : PcMsg
+
+    /** Fetches a web widget's state now. */
+    @Serializable @SerialName("web.refresh")
+    data class RefreshWidget(val id: Long) : PcMsg
 }
 
 @Serializable
@@ -149,6 +192,9 @@ sealed interface EditOp {
         val x: Int? = null,
         val y: Int? = null,
         val opts: Map<String, String> = emptyMap(),
+        /** Size, when not the type's default (plugin widgets give theirs). */
+        val w: Int? = null,
+        val h: Int? = null,
     ) : EditOp
 
     /** Changes a widget's look and options; geometry in [widget] is ignored. */

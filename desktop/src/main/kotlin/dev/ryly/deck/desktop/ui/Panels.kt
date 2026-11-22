@@ -62,7 +62,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.ryly.deck.data.AUTO_COLOR
 import dev.ryly.deck.data.COLOR_PRESETS
+import dev.ryly.deck.web.pluginOpts
+import dev.ryly.deck.web.viewType
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Kind
 import dev.ryly.deck.data.Look
@@ -138,7 +141,7 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
             singleLine = true, shape = CircleShape,
         )
         val parked = layout.pruned().parked.filter { shown(it.type, parkedName(it)) }
-        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote }, hub.config.name to WidgetType.entries.filter { it.remote })
+        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote && !it.web }, "Web" to WEB_TYPES, hub.config.name to WidgetType.entries.filter { it.remote })
             .map { (title, types) -> title to types.filter { shown(it, it.title) } }
             .filter { it.second.isNotEmpty() }
         if (parked.isEmpty() && groups.isEmpty()) {
@@ -185,6 +188,32 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
                 }
             }
         }
+        // Each plugin's widgets: ordinary web widgets with the plugin's endpoints in their opts.
+        for (p in deck.plugins) {
+            val m = p.manifest ?: continue
+            val items = m.widgets.mapNotNull { pw -> viewType(pw.view)?.let { pw to it } }.filter { (pw, t) -> shown(t, pw.title) }
+            if (items.isEmpty()) continue
+            Column {
+                SectionHeader(m.name.ifBlank { p.url.substringAfter("://").substringBefore('/') })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items.forEachIndexed { i, (pw, t) ->
+                        val opts = pluginOpts(p.url, pw)
+                        val pw0 = (pw.w ?: t.defW).coerceIn(t.minW, layout.maxW(t))
+                        val ph0 = (pw.h ?: t.defH).coerceIn(t.minH, layout.maxH(t))
+                        ShapeTile(
+                            pw.icon?.let { GLYPHS[it] } ?: t.iconRes, pw.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.tertiaryContainer, c.onTertiaryContainer,
+                            Modifier.dragToDeck(st) { newWidget(t, NEW_ID, st.page).let { n -> n.copy(w = pw0, h = ph0, opts = n.opts + opts) } to Source.NEW },
+                        ) {
+                            val probe = Widget(0, t, st.page, 0, 0, pw0, ph0)
+                            val at = spot(pw0, ph0, probe)
+                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts, w = pw0, h = ph0))
+                            st.cell = null
+                        }
+                    }
+                }
+            }
+        }
+        if (q.isEmpty()) PluginsSection(hub, deck)
     }
 }
 
@@ -232,7 +261,7 @@ fun PagePanel(info: DeckInfo, layout: DeckLayout, home: LookDto, st: EditorState
 /** The deck's widget sidebar, for the desktop. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
+fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
     val t = w.type
     val c = MaterialTheme.colorScheme
     fun set(n: Widget) = op(EditOp.Update(n.toDto()))
@@ -240,8 +269,8 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
     var pickingBadge by remember(w.id) { mutableStateOf(false) }
 
     PanelColumn(t.title, onClose = { st.selected = null; st.side = Side.PAGE }) {
-        if (t == WidgetType.TEXT) {
-            LocalText("Text", w.id, w.label, 40) { set(w.copy(label = it)) }
+        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
+            LocalText("Text", w.id, w.label, 40, placeholder = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
             Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
             Field("Align") { Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") { set(w.withOpt("align", if (it) "center" else null)) } }
         }
@@ -249,7 +278,8 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
         when (t) {
             WidgetType.PC_COMMAND -> CommandField(hub, w, ::set)
             WidgetType.PC_KEYS -> KeysFields(w, ::set)
-            else -> {}
+            WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
+            else -> if (t.web) WebFields(hub, deck, w, ::set)
         }
         if (t.hasIcon) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -292,17 +322,25 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
                 SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
                 if (w.showLabel) {
                     val fallback = if (t == WidgetType.PC_COMMAND) hub.config.commands.find { it.id == w.opt("cmd") }?.name else null
-                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: t.title) { set(w.copy(label = it)) }
+                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
                 }
             }
         }
-        Field("Color") {
+        if (t.hasColor) Field("Color") {
             Column {
-                if (t.toned) {
-                    Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) { set(w.withOpt("tone", it.key)) }
+                // Web widgets can leave their colors to the endpoint.
+                if (t.web) {
+                    Choice(listOf(true to "Endpoint", false to "Own"), w.color == AUTO_COLOR) { set(w.copy(color = if (it) AUTO_COLOR else "primary")) }
                     Spacer(Modifier.height(14.dp))
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (t.toned && t.web) {
+                    Choice(listOf(null to "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) { set(w.withOpt("tone", it)) }
+                    Spacer(Modifier.height(14.dp))
+                } else if (t.toned) {
+                    Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) { set(w.withTone(it)) }
+                    Spacer(Modifier.height(14.dp))
+                }
+                if (w.color != AUTO_COLOR || !t.web) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
                         val ac = widgetColors(key)
                         val dim = t.toned && w.tone == Tone.DIM
@@ -340,7 +378,7 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
 
 /** A text field that keeps its own value while typing (the deck's echo would otherwise move the cursor). */
 @Composable
-private fun LocalText(title: String?, key: Long, initial: String, max: Int, placeholder: String? = null, singleLine: Boolean = true, onChange: (String) -> Unit) {
+internal fun LocalText(title: String?, key: Long, initial: String, max: Int, placeholder: String? = null, singleLine: Boolean = true, onChange: (String) -> Unit) {
     var text by remember(key) { mutableStateOf(initial) }
     val field = @Composable {
         OutlinedTextField(

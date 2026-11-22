@@ -60,6 +60,13 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.data.Tone
+import dev.ryly.deck.data.AUTO_COLOR
+import dev.ryly.deck.web.ImageStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.data.ROLE_COLORS
 import dev.ryly.deck.data.SHAPE_COUNT
@@ -206,7 +213,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             OutlinedTextField(
                                 value = w.label,
                                 onValueChange = { set(w.copy(label = it.take(24))) },
-                                placeholder = { Text(w.type.title) },
+                                placeholder = { Text(if (w.type.web) "From the endpoint" else w.type.title) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(20.dp),
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -215,14 +222,22 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     }
                 }
 
-                Field("Color") {
-                    if (w.type.toned) {
+                if (w.type.hasColor) Field("Color") {
+                    // Web widgets can leave their colors to the endpoint.
+                    if (w.type.web) {
+                        Choice(listOf(true to "Endpoint", false to "Own"), w.color == AUTO_COLOR) { set(w.copy(color = if (it) AUTO_COLOR else "primary")) }
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    if (w.type.toned && w.type.web) {
+                        Choice(listOf(null to "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) { set(w.withOpt("tone", it)) }
+                        Spacer(Modifier.height(14.dp))
+                    } else if (w.type.toned) {
                         Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) {
-                            set(w.withOpt("tone", it.key))
+                            set(w.withTone(it))
                         }
                         Spacer(Modifier.height(14.dp))
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (w.color != AUTO_COLOR || !w.type.web) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
                             val ac = widgetColors(key)
                             // Preview what the widget will show: dim shows its container with a dot in
@@ -268,6 +283,30 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                         Field("Fill edge") {
                             Choice(listOf(false to "Flat", true to "Wave"), w.opt("wave") == "1") {
                                 set(w.withOpt("wave", if (it) "1" else null))
+                            }
+                        }
+                    }
+                    WidgetType.PICTURE -> {
+                        val context = LocalContext.current
+                        val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+                            uri ?: return@rememberLauncherForActivityResult
+                            scope.launch(Dispatchers.IO) {
+                                val bytes = runCatching {
+                                    context.contentResolver.openInputStream(uri)?.use { it.readNBytes(ImageStore.MAX_IMAGE_BYTES + 1) }
+                                }.getOrNull()?.takeIf { it.size <= ImageStore.MAX_IMAGE_BYTES }
+                                vm.setPicture(w.id, bytes)
+                            }
+                        }
+                        Field("Image") {
+                            PickerButton(
+                                title = if (w.opt("src").isNullOrBlank()) "Choose image" else if (w.opt("src")!!.startsWith("file:")) "Image" else w.opt("src")!!.substringAfter("://").substringBefore('/'),
+                                isDefault = false,
+                                onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            ) { Ico(Res.drawable.ic_g_image, tint = c.onSurface) }
+                        }
+                        Field("Fit") {
+                            Choice(listOf("cover" to "Cover", "contain" to "Contain", "fill" to "Fill"), w.opt("fit") ?: "cover") {
+                                set(w.withOpt("fit", if (it == "cover") null else it))
                             }
                         }
                     }

@@ -38,6 +38,11 @@ import dev.ryly.deck.protocol.toLook
 import dev.ryly.deck.protocol.toWidget
 import dev.ryly.deck.protocol.DeckMsg
 import dev.ryly.deck.protocol.EditOp
+import dev.ryly.deck.protocol.PcMsg
+import dev.ryly.deck.web.ImageStore
+import dev.ryly.deck.web.PluginRegistry
+import dev.ryly.deck.web.SecretStore
+import dev.ryly.deck.web.WebSources
 import dev.ryly.deck.link.appIconPng
 import dev.ryly.deck.protocol.AppLook
 import dev.ryly.deck.protocol.DeckLive
@@ -81,7 +86,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsStore = SettingsStore(app)
     private val appPrefsStore = AppPrefsStore(app)
     /** Paired desktops: actions out, layout snapshots out, edits in (see link/DeckLink.kt). */
-    val link = DeckLink(app, viewModelScope) { applyRemote(it) }
+    val link = DeckLink(app, viewModelScope, onEdit = { applyRemote(it) }, onMessage = { onDesktopMessage(it) })
+
+    /** Secrets for web widgets; only their names reach desktops. */
+    val secrets = SecretStore(app)
+    private val images = ImageStore(app)
+    /** Web widgets and pictures: fetching, push, actions (see web/WebSources.kt). */
+    val web = WebSources(viewModelScope, secrets, images)
+    val plugins = PluginRegistry(app, viewModelScope, web.http)
+    /** The activity is started (MainActivity sets it); web widgets only run while it is. */
+    var foreground by mutableStateOf(false)
 
     var appList by mutableStateOf<List<AppEntry>>(emptyList()); private set
     var appPrefs by mutableStateOf(appPrefsStore.load()); private set
@@ -163,6 +177,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             refreshApps()
         }
         link.start()
+        startWeb()
         viewModelScope.launch {
             snapshotFlow { Triple(settings.uiScale, settings.clock, settings.roundedText) }.collect { (scale, clock, round) -> link.setInfo(DeckMsg.Info(deckInfo(app, scale, clock, round))) }
         }
@@ -609,6 +624,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         deckPage = deckPage.coerceAtMost((layout.pages - 1).coerceAtLeast(0))
     }
 
+    // --- web widgets, pictures, plugins -------------------------------------------------
+
+    private fun startWeb() {
+        // Images no widget refers to any more (removed, or replaced) go at start, so undo keeps them for a session.
+        images.gc((layout.widgets + layout.parked).mapNotNull { it.opt("src") }.filter { it.startsWith("file:") }.toSet())
+        plugins.refresh()
+        viewModelScope.launch { snapshotFlow { layout.widgets }.collect { web.sync(it) } }
+        // Not while in the background or blanked: an OLED deck sits there all day.
+        viewModelScope.launch { snapshotFlow { foreground && idle != Idle.OFF }.collect { web.setActive(it) } }
+        // What desktops need to draw web widgets and pictures, and to offer plugins and secrets.
+        viewModelScope.launch {
+            snapshotFlow { DeckMsg.Web(web.views.toMap(), web.offline.filterValues { it }.keys) }.collect { link.retain("web", it) }
+        }
+        viewModelScope.launch {
+            var sent = emptyMap<Long, String>()
+            snapshotFlow { web.thumbs.toMap() }.collect { now ->
+                now.forEach { (id, data) -> link.retain("img:$id", DeckMsg.Image(id, data)) }
+                (sent.keys - now.keys).forEach { link.drop("img:$it", DeckMsg.Image(it, null)) }
+                sent = now
+            }
+        }
+        viewModelScope.launch { snapshotFlow { plugins.plugins }.collect { link.retain("plugins", DeckMsg.Plugins(it)) } }
+        viewModelScope.launch { snapshotFlow { secrets.names }.collect { link.retain("secrets", DeckMsg.Secrets(it)) } }
+    }
+
+    private fun onDesktopMessage(m: PcMsg) {
+        when (m) {
+            is PcMsg.SetSecret -> secrets.set(m.name, m.value)
+            is PcMsg.AddPlugin -> plugins.add(m.url)
+            is PcMsg.RemovePlugin -> plugins.remove(m.url)
+            PcMsg.RefreshPlugins -> plugins.refresh()
+            is PcMsg.SetImage -> setPicture(m.id, runCatching { java.util.Base64.getDecoder().decode(m.data) }.getOrNull())
+            is PcMsg.RefreshWidget -> web.refresh(m.id)
+            else -> {}
+        }
+    }
+
+    /** Stores [bytes] and shows them in picture widget [id] (an ordinary, undoable change). */
+    fun setPicture(id: Long, bytes: ByteArray?) {
+        bytes ?: return
+        viewModelScope.launch {
+            val src = withContext(Dispatchers.IO) { images.save(bytes) } ?: return@launch
+            layout.widgets.find { it.id == id && it.type == WidgetType.PICTURE }?.let { updateWidget(it.withOpt("src", src)) }
+        }
+    }
+
     // --- remote editing (desktop companion) ---------------------------------------------
 
     /** Applies a change asked for by a desktop editor; the new layout goes back to it through [link]. */
@@ -620,15 +681,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (layout.pages == 0) addPageAt(0)
                 val page = op.page.coerceIn(0, layout.pages - 1)
                 val base = newWidget(t).let { it.copy(page = page, opts = it.opts + op.opts) }
-                val w = base.w.coerceAtMost(layout.maxW(t))
-                val h = base.h.coerceAtMost(layout.maxH(t))
+                // A size from the editor (plugin widgets say theirs), within the type's limits.
+                val w = (op.w ?: base.w).coerceIn(t.minW, layout.maxW(t))
+                val h = (op.h ?: base.h).coerceIn(t.minH, layout.maxH(t))
                 val (x, y) = if (op.x != null && op.y != null) op.x!! to op.y!! else layout.firstFree(page, w, h, base) ?: (0 to 0)
                 placeWidget(base.copy(x = x.coerceIn(0, layout.cols - w), y = y.coerceIn(0, layout.rows - h), w = w, h = h))
             }
             is EditOp.Update -> {
                 val old = layout.widgets.find { it.id == op.widget.id } ?: return
                 val n = op.widget
-                updateWidget(old.copy(label = n.label.take(if (old.type == WidgetType.TEXT) 40 else 24), color = n.color, shape = n.shape, showLabel = n.showLabel, opts = n.opts))
+                updateWidget(old.copy(label = n.label.take(if (old.type.kind == Kind.LABEL) 40 else 24), color = n.color, shape = n.shape, showLabel = n.showLabel, opts = n.opts))
             }
             is EditOp.Remove -> removeWidget(op.id)
             is EditOp.AddPage -> addPageAt((op.after + 1).coerceIn(0, layout.pages))

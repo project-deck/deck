@@ -4,6 +4,7 @@
 
 1. **Runs PC actions** for deck widgets: output volume and mute, mic volume and mute, shell commands, shortcuts (tapped or held down), and typing text.
 2. **Edits the deck remotely.** It shows the deck's pages as the deck draws them. You can add, move, resize, restyle and remove widgets, manage pages, page colors and grid size, and undo or redo.
+3. **Sets up web widgets, pictures and plugins** (they run on the deck): endpoints, actions, headers, plugin options, secrets, image uploads. See [widgets.md](widgets.md).
 
 Linux comes first. Windows and macOS only need new `sys/` backends.
 
@@ -73,6 +74,12 @@ All in [`shared/core/.../protocol/Protocol.kt`](../shared/core/src/commonMain/ko
 | `layout` (pages, widgets, Recently removed, Home look, current page, undo/redo) | `edit` (place, add, update, remove, page add/remove/move/look/show, grid, undo, redo) |
 | `invoke` (action, params, press / release / value) | `state` (key, value, on), `result` (failed actions flash the widget), `commands` |
 | `cmd.save`, `cmd.delete` | |
+| `web` (every web widget's state, unreachable ones) | `web.refresh` (fetch a widget's state now) |
+| `image` (a picture's preview, ≤ 360 px, base64) | `image.set` (upload a picture's image) |
+| `plugins` (URLs and manifests) | `plugin.add`, `plugin.remove`, `plugin.refresh` |
+| `secrets` (names only) | `secret.set` (name, value; no value deletes) |
+
+`Add` also takes an optional size (`w`, `h`), for plugin widgets. The deck sends `web`, `image`, `plugins` and `secrets` when a desktop connects and whenever they change. Older builds skip message types they don't know.
 
 Actions: `audio.volume` / `audio.mute` (`dev` = sink or source), `command.run` (`id`), `keys.combo` (`keys` such as `ctrl+shift+m`; `hold=1` sends press and release separately), `keys.text` (`text`). Key names are listed in `KeyNames`.
 
@@ -134,6 +141,7 @@ desktop/src/main/kotlin/dev/ryly/deck/desktop/
   sys/               Backends.kt interfaces; PulseAudio, UinputKeyboard + KeyMap, HostExec, Platform
   ui/Editor.kt       EditorState, deck canvas (pager, drag/carry, resize, page flips), page bar, PreviewEnv
   ui/Panels.kt       Add widget, page settings, widget inspector, key recorder, glyph picker, command dialog
+  ui/WebPanels.kt    web widget and picture settings, plugin options, secrets, Plugins in Add widget
   ui/Screens.kt      Commands, Devices (+ activity log), Settings
   ui/Theme.kt        DeckTheme: the shared theme with the deck's system color
 app/src/main/java/dev/ryly/deck/link/
@@ -147,4 +155,5 @@ app/src/main/java/dev/ryly/deck/link/
 - A gamepad key picker on the deck. Desktop Choice controls should use the same connected ToggleButton groups as the deck. The editor should have multi-select and copy/paste between pages.
 - Windows backends (WASAPI, `SendInput`) and macOS (CoreAudio, `CGEvent`). Package with Conveyor or jpackage.
 - MPRIS media widget, OBS WebSocket, per-app volume, pages that follow the focused app.
+- Web widgets ([widgets.md](widgets.md)): a Home Assistant source, icons downloaded on demand, SVG pictures, and a deck-side way to edit endpoints.
 - The RP5's gamepad buttons as PC shortcuts. The deck already reserves them (`isPadKey`).

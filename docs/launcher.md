@@ -23,9 +23,11 @@ The model, layout rules, theme, widget drawing, icons and font are in `shared/` 
 shared/core/src/commonMain/kotlin/dev/ryly/deck/
   data/Model.kt       WidgetType catalogue, Widget, PageInfo, DeckLayout (placement, parking), Look, color presets
   protocol/           deck ↔ desktop messages and DTO mapping
+  web/                web widgets' JSON (ViewState), durations, actions and templates, plugin manifests (docs/widgets.md)
 shared/ui/src/commonMain/
   kotlin/dev/ryly/deck/ui/common/
     Widgets.kt        every widget's drawing (shaped buttons, toggles, sliders, media, clock, battery, labels); WidgetEnv supplies live values and actions
+    WebWidgets.kt     web widgets folded into those primitives (endpoint state under the user's styling), progress, picture, ticking timers
     Visuals.kt        Ico, focus rings, BigSlider, BatteryGlyph
     Theme.kt          seed/dynamic schemes, AppTheme, widget colors, typography (systemScheme is per platform)
     Grid.kt           DeckGrid geometry and spacing, EmptyState, PageDots
@@ -49,6 +51,10 @@ app/src/main/java/dev/ryly/deck/
     DeckLink.kt       desktop companion: discovery, pairing, TLS WebSocket per paired PC (see desktop.md)
     PcStore.kt        paired desktops (pcs.xml) and this deck's id
     Mapping.kt        model <-> protocol DTOs, DeckInfo for editors
+  web/
+    WebSources.kt     runs web widgets and pictures: polling, SSE and WebSocket push, actions, image loading (docs/widgets.md)
+    Plugins.kt        plugin manifests (fetched on the deck, offered by desktop editors)
+    Stores.kt         secrets (never sent to desktops), plugin URLs, stored picture images
   sys/
     DeviceState.kt    live brightness/volume/battery/network/radios/media + setters, isDocked()
     Root.kt           `su -c` wrapper, permission self-grant, sleep/reboot/shutdown
@@ -110,6 +116,8 @@ On the deck, the first touch or B press after the screen dims only wakes it; it 
 | Media | Media | Play/pause for the active media session. Previous and next appear when the widget is wide |
 | Clock, Battery | Display | |
 | PC volume, Mic volume, Mute, Mic mute, Command, Keystroke | Slider / Toggle / Button | Act on a paired desktop (`opts["src"]`); see [desktop.md](desktop.md). Listed under each PC in Add widget; dim while it's offline |
+| Picture | Picture | An image picked on the deck (sidebar → Image, the system photo picker) or uploaded from a desktop, or a URL such as a camera snapshot. Fit: cover, contain or fill. See [widgets.md](widgets.md) |
+| Web button, toggle, slider, progress, text | Button / Toggle / Slider / Progress / Text | Content from an HTTP endpoint (polled, or pushed over SSE or a WebSocket), actions as HTTP requests, plugin widgets. Added and set up from a desktop's editor; the deck's sidebar styles them, with "Endpoint" for color and style. See [widgets.md](widgets.md) |
 
 Each widget has a label, a color (a Material You role or a preset seed color), a tone for single-color widgets (buttons, Clock, labels: bright, dim, or flat = colored content with no background, `opts["tone"]`; labels start flat white), a shape (6 options, including expressive polygons), and a show-label flag. Buttons, toggles, sliders, App and Battery can hide their icon or swap it for another glyph (stored by name in `opts["glyph"]`; `opts["icon"]` is "0" to hide, or "1" to show on Battery, where it's off by default). In the sidebar, the icon and the App widget's app are a single row each that opens a searchable picker panel (`ui/Pickers.kt`); the icon row shows a "Default" pill while no custom glyph is set. The glyphs (about 180 Material Symbols, rounded filled) are generated: add names to `scripts/gen-glyphs.py` and run it with an `@iconify-json/material-symbols` `icons.json`; it writes `shared/ui/src/commonMain/composeResources/drawable/ic_g_*.xml` and `shared/ui/.../ui/common/Glyphs.kt`, reusing an existing `ic_<name>` drawable where there is one. Sliders draw a pill handle bar inside the top of their fill and show their value big and centered, inverting where the fill crosses it. It shows while touched and for 1.8 s afterwards, or all the time with "Always show value" (`opts["value"]`). It's a percentage, or with `opts["fmt"] = "abs"` the raw value: backlight 1–255 or volume step. Changing the grid size re-places widgets, adding pages if needed.
 
@@ -155,6 +163,10 @@ Shared prefs in `/data/data/dev.ryly.deck/shared_prefs/`:
 | `apps.xml` | Hidden apps and Games/Software overrides |
 | `launches.xml` | Last-launch times (adds to usage stats for ordering) |
 | `pcs.xml` | This deck's id and paired desktops (pinned certificate fingerprint, token, last address) |
+| `secrets.xml` | Secrets for web widgets (`{secret:name}`). Only names go to desktops; excluded from Android backups |
+| `plugins.xml` | Plugin manifest URLs |
+
+Picture images are in `files/images/` (by content hash); unused ones are deleted at start.
 
 ## Device quirks
 

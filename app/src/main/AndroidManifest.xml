@@ -31,7 +31,10 @@
         android:label="Deck"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/Theme.Deck"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:dataExtractionRules="@xml/backup_rules"
+        android:fullBackupContent="@xml/backup_rules_legacy">
         <activity
             android:name=".MainActivity"
             android:exported="true"

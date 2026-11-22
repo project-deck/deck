@@ -81,7 +81,13 @@ class Pairing(val target: FoundPc) {
  * desktop, trying USB (adb reverse at 127.0.0.1) first, then the address mDNS found. Sends layout
  * snapshots and actions; receives edits and live state. All state changes happen on the main thread.
  */
-class DeckLink(private val context: Context, private val scope: CoroutineScope, private val onEdit: (EditOp) -> Unit) {
+class DeckLink(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val onEdit: (EditOp) -> Unit,
+    /** Messages for the rest of the deck: secrets, plugins, images, refreshes. */
+    private val onMessage: (PcMsg) -> Unit = {},
+) {
     private val store = PcStore(context)
     val deviceId get() = store.deviceId
 
@@ -97,6 +103,8 @@ class DeckLink(private val context: Context, private val scope: CoroutineScope, 
     private var info: DeckMsg.Info? = null
     private var layout: DeckMsg.Layout? = null
     private var live: DeckMsg.Live? = null
+    /** Other state desktops get on connect and on change (web states, images, plugins), by key. */
+    private val retained = linkedMapOf<String, DeckMsg>()
     private val ids = AtomicLong(1)
     private val invokeWidget = mutableMapOf<Long, Long>()
 
@@ -138,6 +146,18 @@ class DeckLink(private val context: Context, private val scope: CoroutineScope, 
         if (l == layout) return
         layout = l
         online().forEach { send(it, l) }
+    }
+
+    /** Sends [m] to connected desktops if it changed, and to every desktop that connects later. */
+    fun retain(key: String, m: DeckMsg) {
+        if (retained[key] == m) return
+        retained[key] = m
+        online().forEach { send(it, m) }
+    }
+
+    /** Stops sending [key] to desktops that connect later (after a last [m] to the connected ones). */
+    fun drop(key: String, m: DeckMsg? = null) {
+        if (retained.remove(key) != null && m != null) online().forEach { send(it, m) }
     }
 
     /** Runs [action] on desktop [pcId]; [widget] gets flagged if it fails. */
@@ -279,6 +299,7 @@ class DeckLink(private val context: Context, private val scope: CoroutineScope, 
                             info?.let { send(c, it) }
                             layout?.let { send(c, it) }
                             live?.let { send(c, it) }
+                            retained.values.forEach { send(c, it) }
                         }
                         is PcMsg.Commands -> c.commands = m.commands
                         is PcMsg.State -> {
@@ -289,6 +310,7 @@ class DeckLink(private val context: Context, private val scope: CoroutineScope, 
                         is PcMsg.Edit -> onEdit(m.op)
                         is PcMsg.Denied -> { if (online || m.reason.startsWith("Unpaired")) unpairedRemotely(c); break }
                         is PcMsg.PairPending, is PcMsg.Paired -> break
+                        else -> onMessage(m)
                     }
                     is WsEvent.Closed -> break
                 }

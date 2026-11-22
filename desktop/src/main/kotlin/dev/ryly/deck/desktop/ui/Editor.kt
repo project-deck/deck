@@ -306,7 +306,7 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
             ) {
                 when {
                     st.side == Side.ADD -> AddWidgetPanel(hub, deck, layout, st, ::op)
-                    st.side == Side.WIDGET && selected != null -> Inspector(hub, selected, st, ::op)
+                    st.side == Side.WIDGET && selected != null -> Inspector(hub, deck, selected, st, ::op)
                     else -> PagePanel(info, layout, msg.home, st, ::op)
                 }
             }
@@ -348,7 +348,7 @@ private fun release(st: EditorState, current: DeckLayout, op: (EditOp) -> Unit) 
     // Show the deck's result right away; its layout echo replaces it.
     plan?.layout?.widgets?.forEach { st.pending[it.id] = it }
     when (c?.source) {
-        Source.NEW -> op(EditOp.Add(t.type.name, t.page, t.x, t.y, t.opts))
+        Source.NEW -> op(EditOp.Add(t.type.name, t.page, t.x, t.y, t.opts, w = t.w.takeIf { it != t.type.defW }, h = t.h.takeIf { it != t.type.defH }))
         else -> if (plan != null) op(EditOp.Place(t.toDto()))
     }
 }
@@ -408,7 +408,7 @@ private fun rememberPreviewEnv(hub: Hub, deck: DeckConn, info: DeckInfo): Widget
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     return PreviewEnv(
         hub.config.pcId, deck.live ?: DeckLive(), sink?.let { it.volume to it.muted }, source?.let { it.volume to it.muted },
-        media, hub.config.commands.associate { it.id to it.name }, info.clock24, now,
+        media, hub.config.commands.associate { it.id to it.name }, info.clock24, now, deck.web, deck.images,
     )
 }
 
@@ -425,13 +425,23 @@ private class PreviewEnv(
     val commands: Map<String, String>,
     val clock24: Boolean,
     val now: Long,
+    val web: dev.ryly.deck.protocol.DeckMsg.Web,
+    val images: Map<Long, String>,
 ) : WidgetEnv {
     override val editing = false
 
     @Composable
     override fun live(w: Widget): WidgetLive {
         val mine = w.src == pcId
+        if (w.type.web) return dev.ryly.deck.ui.common.webLive(w, web.states[w.id], online = w.id !in web.offline)
         return when (w.type) {
+            WidgetType.PICTURE -> {
+                val data = images[w.id]
+                val bmp = remember(data) {
+                    data?.let { runCatching { org.jetbrains.skia.Image.makeFromEncoded(java.util.Base64.getDecoder().decode(it)).toComposeImageBitmap() }.getOrNull() }
+                }
+                WidgetLive(image = bmp)
+            }
             WidgetType.BRIGHTNESS -> WidgetLive(level = deck.brightness, absolute = { (it * it * 255).roundToInt().coerceIn(1, 255) })
             WidgetType.VOLUME -> WidgetLive(level = deck.volume, absolute = { (it * deck.volumeMax).roundToInt() })
             WidgetType.WIFI -> WidgetLive(on = deck.wifi)

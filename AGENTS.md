@@ -6,9 +6,10 @@ A rooted Retroid Pocket 5 (RP5) used as a docked stream deck / macro pad. One Gr
 |---|---|
 | `app/` | **Deck** (`dev.ryly.deck`), the Android home app: launcher + widget grid. [docs/launcher.md](docs/launcher.md) |
 | `desktop/` | **Desktop companion** (Compose Multiplatform, Linux first): PC actions for deck widgets, remote editor. [docs/desktop.md](docs/desktop.md) |
-| `shared/core/` | Model and layout rules (`data/Model.kt`), wire protocol. Android + JVM |
+| `shared/core/` | Model and layout rules (`data/Model.kt`), wire protocol, web widget JSON and plugin manifests (`web/`, [docs/widgets.md](docs/widgets.md)). Android + JVM |
 | `shared/ui/` | Theme, every widget's drawing, grid, editing visuals, all icons and the font |
 | `scripts/` | `deck.sh` (build/install/run), `charge-limit.sh` ([docs/charging.md](docs/charging.md)), `gen-glyphs.py` |
+| `examples/` | `plugin-demo/server.py`: a reference plugin (every web widget kind, stdlib Python) |
 
 Device and firmware facts: [docs/device.md](docs/device.md). Read the relevant doc before changing things. Home-automation control isn't built; don't start it unasked. Commit only when asked.
 
@@ -16,6 +17,7 @@ Device and firmware facts: [docs/device.md](docs/device.md). Read the relevant d
 
 - **The deck is the user's live setup.** Back up `/data/data/dev.ryly.deck/shared_prefs/deck.xml` before anything that could change the layout, and diff against it afterwards. Keep on-device tests read-only where possible.
 - **The desktop runs in the user's live GNOME session.** Never send real keystrokes, text or mouse input (F24 only, read back from the uinput event device). Restore any audio volume/mute you change.
+- **Web widgets run on the deck** and are set up from the desktop. Secrets stay in the deck's secret store and are only expanded in what the user configured, never in what an endpoint sends; don't put them in the layout or send their values to desktops.
 - Don't flash partitions without approval. Don't delete `/data/local/tmp/kimg/boot_b.img` (stock boot backup).
 - Charger controls: record the original values, restore them, and leave the limiter as you found it.
 - Root calls (`sys/Root.kt`) are best effort: never crash or block when `su` is denied.
@@ -40,6 +42,7 @@ The T3 Code project buttons run these. `deck.sh` finds the RP5 by model (USB fir
 - Restore a layout: push the backup, then in a pushed script: `am force-stop dev.ryly.deck`, `cat backup > .../deck.xml` (keeps owner and mode), `am start -n dev.ryly.deck/.MainActivity`. Diff afterwards.
 - Root shell: `adb shell "su -c '...'"` splits arguments and mksh has no brace expansion; push a script to `/data/local/tmp/` and run it with `sh`. Never `pkill -f` (it matches its own shell, on the device and here); kill by PID, or `pgrep -x Deck` on the desktop.
 - Animation smoothness: `scripts/edit-anim-bench.sh [runs]` toggles edit mode (long press on a grid gap, Back) and summarizes HWUI frame stats: stall before the first frame, frames shown, worst gap, per-frame UI/render time (`FRAMES=1` lists every frame). A fresh install runs uncompiled (`cmd package compile -m speed -f dev.ryly.deck`, then restart, to compare fairly). `simpleperf record -p <pid> --call-graph dwarf` as root shows where a frame goes.
+- Web widgets: run `examples/plugin-demo/server.py`, `adb -s <serial> reverse tcp:8787 tcp:8787`, and put test widgets pointing at `http://127.0.0.1:8787/...` on a temporary first page of a copy of the backed-up `deck.xml` (restore it afterwards, and delete `plugins.xml`/`secrets.xml` if you created them). The server's log shows every fetch and action.
 - If the home app crashes, Android forgets it as home: `adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity`.
 
 **Desktop (offscreen, no window)**

@@ -54,6 +54,13 @@ class DeckConn(val id: String, name: String, val address: String) {
     var info by mutableStateOf<DeckInfo?>(null)
     var layout by mutableStateOf<DeckMsg.Layout?>(null)
     var live by mutableStateOf<dev.ryly.deck.protocol.DeckLive?>(null)
+    /** Web widgets as the deck shows them, and those whose source is unreachable. */
+    var web by mutableStateOf(DeckMsg.Web())
+    /** Picture widgets' preview images (base64), by widget id. */
+    var images by mutableStateOf<Map<Long, String>>(emptyMap())
+    var plugins by mutableStateOf<List<dev.ryly.deck.web.PluginDto>>(emptyList())
+    /** Names of the secrets stored on the deck. */
+    var secrets by mutableStateOf<List<String>>(emptyList())
     internal val out = Channel<PcMsg>(Channel.UNLIMITED)
     /** Combos held down by this deck (hold-to-press), released if it disconnects mid-hold. */
     internal val held = mutableSetOf<String>()
@@ -120,6 +127,9 @@ class Hub(private val scope: CoroutineScope) {
     // --- UI actions -------------------------------------------------------------------------
 
     fun edit(deck: DeckConn, op: EditOp) { deck.out.trySend(PcMsg.Edit(op)) }
+
+    /** Anything else for the deck: secrets, plugins, images, refreshes. */
+    fun send(deck: DeckConn, m: PcMsg) { deck.out.trySend(m) }
 
     fun saveCommand(cmd: CommandDto) {
         updateConfig { c -> c.copy(commands = if (c.commands.any { it.id == cmd.id }) c.commands.map { if (it.id == cmd.id) cmd else it } else c.commands + cmd) }
@@ -271,6 +281,10 @@ class Hub(private val scope: CoroutineScope) {
             is DeckMsg.Invoke -> invoke(conn, m)
             is DeckMsg.SaveCommand -> withContext(Dispatchers.Main) { saveCommand(m.command) }
             is DeckMsg.DeleteCommand -> withContext(Dispatchers.Main) { deleteCommand(m.id) }
+            is DeckMsg.Web -> withContext(Dispatchers.Main) { conn.web = m }
+            is DeckMsg.Image -> withContext(Dispatchers.Main) { conn.images = if (m.data == null) conn.images - m.id else conn.images + (m.id to m.data!!) }
+            is DeckMsg.Plugins -> withContext(Dispatchers.Main) { conn.plugins = m.plugins }
+            is DeckMsg.Secrets -> withContext(Dispatchers.Main) { conn.secrets = m.names }
             is DeckMsg.Hello -> {}
         }
     }
