@@ -113,7 +113,7 @@ private val SORT_LABELS = mapOf(
 )
 private val FILTER_LABELS = mapOf(
     AppFilter.ALL to "All",
-    AppFilter.INSTALLED to "Installed",
+    AppFilter.INSTALLED to "User",
     AppFilter.SYSTEM to "System",
     AppFilter.HIDDEN to "Hidden",
 )

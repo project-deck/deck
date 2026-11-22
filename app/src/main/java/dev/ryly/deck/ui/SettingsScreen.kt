@@ -70,12 +70,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
@@ -112,6 +114,7 @@ private val LocalFirstSetting = compositionLocalOf<FirstSettingSlot?> { null }
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
     val context = LocalContext.current
+    val inputMode = LocalInputModeManager.current.inputMode
     val scope = rememberCoroutineScope()
 
     BackHandler {
@@ -167,7 +170,10 @@ fun SettingsScreen(vm: MainViewModel) {
                                             true
                                         } else false
                                     },
-                            ) { vm.settingsSection = sec }
+                            ) {
+                                vm.settingsSection = sec
+                                if (inputMode != InputMode.Touch) focusSectionTop()
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         NavItem(
@@ -583,12 +589,6 @@ fun Swatch(
     }
 }
 
-@Composable
-private fun LinkRow(@DrawableRes icon: Int, title: String, onClick: () -> Unit) =
-    SettingRow(title, icon = icon, onClick = onClick) {
-        Ico(R.drawable.ic_chevron_right, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-
 // --- sections ----------------------------------------------------------------
 
 private val THEME_OPTIONS = listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to "Light", ThemeMode.AUTO to "Auto")
@@ -602,8 +602,11 @@ private fun AppearanceSection(vm: MainViewModel) {
         }
         SwitchRow("Rounded text", s.roundedText) { vm.updateSettings(s.copy(roundedText = it)) }
     }
-    Group("Colors") {
-        LinkRow(R.drawable.ic_home, "Home") { vm.settingsSection = SettingsSection.HOME }
+    Group("Home") {
+        LookRows(s.home) { vm.updateSettings(s.copy(home = it)) }
+        SwitchRow("Colorful buttons", s.colorfulButtons, description = "Tint the bottom row of home icons.") {
+            vm.updateSettings(s.copy(colorfulButtons = it))
+        }
     }
 }
 
@@ -667,12 +670,6 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
 @Composable
 private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
     val s = vm.settings
-    Group("Appearance") {
-        LookRows(s.home) { vm.updateSettings(s.copy(home = it)) }
-        SwitchRow("Colorful buttons", s.colorfulButtons, description = "Tint the bottom row of home icons.") {
-            vm.updateSettings(s.copy(colorfulButtons = it))
-        }
-    }
     Group("Home") {
         ChoiceRow("Recent apps", listOf(8, 12, 16, 24).map { it to "$it" }, s.recentCount) {
             vm.updateSettings(s.copy(recentCount = it))
