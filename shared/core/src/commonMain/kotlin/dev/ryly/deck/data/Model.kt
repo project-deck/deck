@@ -114,6 +114,13 @@ enum class Tone(val key: String?) {
 /** Recently removed widgets are forgotten after this long. */
 const val PARKED_TTL_MS = 24L * 60 * 60 * 1000
 
+/** A new widget of [type] with the defaults both the deck and the desktop editor start from. */
+fun newWidget(type: WidgetType, id: Long, page: Int) = Widget(
+    id = id, type = type, page = page, x = 0, y = 0, w = type.defW, h = type.defH,
+    color = if (type.kind == Kind.LABEL) "white" else "primary",
+    opts = if (type.kind == Kind.LABEL) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
+)
+
 data class Widget(
     val id: Long,
     val type: WidgetType,

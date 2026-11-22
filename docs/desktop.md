@@ -10,12 +10,12 @@ Linux comes first. Windows and macOS only need new `sys/` backends.
 ## Build and run
 
 ```sh
-./gradlew :desktop:run                    # run from source
-./gradlew :desktop:createDistributable    # plain executable, no installer:
-desktop/build/compose/binaries/main/app/Deck/bin/Deck            # add --hidden to start in the tray
+scripts/deck.sh desktop             # build, quit any running copy, run in the foreground
+scripts/deck.sh desktop-install     # copy to ~/.local/share/deck-desktop, add a menu entry and login autostart (--hidden), start it
+scripts/deck.sh desktop-uninstall   # remove that again (config stays)
 ```
 
-Dev aid: `--snapshot /tmp/deck.png` renders the window offscreen to that PNG every 2 s, so the UI can be checked without screen capture (useful for agents).
+Underneath: `./gradlew :desktop:createDistributable` → `desktop/build/compose/binaries/main/app/Deck/bin/Deck` (`--hidden` starts in the tray). Only one copy can run, since it holds port 47811. For offscreen test renders (`--snapshot`, `--snapshot-input`), see AGENTS.md.
 
 The app folder bundles a trimmed Java runtime, so it runs on its own (about 165 MB, not yet trimmed further). Closing the window keeps it running in the tray; quit from the tray menu. On GNOME the tray needs the AppIndicator extension.
 
@@ -48,19 +48,19 @@ deck (app/, Android)                         desktop (desktop/, JVM)
    widget drawing (WidgetContent/WidgetEnv), grid geometry, icons, font  ── used by both apps ──
 ```
 
-**What's shared and what isn't.** Everything both apps draw or compute is in `shared/`:
-- **Model and rules:** the deck's `WidgetType`, `Widget`, `DeckLayout` (with `place`: push/swap/squeeze/park), `Look` and color presets.
-- **Protocol:** the messages and their mapping.
-- **Drawing:** the theme, widget colors and shapes, every widget's drawing, the big slider, focus rings, grid geometry, empty states and page dots.
-- **Resources:** all icons and the font, as Compose resources.
+- **Shared code:** everything both apps draw or compute is in `shared/`: the model and `DeckLayout.place` (push/swap/squeeze/park), the protocol, the theme, every widget's drawing, grid geometry, editing visuals (`LiftedWidget`, `FlipTab`, `EditSpec`), icons and font. Widgets get live values through `WidgetEnv`: the deck's (`app/.../ui/Widgets.kt`) uses its device state; the desktop's (`PreviewEnv`) uses the deck's reported `DeckLive` plus this PC's audio and ignores actions. Only interaction is per app.
+- **The deck owns the layout.** It sends `Layout` snapshots on every change; the editor sends `Edit` ops and the deck applies them with its own rules (`MainViewModel.applyRemote`), so undo/redo covers remote edits too.
+- **Each desktop owns its actions and commands.** Remote widgets are `PC_*` widgets with `opts["src"]` = the desktop's id. Commands are stored on the desktop (the deck keeps only `opts["cmd"]`, an id); either side can add them. The desktop pushes live `State` (volume, mute). Several desktops can be paired.
+- **Connections:** one socket per paired desktop. USB first (`127.0.0.1` through `adb reverse`), then the mDNS address, then the last known one; backoff 1–30 s, woken early by discovery. A certificate mismatch stops before the token is sent.
+- **Live state:** the deck sends `DeckInfo` (screen size in dp ÷ UI scale, system color, clock format, rounded text) and `DeckLive` (brightness, volume, radios, DND, tap sounds, media, battery, App widgets' labels and icons), so the editor shows what the deck shows.
 
-Widgets get live values and send actions through `WidgetEnv`. The deck's implementation (`app/.../ui/Widgets.kt`) uses its device state, root and the link. The desktop's (`PreviewEnv` in `ui/Editor.kt`) uses the deck's reported `DeckLive` state plus the PC's own audio, and ignores actions. What stays per app is interaction: the deck's touch/gamepad editor and the desktop's mouse editor.
+### Editor
 
-- **The deck owns the layout.** It sends `Layout` snapshots on every change. The editor sends `Edit` ops, and the deck applies them with its own `DeckLayout` rules (`place`, push/swap/squeeze, parking) and sends the result back. So the editor never needs its own copy of those rules. `MainViewModel.applyRemote` maps ops to the same functions the deck's own editor uses, so undo/redo covers remote edits too.
-- **Each desktop owns its actions and commands.** Remote widgets are ordinary deck widgets of type `PC_*` with `opts["src"]` = the desktop's id. Commands are stored on the desktop: the deck stores only `opts["cmd"]` (an id), and either side can add commands. The desktop pushes live `State` (volume, mute), so the deck stays right when you change things on the PC. Several desktops can be paired; each widget picks one.
-- **Connections:** the deck keeps one socket per paired desktop. It tries USB (`127.0.0.1`, through `adb reverse`) first, then the address mDNS found, then the last known one. It backs off from 1 s up to 30 s, and wakes early when discovery or the USB probe sees the desktop. A certificate mismatch stops a connection before the token is sent.
-- **Info and live state:** the deck sends `DeckInfo` (screen size in dp divided by its UI scale, system color, clock format, rounded text) and `DeckLive` whenever its own widget state changes: brightness, volume, Wi-Fi, Bluetooth, DND, tap sounds, media, battery, and the label and icon (PNG) of every app an App widget uses. So the editor shows exactly what the deck shows.
-- **Editor:** it draws the page at the deck's proportions with `DeckGrid` and `WidgetContent`. While you drag, it previews the drop with the deck's own `DeckLayout.place`, then sends `Place` and shows the result straight away. Guessed positions expire if the deck doesn't confirm them within 1.5 s. Pages switch with the chevrons, the dots, PgUp/PgDn or the mouse wheel. The editor also follows the deck when it changes page itself.
+- Draws the pages at the deck's proportions in a `HorizontalPager`, at the deck's dp scaled down.
+- **Drag** (`Carry`): a widget off the deck, out of Recently removed, or new from Add widget. It floats in a window-wide overlay, held where it was grabbed. The drop preview runs the deck's `DeckLayout.place`; the drop sends `Place` (or `Add`) and shows the result until the deck confirms (guesses expire after 1.5 s). Let go outside the deck screen or press Esc to cancel.
+- **Resize** with the handle on the selected widget. Widgets animate in cell units with the deck's springs.
+- **Pages:** chevrons, dots, PgUp/PgDn, mouse wheel, or hold a dragged widget at the left/right edge (the deck's flip timing and tab). The editor tracks pages by id, so moves and reorders keep it on the right page, and it follows the deck only when the deck shows a different page.
+- Input is read in the Initial pass, before the widgets. Editor keys go to a focused text field first; clicking the deck screen returns focus.
 
 ### Protocol
 
@@ -77,8 +77,6 @@ All in [`shared/core/.../protocol/Protocol.kt`](../shared/core/src/commonMain/ko
 Actions: `audio.volume` / `audio.mute` (`dev` = sink or source), `command.run` (`id`), `keys.combo` (`keys` such as `ctrl+shift+m`; `hold=1` sends press and release separately), `keys.text` (`text`). Key names are listed in `KeyNames`.
 
 ## Deck widgets
-
-These appear under each paired PC in Add widget, on the deck and in the editor.
 
 | Type | Kind | Does |
 |---|---|---|
@@ -97,25 +95,11 @@ They dim while their desktop is offline. In the editor, shortcuts are recorded b
 - **USB:** `adb reverse` for USB-attached devices (not adb over Wi-Fi), checked every 5 s, if `adb` is on PATH or in the Android SDK.
 - Everything that runs a host process goes through `HostExec`, which adds `flatpak-spawn --host` inside a Flatpak.
 
-## Tested on the device (Nov 21, 2026)
+## Tested (Nov 21, 2026)
 
-These worked end to end on the RP5 and this PC (GNOME 51, Wayland):
-- mDNS and USB discovery.
-- Pairing. The confirmation was auto-accepted by a temporary test hook (since removed), so the dialog itself hasn't been clicked yet.
-- The deck preferring USB once paired, and reconnecting after the desktop restarts.
-- The editor drawing the real layout.
-- Remote edits: add page, add widgets, update, show page, remove page.
-- Live volume and mute on the deck; slider → PC volume; mic mute toggle.
-- A shortcut reaching uinput (F24 down and up read back from the event device).
-- Hold-to-press (down for as long as the touch).
-- A command running.
+On the RP5 and this PC (GNOME, Wayland): mDNS and USB discovery, pairing (confirmed by a temporary auto-accept hook), USB preference and reconnecting, remote edits (pages, add, update, show), live volume/mute both ways, mic mute, a shortcut and hold-to-press via uinput (F24, read back), a command. The editor's drag, drag from Add widget, edge page flip, resize, selection and search were checked offscreen with scripted input.
 
-**Not yet tested:**
-- Typing text, and the Unicode fallback.
-- The tray icon on GNOME.
-- Dragging and resizing with the mouse in the editor, and the inspector.
-- Multiple decks or desktops.
-- Pairing over Wi-Fi with the dialog clicked by hand.
+**Not yet tested:** real mouse use of the editor and the inspector, Move page, typing text and the Unicode fallback, the tray icon, clicking the pairing dialog, multiple decks or desktops, `desktop-install`.
 
 ## Flatpak plan (one format for every distro)
 
@@ -141,14 +125,14 @@ shared/core/.../protocol/Protocol.kt   messages, DTOs, action ids, key names, pa
 shared/core/.../data/Model.kt          the deck model and layout rules
 shared/ui/.../ui/common/               theme, widget drawing, grid, icons/font (see launcher.md's code map)
 desktop/src/main/kotlin/dev/ryly/deck/desktop/
-  Main.kt            window, tray, nav rail, pairing dialog
+  Main.kt            window, tray, nav rail, pairing dialog, --snapshot renderer
   link/Hub.kt        TLS WebSocket server, pairing, sessions, action dispatch, UI state
   link/Config.kt     config.json, paths
   link/Tls.kt        self-signed identity (tls.p12)
   link/Mdns.kt       JmDNS advertising on LAN IPv4 addresses
   link/AdbReverse.kt adb reverse for USB-attached decks
   sys/               Backends.kt interfaces; PulseAudio, UinputKeyboard + KeyMap, HostExec, Platform
-  ui/Editor.kt       deck canvas (shared drawing; select, drag with place() preview, resize), page bar, PreviewEnv
+  ui/Editor.kt       EditorState, deck canvas (pager, drag/carry, resize, page flips), page bar, PreviewEnv
   ui/Panels.kt       Add widget, page settings, widget inspector, key recorder, glyph picker, command dialog
   ui/Screens.kt      Commands, Devices (+ activity log), Settings
   ui/Theme.kt        DeckTheme: the shared theme with the deck's system color
@@ -160,7 +144,7 @@ app/src/main/java/dev/ryly/deck/link/
 
 ## Next
 
-- A gamepad key picker on the deck. Desktop Choice controls should use the same connected ToggleButton groups as the deck. The editor should have drag from Add widget, multi-select, and copy/paste between pages.
+- A gamepad key picker on the deck. Desktop Choice controls should use the same connected ToggleButton groups as the deck. The editor should have multi-select and copy/paste between pages.
 - Windows backends (WASAPI, `SendInput`) and macOS (CoreAudio, `CGEvent`). Package with Conveyor or jpackage.
 - MPRIS media widget, OBS WebSocket, per-app volume, pages that follow the focused app.
 - The RP5's gamepad buttons as PC shortcuts. The deck already reserves them (`isPadKey`).

@@ -67,6 +67,7 @@ fun main(args: Array<String>) {
     // Started at login (or from a menu with --hidden): stay in the tray.
     val startHidden = "--hidden" in args
     // Dev aid: `--snapshot out.png` renders the window offscreen to a PNG every 2 s (no screen capture).
+    // It shows no window and no tray icon: the real session isn't touched.
     val snapshot = args.indexOf("--snapshot").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
     application {
         val scope = rememberCoroutineScope()
@@ -75,24 +76,22 @@ fun main(args: Array<String>) {
         fun quit() { hub.stop(); exitApplication() }
 
         if (snapshot != null) LaunchedEffect(Unit) {
+            val input = args.indexOf("--snapshot-input").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
             while (true) {
                 kotlinx.coroutines.delay(2000)
-                runCatching {
-                    val scene = androidx.compose.ui.ImageComposeScene(1360, 860, androidx.compose.ui.unit.Density(1f)) { App(hub) }
-                    try {
-                        scene.render(0)
-                        java.io.File(snapshot).writeBytes(scene.render(1_000_000_000).encodeToData()!!.bytes)
-                    } finally {
-                        scene.close()
-                    }
-                }
+                // A scripted run waits for a deck (with its layout), then renders once: a long script
+                // blocks this thread, and repeating it would starve the deck's connection.
+                val ready = hub.decks.any { it.layout != null && it.info != null }
+                if (input != null && !ready) continue
+                runCatching { renderSnapshot(hub, snapshot, input) }.onFailure { it.printStackTrace() }
+                if (input != null) { System.err.println("snapshot written: $snapshot"); break }
             }
         }
 
         // A deck asking to pair brings the window back.
-        LaunchedEffect(hub.attention) { if (hub.attention > 0) visible = true }
+        LaunchedEffect(hub.attention) { if (hub.attention > 0 && snapshot == null) visible = true }
 
-        run {
+        if (snapshot == null) {
             Tray(
                 icon = painterResource(Res.drawable.ic_launcher_fg),
                 tooltip = "Deck",
@@ -107,7 +106,8 @@ fun main(args: Array<String>) {
         val state = rememberWindowState(size = DpSize(1360.dp, 860.dp))
         Window(
             onCloseRequest = { visible = false }, // keeps running in the tray
-            visible = visible,
+            // In snapshot mode the window stays hidden; it only keeps the application running.
+            visible = visible && snapshot == null,
             state = state,
             title = "Deck",
             icon = painterResource(Res.drawable.ic_launcher_fg),
@@ -192,5 +192,56 @@ private fun NoDeck() {
             Text("No deck connected", style = MaterialTheme.typography.titleLarge)
             Text("On the deck: Settings → Computers", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/**
+ * Dev aid: renders the window offscreen to [out]. [input] optionally replays mouse input first, as
+ * space-separated steps: `c:x,y` clicks, `d:x,y` presses, `m:x,y` moves there (pressed, in small
+ * steps), `w` waits a second. The button is never let go at the end, so a drag is shown in
+ * progress; the pointer's last spot is marked with a magenta dot. Editor changes are never sent to
+ * the deck here ([LocalDryRun]), but other screens' buttons (Run now, Unpair...) do act: only
+ * script clicks in the editor.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun renderSnapshot(hub: Hub, out: String, input: String?) {
+    val scene = androidx.compose.ui.ImageComposeScene(1360, 860, androidx.compose.ui.unit.Density(1f)) {
+        androidx.compose.runtime.CompositionLocalProvider(dev.ryly.deck.desktop.ui.LocalDryRun provides true) { App(hub) }
+    }
+    try {
+        var t = 0L
+        fun frame(ms: Long = 16) { t += ms * 1_000_000; scene.render(t) }
+        frame(); frame(1000)
+        var at = androidx.compose.ui.geometry.Offset.Zero
+        var down = false
+        fun send(type: androidx.compose.ui.input.pointer.PointerEventType, p: androidx.compose.ui.geometry.Offset, pressed: Boolean) {
+            scene.sendPointerEvent(
+                type, p, timeMillis = t / 1_000_000,
+                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+                buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = pressed),
+                button = androidx.compose.ui.input.pointer.PointerButton.Primary,
+            )
+            frame()
+        }
+        val ev = androidx.compose.ui.input.pointer.PointerEventType
+        for (step in input?.split(' ')?.filter { it.isNotBlank() }.orEmpty()) {
+            val xy = step.substringAfter(':', "").split(',').mapNotNull { it.trim().toFloatOrNull() }
+            val p = if (xy.size == 2) androidx.compose.ui.geometry.Offset(xy[0], xy[1]) else at
+            when (step.first()) {
+                'c' -> { send(ev.Move, p, false); send(ev.Press, p, true); send(ev.Release, p, false); frame(500) }
+                'd' -> { send(ev.Move, p, false); send(ev.Press, p, true); down = true }
+                'm' -> for (i in 1..12) send(ev.Move, at + (p - at) * (i / 12f), down)
+                'w' -> repeat(60) { frame() }
+            }
+            at = p
+        }
+        frame(); frame(400)
+        val img = scene.render(t + 1)
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(img.width, img.height)
+        surface.canvas.drawImage(img, 0f, 0f)
+        if (input != null) surface.canvas.drawCircle(at.x, at.y, 6f, org.jetbrains.skia.Paint().apply { color = 0xFFFF00FF.toInt() })
+        java.io.File(out).writeBytes(surface.makeImageSnapshot().encodeToData()!!.bytes)
+    } finally {
+        scene.close()
     }
 }

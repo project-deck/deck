@@ -37,10 +37,14 @@ import kotlin.math.roundToInt
 // plugs the deck's live state and actions into it.
 
 @Composable
-fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) {
+fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) =
+    dev.ryly.deck.ui.common.WidgetContent(rememberDeckEnv(vm), w, enabled)
+
+/** The deck's live state and actions, for the shared widget drawing. */
+@Composable
+fun rememberDeckEnv(vm: MainViewModel): WidgetEnv {
     val scope = rememberCoroutineScope()
-    val env = remember(vm, scope) { DeckWidgetEnv(vm, scope) }
-    dev.ryly.deck.ui.common.WidgetContent(env, w, enabled)
+    return remember(vm, scope) { DeckWidgetEnv(vm, scope) }
 }
 
 private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: CoroutineScope) : WidgetEnv {

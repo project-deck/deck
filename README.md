@@ -6,16 +6,15 @@ Turns a rooted Retroid Pocket 5 into a docked stream deck / macro pad, which you
 - **Desktop companion** (`desktop/`, Linux first): pair it with the deck to get PC controls (volume, mic, commands, shortcuts, typing) as deck widgets, and to edit the deck's layout from the PC.
 - **Charge limiter**: a Magisk boot script that keeps the battery at about 80%. While docked, it powers the device straight from USB (bypass charging).
 
-Status: the launcher and deck UI work on the device. The desktop companion works on Linux (early). Home-automation control isn't built yet.
+Status: the launcher and deck work on the device. The desktop companion works on Linux (early). Home-automation control isn't built yet.
 
 ## Quick start
 
 Needs a rooted RP5 (Magisk) connected over `adb`, and the Android SDK.
 
 ```sh
-# App
-./gradlew assembleRelease
-adb install -r app/build/outputs/apk/release/app-release.apk
+# App (scripts/deck.sh finds the RP5 among adb devices; DECK_SERIAL overrides)
+scripts/deck.sh deck-release
 adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity
 
 # Charge limiter (runs now and at every boot)
@@ -28,8 +27,8 @@ Grant Deck root in Magisk when it asks.
 
 ```sh
 # Desktop companion (Linux)
-./gradlew :desktop:createDistributable
-desktop/build/compose/binaries/main/app/Deck/bin/Deck
+scripts/deck.sh desktop            # build and run it here (Ctrl+C quits)
+scripts/deck.sh desktop-install    # or install it: app menu entry, starts at login in the tray
 ```
 
 Then on the deck: Settings → Computers, pick your PC, and confirm the code.

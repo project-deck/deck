@@ -136,9 +136,9 @@ fun IconAction(icon: DrawableResource, label: String, enabled: Boolean = true, t
 
 /** Big shaped tile: icon in an expressive shape with a caption (Add widget, like the deck's panel). */
 @Composable
-fun ShapeTile(icon: DrawableResource, label: String, shape: Shape, container: Color, content: Color, size: Dp = 64.dp, onClick: () -> Unit) {
+fun ShapeTile(icon: DrawableResource, label: String, shape: Shape, container: Color, content: Color, modifier: Modifier = Modifier, size: Dp = 64.dp, onClick: () -> Unit) {
     Column(
-        Modifier.width(size + 28.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier.width(size + 28.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(size).clip(shape).background(container), contentAlignment = Alignment.Center) { Ico(icon, tint = content, size = size * 0.4f) }

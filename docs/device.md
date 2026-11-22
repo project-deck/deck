@@ -15,9 +15,7 @@ Retroid has no official Android 14+ update. The RP5 was discontinued on 2026-09-
 
 ## Access
 
-- ADB works over USB or over Wi-Fi (`10.10.1.71:5555`). Run `adb devices -l` to see which.
-- Root: `adb shell "su -c '...'"`. The device shell is `mksh` and doesn't do brace expansion. For anything non-trivial, push a script to `/data/local/tmp/` and run it with `sh`.
-- `adb shell` cuts `su -c 'cd x; ...'` into separate arguments. Use absolute paths or a pushed script.
+- ADB over USB or Wi-Fi (`10.10.1.71:5555`), often both at once. Root: `adb shell "su -c '...'"`; the shell is `mksh`. Working tips are in AGENTS.md.
 
 ## Kernel facts
 

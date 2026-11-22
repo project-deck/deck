@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -71,6 +72,7 @@ import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.newWidget
 import dev.ryly.deck.data.src
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
@@ -116,14 +118,37 @@ private fun PanelColumn(title: String, onClose: (() -> Unit)? = null, content: @
 fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState, op: (EditOp) -> Unit) {
     val c = MaterialTheme.colorScheme
     fun spot(w: Int, h: Int, probe: Widget) = st.cell ?: layout.firstFree(st.page, w, h, probe)
+    // Search matches what the deck's own Add widget search does: the shown name or the type.
+    var query by remember { mutableStateOf("") }
+    val q = query.trim()
+    fun shown(t: WidgetType, name: String) = q.isEmpty() || name.contains(q, ignoreCase = true) || t.title.contains(q, ignoreCase = true)
+    fun parkedName(w: Widget) = w.label.ifBlank { if (w.type == WidgetType.APP) deck.live?.apps?.get(w.opt("app"))?.label ?: w.type.title else w.type.title }
     PanelColumn("Add widget", onClose = { st.side = Side.PAGE }) {
-        val parked = layout.pruned().parked
+        OutlinedTextField(
+            query, { query = it.take(32) }, Modifier.fillMaxWidth(),
+            placeholder = { Text("Search") },
+            leadingIcon = { Ico(Res.drawable.ic_search) },
+            trailingIcon = if (query.isNotEmpty()) { { IconAction(Res.drawable.ic_close, "Clear") { query = "" } } } else null,
+            singleLine = true, shape = CircleShape,
+        )
+        val parked = layout.pruned().parked.filter { shown(it.type, parkedName(it)) }
+        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote }, hub.config.name to WidgetType.entries.filter { it.remote })
+            .map { (title, types) -> title to types.filter { shown(it, it.title) } }
+            .filter { it.second.isNotEmpty() }
+        if (parked.isEmpty() && groups.isEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                Ico(Res.drawable.ic_search, Modifier.alpha(0.3f), size = 56.dp)
+            }
+        }
         if (parked.isNotEmpty()) {
             Column {
                 SectionHeader("Recently removed")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     parked.forEach { w ->
-                        ShapeTile(w.iconOr(defaultGlyph(w)), w.displayLabel, widgetShape(2, preview = true), c.tertiaryContainer, c.onTertiaryContainer) {
+                        ShapeTile(
+                            w.iconOr(defaultGlyph(w)), parkedName(w), widgetShape(2, preview = true), c.tertiaryContainer, c.onTertiaryContainer,
+                            Modifier.dragToDeck(st) { w to Source.PARKED },
+                        ) {
                             val (x, y) = spot(w.w, w.h, w) ?: (0 to 0)
                             op(EditOp.Place(w.copy(page = st.page, x = x.coerceAtMost(layout.cols - w.w), y = y.coerceAtMost(layout.rows - w.h)).toDto()))
                             st.cell = null
@@ -132,16 +157,22 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
                 }
             }
         }
-        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote }, hub.config.name to WidgetType.entries.filter { it.remote })
         for ((title, types) in groups) {
             Column {
                 SectionHeader(title)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     types.forEachIndexed { i, t ->
-                        ShapeTile(t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer) {
+                        val opts = if (t.remote) mapOf("src" to hub.config.pcId) else emptyMap()
+                        ShapeTile(
+                            t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer,
+                            // Dragged, it's shown at the size the deck will give it.
+                            Modifier.dragToDeck(st) {
+                                newWidget(t, NEW_ID, st.page).let { n -> n.copy(w = n.w.coerceAtMost(layout.maxW(t)), h = n.h.coerceAtMost(layout.maxH(t)), opts = n.opts + opts) } to Source.NEW
+                            },
+                        ) {
                             val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
                             val at = spot(t.defW, t.defH, probe)
-                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, if (t.remote) mapOf("src" to hub.config.pcId) else emptyMap()))
+                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts))
                             st.cell = null
                         }
                     }

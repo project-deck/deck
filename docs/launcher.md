@@ -9,25 +9,11 @@ Switching screens (button, dock, Home key) slides the deck up into view or back 
 
 Swiping down on plain Home pulls the **notifications panel** down from the top 1:1 instead (the first movement picks the direction). The bell button top left (a DND icon while Do not disturb is on, with the count next to it) opens it too, reached with Up from the app row. The panel lists clearable notifications (ongoing ones and group summaries are skipped). The top row has Do not disturb, Sound, Vibration and Clear all. DND is its own toggle; while it's on, Sound and Vibration read as off and are disabled. Sound switches the ringer between normal and vibrate. It never uses `RINGER_MODE_SILENT`, because on Android 13 the system turns that into DND (`set_zen_mode: important_interruptions,ringerModeExternal` in `dumpsys notification`). Vibration sets `ring_vibration_intensity` and `notification_vibration_intensity` to 0 (off) or deletes them (system default) through root, so sound off plus vibration off is quiet without DND. Swipe a notification sideways (it follows the finger) or press Left/Right to dismiss it. Notifications with buttons show Open plus their actions (reply actions are skipped). On the gamepad, A on such a card moves focus onto its buttons, A again picks one, and B goes back to the card. Without buttons, tap or A opens it. B, tapping the scrim or dragging the panel up closes the panel. Notifications come from `sys/NotificationService.kt`, a `NotificationListenerService` that `Root.ensurePermissions` enables with `cmd notification allow_listener`.
 
-The design aims for minimal text, icons first, labels shown only on focus, dark OLED surfaces, and full support for both the gamepad and touch.
-
 ## Build and install
 
-```sh
-# Daily iteration (non-minified, non-debuggable: fast incremental D8, ART-optimized)
-./gradlew assembleDev
-adb install -r app/build/outputs/apk/dev/app-dev.apk
+`scripts/deck.sh deck` (dev: non-minified, fast incremental builds) or `scripts/deck.sh deck-release` (R8 minified, ~4 MB). The first time, make it the home app: `adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity`. Both variants are signed with the local debug key, so they replace each other without losing data. `lint.checkReleaseBuilds` is off; run `./gradlew lint` when needed.
 
-# Final build (R8 minified + resource shrunk, ~3 MB APK)
-./gradlew assembleRelease
-adb install -r app/build/outputs/apk/release/app-release.apk
-
-adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity   # first time only
-```
-
-Use `dev` or `release` builds on the device; `debug` Compose builds are noticeably slower there. Both are signed with the local debug key, so `adb install -r` swaps between them cleanly. `lint.checkReleaseBuilds` is off so builds don't run `lintVital` on every install; run `./gradlew lint` explicitly when needed.
-
-Toolchain: AGP 9.5.2, Gradle 9.8.2 (JDK 21 daemon), Kotlin Compose plugin 2.4.21. `compileSdk` 37, `minSdk` 33, `targetSdk` 36. Main libraries: Compose BOM, Material 3 1.5.0, `graphics-shapes`, `material-kolor` (seed-color themes).
+Toolchain: AGP 9.5.2, Gradle 9.8.2 (JDK 21 daemon), Kotlin 2.4.21. `compileSdk` 37, `minSdk` 33, `targetSdk` 36. Main libraries: Compose BOM, Material 3 1.5.0, `graphics-shapes`, `material-kolor` (seed-color themes); `shared/` uses Compose Multiplatform 1.13.
 
 ## Code map
 
@@ -43,6 +29,7 @@ shared/ui/src/commonMain/
     Visuals.kt        Ico, focus rings, BigSlider, BatteryGlyph
     Theme.kt          seed/dynamic schemes, AppTheme, widget colors, typography (systemScheme is per platform)
     Grid.kt           DeckGrid geometry and spacing, EmptyState, PageDots
+    Editing.kt        EditSpec (corner, page-flip timing), LiftedWidget (a dragged widget), FlipTab
     Glyphs.kt         generated glyph map
   composeResources/   all icons (drawable/ic_*.xml) and Google Sans Flex
 ```
@@ -146,8 +133,6 @@ Long-press the deck to edit. Bottom bar: Add widget and deck settings on the lef
 - **Overflow mode:** adding to a full page holds the widget over the grid with "This page is full" on top. Drag it or tap a cell to place it with the rules above, or use the bar: × cancels, Add page puts it on a new page.
 
 Popups have a close button (touch only; B closes them on the gamepad), except the Home brightness and volume slider popups which dismiss by tapping outside or pressing B.
-
-**No idle animation on the deck:** nothing on the deck screen may move on its own unless it's in edit mode or explicitly requested. Transitions in response to input or state changes (presses, toggles, value changes, page swipes) are fine. Keep bouncy springs (`*SpatialSpec`) sparse—only where playful overshoot fits (such as page dots, press feedback, or drag-and-drop settle)—and use smooth `tween` or critically damped `*EffectsSpec()` for fills, bounded sizes, layout shifts, focus rings, fades, and exits.
 
 ## Docked behavior
 

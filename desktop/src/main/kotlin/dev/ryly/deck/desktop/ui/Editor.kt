@@ -1,10 +1,17 @@
 package dev.ryly.deck.desktop.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +25,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -28,8 +37,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -48,25 +60,35 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import dev.ryly.deck.data.DeckLayout
+import dev.ryly.deck.data.Look
+import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
@@ -74,24 +96,26 @@ import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.DeckInfo
 import dev.ryly.deck.protocol.DeckLive
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.toDto
 import dev.ryly.deck.protocol.toLayout
 import dev.ryly.deck.protocol.toLook
-import kotlin.math.roundToInt
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.DeckGrid
+import dev.ryly.deck.ui.common.EditSpec
 import dev.ryly.deck.ui.common.EmptyState
+import dev.ryly.deck.ui.common.FlipTab
 import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.LiftedWidget
 import dev.ryly.deck.ui.common.PageDots
 import dev.ryly.deck.ui.common.WidgetAction
 import dev.ryly.deck.ui.common.WidgetContent
 import dev.ryly.deck.ui.common.WidgetEnv
 import dev.ryly.deck.ui.common.WidgetLive
 import dev.ryly.deck.ui.common.focusBrush
+import dev.ryly.deck.ui.common.isDark
+import dev.ryly.deck.ui.common.isFlat
+import dev.ryly.deck.ui.common.rememberScheme
 import dev.ryly.deck.ui.common.ring
 import kotlinx.coroutines.delay
 import java.awt.Cursor
@@ -100,9 +124,33 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** True in offscreen test renders (`--snapshot-input`): edits are logged, never sent to the deck. */
+val LocalDryRun = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** Which side panel is open next to the page. */
 enum class Side { PAGE, WIDGET, ADD }
+
+/** Where a carried widget comes from. */
+enum class Source { DECK, PARKED, NEW }
+
+/** Id of a new widget while it's carried; the deck gives it a real one when it adds it. */
+const val NEW_ID = -1L
+
+/**
+ * A widget being dragged: off the deck, out of Recently removed, or a new one from Add widget.
+ * [grab] is where it's held, as a fraction of its size, so it stays under the pointer as grabbed.
+ */
+class Carry(val widget: Widget, val source: Source, val grab: Offset) {
+    /** The pointer, in window px. */
+    var pointer by mutableStateOf(Offset.Unspecified)
+}
+
+/** A resize in progress: [delta] is how far the handle has moved, in deck screen px. */
+class Resize(val widget: Widget) {
+    var delta by mutableStateOf(Offset.Zero)
+}
 
 class EditorState {
     var page by mutableIntStateOf(0)
@@ -113,11 +161,66 @@ class EditorState {
     /** Geometry asked of the deck but not yet seen in a layout, so drops don't snap back meanwhile. */
     val pending = mutableStateMapOf<Long, Widget>()
 
+    var carry by mutableStateOf<Carry?>(null)
+    var resize by mutableStateOf<Resize?>(null)
+
+    /** The deck screen as drawn (coordinates, grid, scaled density), set by the canvas. */
+    var screen: LayoutCoordinates? = null
+    var grid by mutableStateOf<DeckGrid?>(null)
+    var deckDensity by mutableStateOf<Density?>(null)
+
+    /** Where a dropped widget was let go (cell units), so it settles from there instead of jumping. */
+    val settle = HashMap<Long, Offset>()
+
+    /** Page to show once the deck's next layout arrives (a page just added). */
+    var nextPage: Int? = null
+
+    /** Applies the carry or resize being let go; set by the editor. */
+    var release: () -> Unit = {}
+
+    /** Moves keyboard focus back to the editor (out of a text field); set by the editor. */
+    var focusEditor: () -> Unit = {}
+
     fun goTo(p: Int, pages: Int) {
         val n = p.coerceIn(0, (pages - 1).coerceAtLeast(0))
         if (n != page) { page = n; selected = null; cell = null; if (side == Side.WIDGET) side = Side.PAGE }
     }
+
+    /** The carried widget's top-left corner in deck screen px (may be off the screen). */
+    fun carriedTopLeft(): Offset? {
+        val c = carry ?: return null
+        val s = screen?.takeIf { it.isAttached } ?: return null
+        val g = grid ?: return null
+        if (!c.pointer.isSpecified) return null
+        return s.windowToLocal(c.pointer) - Offset(c.grab.x * g.span(c.widget.w), c.grab.y * g.span(c.widget.h))
+    }
+
+    /** Where the carried or resized widget would land now, or null if it would go nowhere. */
+    fun proposal(current: DeckLayout): Widget? {
+        val g = grid ?: return null
+        resize?.let { r ->
+            val w = r.widget
+            val t = w.type
+            return w.copy(
+                w = ((g.span(w.w) + r.delta.x + g.gap) / g.pitch).roundToInt().coerceIn(t.minW, min(current.maxW(t), current.cols - w.x)),
+                h = ((g.span(w.h) + r.delta.y + g.gap) / g.pitch).roundToInt().coerceIn(t.minH, min(current.maxH(t), current.rows - w.y)),
+            )
+        }
+        val c = carry ?: return null
+        val s = screen?.takeIf { it.isAttached } ?: return null
+        if (!c.pointer.isSpecified) return null
+        val local = s.windowToLocal(c.pointer)
+        // Only over the deck screen; let go anywhere else and nothing changes.
+        if (local.x !in 0f..s.size.width.toFloat() || local.y !in 0f..s.size.height.toFloat()) return null
+        val tl = carriedTopLeft() ?: return null
+        return g.snap(c.widget.copy(page = page), tl)
+    }
 }
+
+/** The deck as this editor shows it: the deck's last layout with optimistic drops applied. */
+private fun DeckLayout.withPending(pending: Map<Long, Widget>): DeckLayout =
+    if (pending.isEmpty()) this
+    else copy(widgets = widgets.map { pending[it.id] ?: it } + pending.values.filter { p -> widgets.none { it.id == p.id } })
 
 @Composable
 fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
@@ -129,57 +232,152 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
     }
     val layout = remember(msg) { msg.layout.toLayout() }
     LaunchedEffect(msg) { st.pending.clear() }
+    // Stay on the same page (by identity) when pages move, or go to the page just asked for.
+    val lastLayout = remember { arrayOfNulls<DeckLayout>(1) }
+    LaunchedEffect(layout) {
+        val old = lastLayout[0]
+        lastLayout[0] = layout
+        val next = st.nextPage
+        st.nextPage = null
+        val id = old?.pageInfo?.getOrNull(st.page)?.id
+        val i = if (next != null) next else layout.pageInfo.indexOfFirst { it.id == id }
+        if (i >= 0) st.goTo(i, layout.pages)
+    }
     // If the deck didn't change anything (a refused or no-op drop), no new layout comes back; don't
     // keep showing the guessed positions.
     LaunchedEffect(st.pending.toMap()) { if (st.pending.isNotEmpty()) { delay(1500); st.pending.clear() } }
-    // Follow the deck when it changes page itself (swipes, Show on deck).
-    LaunchedEffect(msg.page) { st.goTo(msg.page, layout.pages) }
+    // Follow the deck when it shows another page (swipes, Show on deck); not when pages just move.
+    val deckShows = layout.pageInfo.getOrNull(msg.page)?.id
+    LaunchedEffect(deckShows) { if (deckShows != null) st.goTo(msg.page, layout.pages) }
     LaunchedEffect(layout.pages) { st.page = st.page.coerceIn(0, (layout.pages - 1).coerceAtLeast(0)) }
     val selected = layout.widgets.find { it.id == st.selected }
     LaunchedEffect(selected == null) { if (selected == null && st.side == Side.WIDGET) st.side = Side.PAGE }
-    fun op(o: EditOp) = hub.edit(deck, o)
+    val dryRun = LocalDryRun.current
+    fun op(o: EditOp) = if (dryRun) println("dry run, not sent: $o") else hub.edit(deck, o)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val current = layout.withPending(st.pending)
+    val env = rememberPreviewEnv(hub, deck, info)
+    val homeLook = remember(msg.home) { msg.home.toLook() }
+    val lookOf: (Int) -> Look = { p -> layout.pageInfo.getOrNull(p)?.look ?: homeLook }
 
-    Row(
-        Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
-            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when {
-                e.isCtrlPressed && e.key == Key.Z && e.isShiftPressed -> { op(EditOp.Redo); true }
-                e.isCtrlPressed && e.key == Key.Z -> { op(EditOp.Undo); true }
-                e.isCtrlPressed && e.key == Key.Y -> { op(EditOp.Redo); true }
-                e.key == Key.PageDown -> { st.goTo(st.page + 1, layout.pages); true }
-                e.key == Key.PageUp -> { st.goTo(st.page - 1, layout.pages); true }
-                else -> false
+    SideEffect {
+        st.release = { release(st, current, ::op) }
+        st.focusEditor = { runCatching { focus.requestFocus() } }
+    }
+
+    var overlay by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { overlay = it }) {
+        Row(
+            // onKeyEvent, not preview: a focused text field (search, labels) gets Ctrl+Z and PgUp first.
+            Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when {
+                    e.key == Key.Escape && st.carry != null -> { st.carry = null; true }
+                    e.isCtrlPressed && e.key == Key.Z && e.isShiftPressed -> { op(EditOp.Redo); true }
+                    e.isCtrlPressed && e.key == Key.Z -> { op(EditOp.Undo); true }
+                    e.isCtrlPressed && e.key == Key.Y -> { op(EditOp.Redo); true }
+                    e.key == Key.PageDown -> { st.goTo(st.page + 1, layout.pages); true }
+                    e.key == Key.PageUp -> { st.goTo(st.page - 1, layout.pages); true }
+                    else -> false
+                }
+            },
+        ) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
+                // Toolbar: history on the left, Add widget on the right.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconAction(Res.drawable.ic_g_undo, "Undo", enabled = msg.canUndo) { op(EditOp.Undo) }
+                    IconAction(Res.drawable.ic_g_redo, "Redo", enabled = msg.canRedo) { op(EditOp.Redo) }
+                    Spacer(Modifier.weight(1f))
+                    Button({ st.side = Side.ADD; st.selected = null }, shapes = ButtonDefaults.shapes()) {
+                        Ico(Res.drawable.ic_add, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Add widget")
+                    }
+                }
+                Spacer(Modifier.size(16.dp))
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    DeckCanvas(env, info, layout, current, lookOf, st)
+                }
+                Spacer(Modifier.size(16.dp))
+                PageBar(layout, st, ::op)
             }
-        },
-    ) {
-        Column(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
-            // Toolbar: history on the left, Add widget on the right.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconAction(Res.drawable.ic_g_undo, "Undo", enabled = msg.canUndo) { op(EditOp.Undo) }
-                IconAction(Res.drawable.ic_g_redo, "Redo", enabled = msg.canRedo) { op(EditOp.Redo) }
-                Spacer(Modifier.weight(1f))
-                Button({ st.side = Side.ADD; st.selected = null }, shapes = ButtonDefaults.shapes()) {
-                    Ico(Res.drawable.ic_add, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Add widget")
+            Surface(
+                Modifier.width(380.dp).fillMaxHeight().padding(top = 16.dp, end = 16.dp, bottom = 16.dp),
+                shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                when {
+                    st.side == Side.ADD -> AddWidgetPanel(hub, deck, layout, st, ::op)
+                    st.side == Side.WIDGET && selected != null -> Inspector(hub, selected, st, ::op)
+                    else -> PagePanel(info, layout, msg.home, st, ::op)
                 }
             }
-            Spacer(Modifier.size(16.dp))
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                DeckCanvas(hub, deck, info, layout, msg.home, st, ::op, roundedText = info.roundedText)
-            }
-            Spacer(Modifier.size(16.dp))
-            PageBar(layout, st, ::op)
         }
-        Surface(
-            Modifier.width(380.dp).fillMaxHeight().padding(top = 16.dp, end = 16.dp, bottom = 16.dp),
-            shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            when {
-                st.side == Side.ADD -> AddWidgetPanel(hub, deck, layout, st, ::op)
-                st.side == Side.WIDGET && selected != null -> Inspector(hub, selected, st, ::op)
-                else -> PagePanel(info, layout, msg.home, st, ::op)
+
+        // The carried widget follows the pointer over the whole window (so it can come from the
+        // Add widget panel), at the deck's scale and in the colors of the page shown.
+        val c = st.carry
+        val dd = st.deckDensity
+        val g = st.grid
+        val o = overlay
+        if (c != null && dd != null && g != null && o != null && c.pointer.isSpecified) {
+            CompositionLocalProvider(LocalDensity provides dd) {
+                DeckTheme(lookOf(st.page), info.systemSeed, info.roundedText) {
+                    LiftedWidget(env, c.widget, g) {
+                        if (!o.isAttached) Offset.Zero
+                        else o.windowToLocal(c.pointer) - Offset(c.grab.x * g.span(c.widget.w), c.grab.y * g.span(c.widget.h))
+                    }
+                }
             }
+        }
+    }
+}
+
+/** Lets go of the carried or resized widget: asks the deck to put it where it was dropped. */
+private fun release(st: EditorState, current: DeckLayout, op: (EditOp) -> Unit) {
+    val c = st.carry
+    val r = st.resize
+    val t = st.proposal(current)
+    val from = st.carriedTopLeft()
+    val g = st.grid
+    st.carry = null
+    st.resize = null
+    val w = c?.widget ?: r?.widget ?: return
+    // Settle from where it was let go: onto its new spot, or back to where it came from.
+    if (c != null && from != null && g != null) st.settle[w.id] = g.cells(from)
+    if (t == null || t == w) return
+    val plan = current.place(t)
+    // Show the deck's result right away; its layout echo replaces it.
+    plan?.layout?.widgets?.forEach { st.pending[it.id] = it }
+    when (c?.source) {
+        Source.NEW -> op(EditOp.Add(t.type.name, t.page, t.x, t.y, t.opts))
+        else -> if (plan != null) op(EditOp.Place(t.toDto()))
+    }
+}
+
+/**
+ * Lets this element be dragged onto the deck: [make] gives the widget to carry (held by its
+ * center); dropping it on the deck screen puts it there.
+ */
+@Composable
+fun Modifier.dragToDeck(st: EditorState, make: () -> Pair<Widget, Source>): Modifier {
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val makeNow by rememberUpdatedState(make)
+    return onGloballyPositioned { coords[0] = it }.pointerInput(Unit) {
+        detectDragGestures(
+            onDragStart = { at ->
+                val lc = coords[0]
+                if (lc != null && lc.isAttached) {
+                    val (w, src) = makeNow()
+                    st.selected = null
+                    st.settle.clear()
+                    st.carry = Carry(w, src, Offset(0.5f, 0.5f)).also { it.pointer = lc.localToWindow(at) }
+                }
+            },
+            onDragEnd = { st.release() },
+            onDragCancel = { st.carry = null },
+        ) { ch, _ ->
+            ch.consume()
+            val lc = coords[0]
+            if (lc != null && lc.isAttached) st.carry?.pointer = lc.localToWindow(ch.position)
         }
     }
 }
@@ -192,12 +390,25 @@ private fun PageBar(layout: DeckLayout, st: EditorState, op: (EditOp) -> Unit) {
         PageDots(n, st.page, Modifier.padding(horizontal = 16.dp)) { st.goTo(it, n) }
         IconAction(Res.drawable.ic_chevron_right, "Next page", enabled = st.page < n - 1) { st.goTo(st.page + 1, n) }
         Spacer(Modifier.width(32.dp))
-        IconAction(Res.drawable.ic_g_chevron_left, "Move page left", enabled = st.page > 0) { op(EditOp.MovePage(st.page, -1)); st.page-- }
-        IconAction(Res.drawable.ic_chevron_right, "Move page right", enabled = st.page < n - 1) { op(EditOp.MovePage(st.page, 1)); st.page++ }
-        IconAction(Res.drawable.ic_library_add, "Add page") { op(EditOp.AddPage(st.page)); st.page = if (n == 0) 0 else st.page + 1 }
+        // The editor stays on the moved page when the deck's new layout comes back.
+        IconAction(Res.drawable.ic_g_chevron_left, "Move page left", enabled = st.page > 0) { op(EditOp.MovePage(st.page, -1)) }
+        IconAction(Res.drawable.ic_chevron_right, "Move page right", enabled = st.page < n - 1) { op(EditOp.MovePage(st.page, 1)) }
+        IconAction(Res.drawable.ic_library_add, "Add page") { st.nextPage = if (n == 0) 0 else st.page + 1; op(EditOp.AddPage(st.page)) }
         IconAction(Res.drawable.ic_delete, "Delete page", enabled = n > 0) { op(EditOp.RemovePage(st.page)) }
         IconAction(Res.drawable.ic_open_in_new, "Show on deck", enabled = n > 0) { op(EditOp.ShowPage(st.page)) }
     }
+}
+
+@Composable
+private fun rememberPreviewEnv(hub: Hub, deck: DeckConn, info: DeckInfo): WidgetEnv {
+    val sink by hub.audio.sink.collectAsState()
+    val source by hub.audio.source.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    return PreviewEnv(
+        hub.config.pcId, deck.live ?: DeckLive(), sink?.let { it.volume to it.muted }, source?.let { it.volume to it.muted },
+        hub.config.commands.associate { it.id to it.name }, info.clock24, now,
+    )
 }
 
 /**
@@ -255,52 +466,36 @@ private class PreviewEnv(
     override fun act(w: Widget, a: WidgetAction) {}
 }
 
-private enum class Drag { NONE, MOVE, RESIZE }
-
 /** The deck screen at its real proportions, scaled to fit, drawn with the deck's own code. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun DeckCanvas(hub: Hub, deck: DeckConn, info: DeckInfo, layout: DeckLayout, home: dev.ryly.deck.protocol.LookDto, st: EditorState, op: (EditOp) -> Unit, roundedText: Boolean) {
-    val homeLook = remember(home) { home.toLook() }
-    val page = st.page.coerceIn(0, (layout.pages - 1).coerceAtLeast(0))
-    val look = layout.pageInfo.getOrNull(page)?.look ?: homeLook
-    val sink by hub.audio.sink.collectAsState()
-    val source by hub.audio.source.collectAsState()
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
-    val env = PreviewEnv(
-        hub.config.pcId, deck.live ?: DeckLive(), sink?.let { it.volume to it.muted }, source?.let { it.volume to it.muted },
-        hub.config.commands.associate { it.id to it.name }, info.clock24, now,
-    )
+private fun DeckCanvas(env: WidgetEnv, info: DeckInfo, layout: DeckLayout, current: DeckLayout, lookOf: (Int) -> Look, st: EditorState) {
     // Mouse wheel flips pages (one flip per scroll burst).
     var lastFlip by remember { mutableLongStateOf(0L) }
-    val pages by rememberUpdatedState(layout.pages)
+    val pagesNow by rememberUpdatedState(layout.pages)
 
     BoxWithConstraints(
         Modifier.fillMaxSize().onPointerEvent(PointerEventType.Scroll) { e ->
             val d = e.changes.firstOrNull()?.scrollDelta ?: return@onPointerEvent
             val v = if (abs(d.x) > abs(d.y)) d.x else d.y
             val t = System.currentTimeMillis()
-            if (abs(v) > 0.5f && t - lastFlip > 350) { lastFlip = t; st.goTo(st.page + if (v > 0) 1 else -1, pages) }
+            if (abs(v) > 0.5f && t - lastFlip > 350) { lastFlip = t; st.goTo(st.page + if (v > 0) 1 else -1, pagesNow) }
         },
         contentAlignment = Alignment.Center,
     ) {
         val scale = min(maxWidth.value / info.screenW, maxHeight.value / info.screenH)
         val outer = LocalDensity.current
+        val deckDensity = remember(outer, scale) { Density(outer.density * scale, outer.fontScale) }
         Box(
             Modifier.size((info.screenW * scale).dp, (info.screenH * scale).dp)
                 .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
                 .padding(2.dp).clip(RoundedCornerShape(18.dp)),
         ) {
             // Lay the page out in the deck's own dp, then scale it down.
-            CompositionLocalProvider(LocalDensity provides Density(outer.density * scale, outer.fontScale)) {
-                DeckTheme(look, info.systemSeed, roundedText) {
+            CompositionLocalProvider(LocalDensity provides deckDensity) {
+                DeckTheme(lookOf(st.page), info.systemSeed, info.roundedText) {
                     Box(Modifier.size(info.screenW.dp, info.screenH.dp).background(MaterialTheme.colorScheme.background)) {
-                        if (layout.pages == 0) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("The deck is empty", null) }
-                        } else {
-                            PageArea(env, info, layout, page, st, op)
-                        }
+                        DeckScreen(env, info, layout, current, lookOf, st, deckDensity)
                     }
                 }
             }
@@ -309,136 +504,253 @@ private fun DeckCanvas(hub: Hub, deck: DeckConn, info: DeckInfo, layout: DeckLay
 }
 
 @Composable
-private fun PageArea(env: WidgetEnv, info: DeckInfo, layout: DeckLayout, page: Int, st: EditorState, op: (EditOp) -> Unit) {
+private fun DeckScreen(env: WidgetEnv, info: DeckInfo, layout: DeckLayout, current: DeckLayout, lookOf: (Int) -> Look, st: EditorState, deckDensity: Density) {
     val d = LocalDensity.current
-    val grid = with(d) { DeckGrid.compute(d, info.screenW.dp.toPx(), info.screenH.dp.toPx(), layout.cols, layout.rows) }
-    val current = layout.copy(widgets = layout.widgets.map { st.pending[it.id] ?: it })
-    var drag by remember { mutableStateOf(Drag.NONE) }
-    var dragId by remember { mutableStateOf<Long?>(null) }
-    var delta by remember { mutableStateOf(Offset.Zero) }
+    val widthPx = with(d) { info.screenW.dp.toPx() }
+    val grid = DeckGrid.compute(d, widthPx, with(d) { info.screenH.dp.toPx() }, layout.cols, layout.rows)
+    SideEffect { st.grid = grid; st.deckDensity = deckDensity }
 
-    /** Where the dragged widget would land. */
-    fun target(w: Widget): Widget = when (drag) {
-        Drag.MOVE -> grid.snap(w, grid.topLeft(w.x, w.y) + delta)
-        Drag.RESIZE -> {
-            val t = w.type
-            w.copy(
-                w = ((grid.span(w.w) + delta.x + grid.gap) / grid.pitch).roundToInt().coerceIn(t.minW, min(current.maxW(t), layout.cols - w.x)),
-                h = ((grid.span(w.h) + delta.y + grid.gap) / grid.pitch).roundToInt().coerceIn(t.minH, min(current.maxH(t), layout.rows - w.y)),
-            )
-        }
-        Drag.NONE -> w
-    }
-    val dragged = current.widgets.find { it.id == dragId }
-    // While dragging, preview what the deck will do: the same DeckLayout.place it runs on drop.
-    val proposal = dragged?.takeIf { drag != Drag.NONE }?.let(::target)
-    val plan = proposal?.let { if (it == dragged) null else current.place(it) }
+    // While dragging or resizing, preview what the deck will do: the same DeckLayout.place it runs on drop.
+    val proposal = st.proposal(current)
+    val moving = st.carry?.widget ?: st.resize?.widget
+    val unchanged = proposal != null && proposal == current.widgets.find { it.id == proposal.id }
+    val plan = proposal?.takeIf { !unchanged }?.let { current.place(it) }
     val shown = plan?.layout ?: current
-    val onPage = shown.widgets.filter { it.page == page }
-    val widgetsNow by rememberUpdatedState(current.widgets.filter { it.page == page })
-    val handleR = with(d) { 22.dp.toPx() }
 
-    fun hit(p: Offset): Widget? = widgetsNow.lastOrNull { w ->
-        val tl = grid.topLeft(w.x, w.y)
-        p.x in tl.x..(tl.x + grid.span(w.w)) && p.y in tl.y..(tl.y + grid.span(w.h))
+    val pager = rememberPagerState(initialPage = st.page) { layout.pages }
+    // The pager shows st.page, which is also the page clicks go to. If the pager ever comes to rest
+    // anywhere else (it keeps its page by key when pages are reordered), bring it back.
+    var resync by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pager) {
+        snapshotFlow { !pager.isScrollInProgress && pager.currentPage != st.page }.collect { if (it) resync++ }
     }
-    fun onHandle(p: Offset): Widget? = widgetsNow.find { it.id == st.selected }?.takeIf { w ->
-        val corner = grid.topLeft(w.x, w.y) + Offset(grid.span(w.w).toFloat(), grid.span(w.h).toFloat())
-        (p - corner).getDistance() < handleR * 1.6f
+    LaunchedEffect(st.page, layout.pages, resync) {
+        if (st.page in 0 until layout.pages && pager.currentPage != st.page) {
+            if (st.carry != null) pager.animateScrollToPage(st.page, animationSpec = tween(EditSpec.FLIP_ANIM_MS, easing = FastOutSlowInEasing))
+            else pager.animateScrollToPage(st.page)
+        }
     }
 
-    if (onPage.isEmpty() && drag == Drag.NONE) {
+    // Holding a carried widget at a screen edge flips pages; holding on flips again.
+    var edge by remember { mutableIntStateOf(0) }
+    val carrying = st.carry != null
+    val pagesNow by rememberUpdatedState(layout.pages)
+    LaunchedEffect(carrying) {
+        edge = 0
+        if (!carrying) return@LaunchedEffect
+        val zone = with(d) { EditSpec.FLIP_EDGE.toPx() }
+        var dir = 0
+        var since = 0L
+        while (true) {
+            val c = st.carry ?: break
+            val s = st.screen
+            val want = if (s == null || !s.isAttached || !c.pointer.isSpecified) 0 else {
+                val p = s.windowToLocal(c.pointer)
+                // A mouse overshoots, so the zone reaches a little past the screen edge too.
+                when {
+                    p.y !in 0f..s.size.height.toFloat() -> 0
+                    p.x in -zone..zone -> -1
+                    p.x in (s.size.width - zone)..(s.size.width + zone) -> 1
+                    else -> 0
+                }
+            }
+            val to = st.page + want
+            val ok = want != 0 && to in 0 until pagesNow
+            edge = if (ok) want else 0
+            val now = System.currentTimeMillis()
+            when {
+                !ok -> dir = 0
+                want != dir -> { dir = want; since = now }
+                now - since >= EditSpec.FLIP_DELAY_MS -> { st.goTo(to, pagesNow); since = now + EditSpec.FLIP_ANIM_MS }
+            }
+            delay(32)
+        }
+        edge = 0
+    }
+
+    // Input for the whole screen: click selects (or picks an empty cell), drag carries, the handle resizes.
+    val currentNow by rememberUpdatedState(current)
+    val handleR = with(d) { HANDLE.toPx() }
+    Box(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { st.screen = it }
+            .pointerInput(Unit) {
+                // The Initial pass, before the widgets: their own click handling (still there, though
+                // disabled, in buttons and toggles) would otherwise take the press first.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    down.consume()
+                    st.focusEditor()
+                    val g = st.grid ?: return@awaitEachGesture
+                    val onPage = currentNow.widgets.filter { it.page == st.page }
+                    val onHandle = onPage.find { it.id == st.selected }?.takeIf { w ->
+                        val corner = g.topLeft(w.x, w.y) + Offset(g.span(w.w).toFloat(), g.span(w.h).toFloat())
+                        (down.position - corner).getDistance() < handleR * 1.6f
+                    }
+                    val w = onHandle ?: onPage.lastOrNull { w ->
+                        val tl = g.topLeft(w.x, w.y)
+                        down.position.x in tl.x..(tl.x + g.span(w.w)) && down.position.y in tl.y..(tl.y + g.span(w.h))
+                    }
+                    if (w == null) {
+                        st.selected = null
+                        st.cell = g.cellAt(down.position)
+                        if (st.side == Side.WIDGET) st.side = Side.PAGE
+                        return@awaitEachGesture
+                    }
+                    st.selected = w.id
+                    st.cell = null
+                    st.side = Side.WIDGET
+                    var started = false
+                    var dropped = false
+                    try {
+                        while (true) {
+                            val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                            // A cancelled gesture (node removed, window closed) ends with a fake,
+                            // already-consumed release: that's not a drop.
+                            if (!ch.pressed) { dropped = !ch.isConsumed; break }
+                            val total = ch.position - down.position
+                            if (!started && total.getDistance() > viewConfiguration.touchSlop) {
+                                started = true
+                                if (onHandle != null) st.resize = Resize(w)
+                                else {
+                                    val tl = g.topLeft(w.x, w.y)
+                                    st.settle.clear()
+                                    st.carry = Carry(w, Source.DECK, Offset((down.position.x - tl.x) / g.span(w.w), (down.position.y - tl.y) / g.span(w.h)))
+                                }
+                            }
+                            if (started) {
+                                ch.consume()
+                                st.resize?.delta = total
+                                val s = st.screen
+                                if (s != null && s.isAttached) st.carry?.pointer = s.localToWindow(ch.position)
+                            }
+                        }
+                        if (started && dropped) st.release()
+                    } finally {
+                        // Interrupted (focus lost, window hidden): nothing stays lifted.
+                        if (st.carry?.widget?.id == w.id && st.carry?.source == Source.DECK) st.carry = null
+                        if (st.resize?.widget?.id == w.id) st.resize = null
+                    }
+                }
+            },
+    ) {
+        if (layout.pages == 0) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("The deck is empty", null) }
+        } else {
+            HorizontalPager(
+                state = pager,
+                // Pages keep their identity when they move, so nothing on them is rebuilt.
+                key = { layout.pageInfo.getOrNull(it)?.id ?: it.toLong() },
+                userScrollEnabled = false,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                DeckTheme(lookOf(page), info.systemSeed, info.roundedText) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        PageArea(env, shown, plan, proposal, moving, page, grid, st)
+                    }
+                }
+            }
+            for (dir in intArrayOf(-1, 1)) {
+                val look = lookOf((st.page + dir).coerceIn(0, layout.pages - 1))
+                FlipTab(dir, edge == dir, grid, widthPx, rememberScheme(look.theme.isDark(), look))
+            }
+        }
+    }
+}
+
+/** Radius of the resize handle on the selected widget. */
+private val HANDLE = 22.dp
+
+@Composable
+private fun PageArea(
+    env: WidgetEnv, shown: DeckLayout, plan: Plan?, proposal: Widget?, moving: Widget?,
+    page: Int, grid: DeckGrid, st: EditorState,
+) {
+    val d = LocalDensity.current
+    val c = MaterialTheme.colorScheme
+    val carriedId = st.carry?.widget?.id
+    // The carried widget is drawn floating under the pointer instead.
+    val onPage = shown.widgets.filter { it.page == page && it.id != carriedId }
+
+    if (onPage.isEmpty() && proposal?.page != page) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("This page is empty", null) }
     }
-    val c = MaterialTheme.colorScheme
     // The empty cell new widgets go to, while Add widget is open.
-    st.cell?.takeIf { st.side == Side.ADD }?.let { (x, y) ->
+    st.cell?.takeIf { st.side == Side.ADD && page == st.page && st.carry == null }?.let { (x, y) ->
         Box(Modifier.fillMaxSize().drawBehind {
             drawRoundRect(
-                c.primary, grid.topLeft(x, y), Size(grid.cell.toFloat(), grid.cell.toFloat()), CornerRadius(28.dp.toPx()),
+                c.primary, grid.topLeft(x, y), Size(grid.cell.toFloat(), grid.cell.toFloat()), CornerRadius(EditSpec.CORNER.toPx()),
                 style = Stroke(3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
             )
         })
     }
-    for (w in onPage) {
-        val isDragged = w.id == dragId && drag != Drag.NONE
-        val geo = if (isDragged) proposal ?: w else w
-        val tl = if (isDragged && drag == Drag.MOVE) grid.topLeft(w.x, w.y) + delta else grid.topLeft(geo.x, geo.y)
-        val selected = w.id == st.selected
-        val leaving = plan != null && plan.parked.any { it.id == w.id }
+    // Where the carried widget will land, like the deck's drop outline.
+    if (st.carry != null) proposal?.takeIf { it.page == page }?.let { t ->
         Box(
-            Modifier.offset { IntOffset(tl.x.toInt(), tl.y.toInt()) }
-                .size(with(d) { grid.span(geo.w).toDp() }, with(d) { grid.span(geo.h).toDp() })
-                .ring(if (selected) 1f else 0f, focusBrush(), RoundedCornerShape(28.dp), gap = 6.dp, width = 4.dp)
-                .alpha(if (leaving) 0.3f else if (isDragged && drag == Drag.MOVE) 0.9f else 1f)
-                .pointerHoverIcon(PointerIcon(Cursor(Cursor.MOVE_CURSOR))),
-        ) { WidgetContent(env, w, enabled = false) }
-    }
-    // Landing spot while moving, like the deck's drop outline.
-    if (drag == Drag.MOVE && proposal != null) {
-        Box(
-            Modifier.offset { grid.topLeft(proposal.x, proposal.y).let { IntOffset(it.x.toInt(), it.y.toInt()) } }
-                .size(with(d) { grid.span(proposal.w).toDp() }, with(d) { grid.span(proposal.h).toDp() })
-                .border(3.dp, if (plan != null || proposal == dragged) c.primary else c.error, RoundedCornerShape(28.dp)),
+            Modifier.offset { grid.topLeft(t.x, t.y).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
+                .size(with(d) { grid.span(t.w).toDp() }, with(d) { grid.span(t.h).toDp() })
+                .border(3.dp, if (plan != null || moving == t) c.primary else c.error, RoundedCornerShape(EditSpec.CORNER)),
         )
     }
-    // Resize handle on the selected widget.
-    widgetsNow.find { it.id == st.selected }?.let { w ->
-        val geo = if (w.id == dragId && drag == Drag.RESIZE) proposal ?: w else w
-        if (!(w.id == dragId && drag == Drag.MOVE)) {
-            val corner = grid.topLeft(geo.x, geo.y) + Offset(grid.span(geo.w).toFloat(), grid.span(geo.h).toFloat())
+    val parked = plan?.parked.orEmpty().map { it.id }.toSet()
+    for (w in onPage) key(w.id) {
+        Slot(env, w, grid, st, selected = w.id == st.selected, leaving = w.id in parked, resizing = st.resize?.takeIf { it.widget.id == w.id })
+    }
+}
+
+/**
+ * One widget on the grid. Position and size animate in cell units, like the deck's WidgetHost, so
+ * widgets glide aside when a drop pushes them and a dropped widget settles from where it was let go.
+ */
+@Composable
+private fun Slot(env: WidgetEnv, w: Widget, grid: DeckGrid, st: EditorState, selected: Boolean, leaving: Boolean, resizing: Resize?) {
+    val d = LocalDensity.current
+    val spring = MaterialTheme.motionScheme.defaultSpatialSpec<Offset>()
+    val target = Offset(w.x.toFloat(), w.y.toFloat())
+    val pos = remember { Animatable(st.settle.remove(w.id) ?: target, Offset.VectorConverter, EditSpec.CELL_THRESHOLD) }
+    val span = remember { Animatable(Offset(w.w.toFloat(), w.h.toFloat()), Offset.VectorConverter, EditSpec.CELL_THRESHOLD) }
+    LaunchedEffect(w.x, w.y) {
+        st.settle.remove(w.id)?.let { pos.snapTo(it) }
+        pos.animateTo(target, spring)
+    }
+    // While resizing, the size follows the handle; otherwise it springs to whole cells.
+    val pitch = grid.pitch.toFloat()
+    // Grown from the size it had when the resize started ([w] is already the previewed size).
+    val live = resizing?.let {
+        val from = it.widget
+        Offset(
+            ((grid.span(from.w) + it.delta.x + grid.gap) / pitch).coerceAtLeast(w.type.minW.toFloat()),
+            ((grid.span(from.h) + it.delta.y + grid.gap) / pitch).coerceAtLeast(w.type.minH.toFloat()),
+        )
+    }
+    LaunchedEffect(w.w, w.h, live == null) {
+        if (live == null) span.animateTo(Offset(w.w.toFloat(), w.h.toFloat()), spring)
+    }
+    LaunchedEffect(live) { live?.let { span.snapTo(it) } }
+    val sz = live ?: span.value
+    val fade by animateFloatAsState(if (leaving) 0.3f else 1f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fade")
+    val shape = RoundedCornerShape(EditSpec.CORNER)
+    Box(
+        Modifier
+            .offset { (grid.origin + pos.value * pitch).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
+            .size(with(d) { (sz.x * pitch - grid.gap).toDp() }, with(d) { (sz.y * pitch - grid.gap).toDp() })
+            .zIndex(if (selected) 1f else 0f)
+            .graphicsLayer { alpha = fade },
+    ) {
+        Box(
+            Modifier.fillMaxSize()
+                .ring(if (selected) 1f else 0f, focusBrush(), shape, gap = 6.dp, width = 4.dp)
+                // A flat widget has no background of its own; outline it so it can be found and grabbed.
+                .then(if (w.isFlat) Modifier.border(2.dp, MaterialTheme.colorScheme.outlineVariant, shape) else Modifier)
+                .pointerHoverIcon(PointerIcon(Cursor(Cursor.MOVE_CURSOR))),
+        ) { WidgetContent(env, w, enabled = false) }
+        if (selected) {
+            val c = MaterialTheme.colorScheme
             Box(
-                Modifier.offset { IntOffset((corner.x - handleR).toInt(), (corner.y - handleR).toInt()) }
-                    .size(with(d) { (handleR * 2).toDp() })
+                Modifier.align(Alignment.BottomEnd).offset(HANDLE, HANDLE).size(HANDLE * 2)
                     .pointerHoverIcon(PointerIcon(Cursor(Cursor.SE_RESIZE_CURSOR))),
                 contentAlignment = Alignment.Center,
-            ) { Box(Modifier.size(with(d) { (handleR * 1.1f).toDp() }).clip(CircleShape).background(c.primary).border(3.dp, c.onPrimary, CircleShape)) }
+            ) { Box(Modifier.size(HANDLE * 1.1f).clip(CircleShape).background(c.primary).border(3.dp, c.onPrimary, CircleShape)) }
         }
     }
-    // Input on top: click selects (or picks an empty cell), drag moves, the handle resizes.
-    Box(
-        Modifier.fillMaxSize().pointerInput(layout, page) {
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                val handleWidget = onHandle(down.position)
-                val w = handleWidget ?: hit(down.position)
-                if (w == null) {
-                    st.selected = null
-                    st.cell = grid.cellAt(down.position)
-                    if (st.side == Side.WIDGET) st.side = Side.PAGE
-                    return@awaitEachGesture
-                }
-                st.selected = w.id
-                st.cell = null
-                st.side = Side.WIDGET
-                dragId = w.id
-                delta = Offset.Zero
-                var moved = false
-                try {
-                    while (true) {
-                        val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
-                        val total = ch.position - down.position
-                        if (!moved && total.getDistance() > viewConfiguration.touchSlop) {
-                            moved = true
-                            drag = if (handleWidget != null) Drag.RESIZE else Drag.MOVE
-                        }
-                        if (moved) { delta = total; ch.consume() }
-                    }
-                    if (moved) {
-                        val t = target(w)
-                        if (t != w) {
-                            // Show the deck's result right away; its layout echo replaces it.
-                            current.place(t)?.let { p -> p.layout.widgets.forEach { st.pending[it.id] = it } }
-                            op(EditOp.Place(t.toDto()))
-                        }
-                    }
-                } finally {
-                    drag = Drag.NONE
-                    dragId = null
-                    delta = Offset.Zero
-                }
-            }
-        },
-    )
 }

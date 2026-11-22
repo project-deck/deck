@@ -479,11 +479,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun applyPlan(plan: Plan) = commit(plan.layout)
 
     /** A new widget of [type] with its default size and colors (labels start as flat white text). */
-    fun newWidget(type: WidgetType) = Widget(
-        id = System.nanoTime(), type = type, page = deckPage, x = 0, y = 0, w = type.defW, h = type.defH,
-        color = if (type.kind == Kind.LABEL) "white" else "primary",
-        opts = if (type.kind == Kind.LABEL) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
-    )
+    fun newWidget(type: WidgetType) = dev.ryly.deck.data.newWidget(type, System.nanoTime(), deckPage)
 
     /** Adds a new widget; see [insert]. */
     fun addWidget(type: WidgetType, cell: Pair<Int, Int>? = null): Widget? = insert(newWidget(type), cell)

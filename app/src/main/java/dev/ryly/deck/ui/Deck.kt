@@ -124,14 +124,10 @@ private val SIDE_PAD = DeckSpacing.SIDE_PAD
 private val BOTTOM_PAD = DeckSpacing.BOTTOM_PAD
 private val BOTTOM_PAD_EDIT = DeckSpacing.BOTTOM_PAD_EDIT
 
-/** Holding a dragged widget this close to the screen edge flips to the next page... */
-private val FLIP_EDGE = 56.dp
-/** ...after this long... */
-private const val FLIP_DELAY_MS = 550L
-/** ...taking this long to scroll over. */
-private const val FLIP_ANIM_MS = 700
-/** Width of the tab that shows which page a held widget would flip to. */
-private val FLIP_TAB = 40.dp
+// Page-flip timing, corner radius and cell threshold are shared with the desktop editor (EditSpec).
+private val FLIP_EDGE = EditSpec.FLIP_EDGE
+private const val FLIP_DELAY_MS = EditSpec.FLIP_DELAY_MS
+private const val FLIP_ANIM_MS = EditSpec.FLIP_ANIM_MS
 /** Dropping a widget this close to the bottom of the screen removes it. */
 private val REMOVE_ZONE = 110.dp
 
@@ -158,6 +154,7 @@ fun DeckScreen(vm: MainViewModel) {
     var move by remember { mutableStateOf<MoveDrag?>(null) }
     var resize by remember { mutableStateOf<Widget?>(null) }
     var resizing by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.editing) { if (!vm.editing) { resize = null; resizing = false } }
     // Moving a page swaps it with its neighbor; the view jumps along with it instead of scrolling.
     var jump by remember { mutableStateOf(false) }
     // Where a widget was dropped from a drag, so it settles from there into its new spot.
@@ -272,7 +269,7 @@ fun DeckScreen(vm: MainViewModel) {
             derivedStateOf {
                 val m = move
                 when {
-                    m == null -> resize
+                    m == null -> resize.takeIf { resizing }
                     overRemove(m) -> null
                     else -> grid.snap(m.widget, m.topLeft).copy(page = pager.targetPage)
                 }
@@ -449,46 +446,8 @@ fun DeckScreen(vm: MainViewModel) {
 
                 // The neighboring page a held widget is about to flip to, in that page's colors.
                 if (layout.pages > 0) {
-                    val ih = with(d) { grid.span(grid.rows).toDp() }
-                    val iy = with(d) { grid.origin.y.toDp() }
-                    val leftMargin = with(d) { grid.origin.x.toDp() }
-                    val rightMargin = with(d) { (widthPx - grid.origin.x - grid.span(grid.cols)).toDp() }
                     for (dir in intArrayOf(-1, 1)) {
-                        val margin = if (dir < 0) leftMargin else rightMargin
-                        // A minimal stand-in for the next page, peeking in from the screen edge: square
-                        // on the outside, rounded on the inside. Its inner edge and the arrow sit where
-                        // a FLIP_TAB-wide tab centered in the margin would.
-                        val gutter = ((margin - FLIP_TAB) / 2).coerceAtLeast(6.dp)
-                        val corner = 20.dp
-                        AnimatedVisibility(
-                            edge == dir,
-                            modifier = Modifier
-                                .align(if (dir < 0) Alignment.TopStart else Alignment.TopEnd)
-                                .offset(y = iy)
-                                // Above the held widget, including its floating copy (WidgetCard, z 2).
-                                .zIndex(3f),
-                            enter = fadeIn(motion.defaultEffectsSpec()) + slideInHorizontally(motion.defaultEffectsSpec()) { it * dir },
-                            exit = fadeOut(motion.fastEffectsSpec()) + slideOutHorizontally(motion.fastEffectsSpec()) { it * dir },
-                        ) {
-                            val s = pageScheme(vm, (pager.targetPage + dir).coerceIn(0, layout.pages - 1))
-                            Box(
-                                Modifier
-                                    .size(gutter + FLIP_TAB, ih)
-                                    .clip(
-                                        if (dir < 0) RoundedCornerShape(topEnd = corner, bottomEnd = corner)
-                                        else RoundedCornerShape(topStart = corner, bottomStart = corner),
-                                    )
-                                    .background(s.primaryContainer),
-                                contentAlignment = if (dir < 0) Alignment.CenterEnd else Alignment.CenterStart,
-                            ) {
-                                Box(Modifier.width(FLIP_TAB), contentAlignment = Alignment.Center) {
-                                    Ico(
-                                        if (dir < 0) Res.drawable.ic_g_chevron_left else Res.drawable.ic_chevron_right,
-                                        tint = s.onPrimaryContainer, size = 32.dp,
-                                    )
-                                }
-                            }
-                        }
+                        FlipTab(dir, edge == dir, grid, widthPx, pageScheme(vm, (pager.targetPage + dir).coerceIn(0, layout.pages - 1)))
                     }
                 }
 
@@ -771,25 +730,7 @@ private fun WidgetCard(
     modifier: Modifier = Modifier,
     fade: Float = 1f,
     topLeft: () -> Offset,
-) {
-    val alpha by animateFloatAsState(fade, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fade")
-    val d = LocalDensity.current
-    val shape = RoundedCornerShape(CORNER)
-    Box(
-        Modifier
-            .offset { topLeft().round() }
-            .size(with(d) { grid.span(w.w).toDp() }, with(d) { grid.span(w.h).toDp() })
-            .zIndex(2f)
-            .graphicsLayer {
-                if (lifted) { scaleX = 1.03f; scaleY = 1.03f }
-                this.alpha = alpha
-            }
-            .dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.6f)))
-            .ring(1f, focusBrush(), shape, gap = 6.dp, width = 4.dp)
-            .then(if (w.isFlat) Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer) else Modifier)
-            .then(modifier),
-    ) { WidgetContent(vm, w, enabled = false) }
-}
+) = LiftedWidget(rememberDeckEnv(vm), w, grid, modifier, lifted, fade, topLeft)
 
 @Composable
 private fun DeckPage(
@@ -993,18 +934,22 @@ private fun BoxScope.WidgetHost(
     }
 
     /** Grid geometry the current resize would drop at. */
-    fun resized(src: Widget): Widget {
+    fun resized(src: Widget, size: Offset): Widget {
         val t = src.type
         val l = layout
-        val tw = span.value.x.roundToInt().coerceIn(t.minW, l.maxW(t))
-        val th = span.value.y.roundToInt().coerceIn(t.minH, l.maxH(t))
+        val tw = size.x.roundToInt().coerceIn(t.minW, l.maxW(t))
+        val th = size.y.roundToInt().coerceIn(t.minH, l.maxH(t))
         val tx = pos.value.x.roundToInt().coerceIn(0, (l.cols - tw).coerceAtLeast(0))
         val ty = pos.value.y.roundToInt().coerceIn(0, (l.rows - th).coerceAtLeast(0))
         return src.copy(x = tx, y = ty, w = tw, h = th)
     }
 
-    fun update() {
-        val p = resized(current)
+    // The size under the finger while resizing, kept here rather than read back from [span]
+    // (which updates a frame later), so no update can land after the resize has ended.
+    val grow = remember { arrayOf(Offset.Zero) }
+
+    fun update(size: Offset) {
+        val p = resized(current, size)
         if (p != last[0]) { last[0] = p; propose(p) }
     }
 
@@ -1122,17 +1067,19 @@ private fun BoxScope.WidgetHost(
                                 onDragStart = {
                                     resizing = true
                                     last[0] = null
+                                    grow[0] = span.value
                                     resizeStart()
-                                    update()
+                                    update(grow[0])
                                 },
                                 onDragEnd = { finish() },
                                 onDragCancel = { finish() },
                             ) { ch, amount ->
                                 ch.consume()
-                                scope.launch {
-                                    span.snapTo(span.value + Offset(amount.x / pitch, amount.y / pitch))
-                                    update()
-                                }
+                                val size = grow[0] + Offset(amount.x / pitch, amount.y / pitch)
+                                grow[0] = size
+                                update(size)
+                                // A snap that runs after the resize ended would stop the settle animation.
+                                scope.launch { if (resizing) span.snapTo(size) }
                             }
                         } finally {
                             if (resizing) finish() // cut off mid-resize, see the drag above
@@ -1143,10 +1090,8 @@ private fun BoxScope.WidgetHost(
     }
 }
 
-/** Sub-pixel settle threshold in cell units (~0.4 px on a 220 px cell). */
-private val CELL_THRESHOLD = Offset(0.002f, 0.002f)
-
-private val CORNER = 28.dp
+private val CELL_THRESHOLD = EditSpec.CELL_THRESHOLD
+private val CORNER = EditSpec.CORNER
 private val ARC_OUT = 7.dp
 /** Touch area of the resize handle, centered on the arc. */
 private val HANDLE_TOUCH = 64.dp
@@ -1177,4 +1122,3 @@ private fun ResizeHandle(lit: Boolean, modifier: Modifier) {
 }
 
 /** Toned and flat: no background of its own. */
-private val Widget.isFlat get() = type.toned && tone == Tone.FLAT

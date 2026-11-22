@@ -1,60 +1,72 @@
 # AGENTS.md
 
-A rooted Retroid Pocket 5 used as a docked stream deck / macro pad. One Gradle build (monorepo):
+A rooted Retroid Pocket 5 (RP5) used as a docked stream deck / macro pad. One Gradle build:
 
-- `app/`: **Deck** (`dev.ryly.deck`), a Compose home app with a launcher and a widget grid. See [docs/launcher.md](docs/launcher.md).
-- `desktop/`: the **desktop companion** (Compose Multiplatform, Linux first): runs PC actions for deck widgets and edits the deck remotely. See [docs/desktop.md](docs/desktop.md).
-- `shared/core/` (Kotlin Multiplatform, Android + JVM): the deck model and layout rules (`data/Model.kt`: `Widget`, `WidgetType`, `DeckLayout.place`, `Look`) and the wire protocol.
-- `shared/ui/` (Compose Multiplatform): theme, widget colors and shapes, **every widget's drawing** (`WidgetContent` + `WidgetEnv`), the big slider, focus rings, grid geometry, empty states, and **all icons and the font** (`composeResources/`, used as `Res.drawable.ic_*`).
-- `scripts/charge-limit.sh`: a Magisk boot script for the charge limit and bypass charging. See [docs/charging.md](docs/charging.md).
+| Module | What |
+|---|---|
+| `app/` | **Deck** (`dev.ryly.deck`), the Android home app: launcher + widget grid. [docs/launcher.md](docs/launcher.md) |
+| `desktop/` | **Desktop companion** (Compose Multiplatform, Linux first): PC actions for deck widgets, remote editor. [docs/desktop.md](docs/desktop.md) |
+| `shared/core/` | Model and layout rules (`data/Model.kt`), wire protocol. Android + JVM |
+| `shared/ui/` | Theme, every widget's drawing, grid, editing visuals, all icons and the font |
+| `scripts/` | `deck.sh` (build/install/run), `charge-limit.sh` ([docs/charging.md](docs/charging.md)), `gen-glyphs.py` |
 
-Device facts, root and kernel details, and Android upgrade research are in [docs/device.md](docs/device.md). Read the relevant doc before changing anything; this file covers only what you need to work safely.
+Device and firmware facts: [docs/device.md](docs/device.md). Read the relevant doc before changing things. Home-automation control isn't built; don't start it unasked. Commit only when asked.
 
-Home-automation control isn't built yet; don't start it without being asked.
+## Safety
 
-## Working with the device
+- **The deck is the user's live setup.** Back up `/data/data/dev.ryly.deck/shared_prefs/deck.xml` before anything that could change the layout, and diff against it afterwards. Keep on-device tests read-only where possible.
+- **The desktop runs in the user's live GNOME session.** Never send real keystrokes, text or mouse input (F24 only, read back from the uinput event device). Restore any audio volume/mute you change.
+- Don't flash partitions without approval. Don't delete `/data/local/tmp/kimg/boot_b.img` (stock boot backup).
+- Charger controls: record the original values, restore them, and leave the limiter as you found it.
+- Root calls (`sys/Root.kt`) are best effort: never crash or block when `su` is denied.
+- Never weaken pairing (certificate pinning, token check): desktop commands run shell code.
 
-- Check `adb devices -l` first. ADB is sometimes over Wi-Fi (`10.10.1.71:5555`) instead of USB, so `usb/present=0` may just mean the device is unplugged.
-- Root: `adb shell "su -c '...'"`. The device shell has no brace expansion, and `su -c` gets its arguments split up. For anything multi-step, push a script to `/data/local/tmp/` and run it with `sh`.
-- **Don't** use `pkill -f <pattern>` through `su -c`; it kills its own shell. Find the PID and kill that.
-- The user customizes the deck on the device. Back up `/data/data/dev.ryly.deck/shared_prefs/deck.xml` before any test that could change it, and keep on-device tests read-only where possible.
-- Before writing to charger controls, record the original values, restore them afterwards, and leave the limiter's state as you found it. If the limiter isn't running, normal charging should be in effect.
-- `/data/local/tmp/kimg/boot_b.img` is the stock boot backup. Don't delete it. Don't flash partitions without explicit approval.
-
-## Building
-
-```sh
-# Daily iteration (non-minified release: ART-optimized, fast incremental builds)
-./gradlew assembleDev
-adb install -r app/build/outputs/apk/dev/app-dev.apk
-
-# Final build (R8 minified, smaller APK)
-./gradlew assembleRelease
-adb install -r app/build/outputs/apk/release/app-release.apk
-```
+## Build, install, run
 
 ```sh
-# Desktop companion
-./gradlew :desktop:run                      # or :desktop:createDistributable → desktop/build/compose/binaries/main/app/Deck/bin/Deck
+scripts/deck.sh deck                # dev APK → RP5, opens Deck (non-minified, fast; use for iteration)
+scripts/deck.sh deck-release        # R8-minified APK
+scripts/deck.sh desktop             # build and run the desktop app in the foreground
+scripts/deck.sh desktop-install     # install for this user (menu entry, login autostart), start it
+scripts/deck.sh desktop-stop        # also: desktop-uninstall
 ```
 
-Test on the device with `dev` or `release` builds (`isDebuggable = false`); `debug` Compose builds are much slower. Both are signed with the local debug key, so `adb install -r` switches between them without losing data. There are no automated tests. Check changes on the device, and say so when something hasn't been tested on the device.
+The T3 Code project buttons run these. `deck.sh` finds the RP5 by model (USB first, then Wi-Fi `10.10.1.71:5555`; `DECK_SERIAL` overrides). Several adb devices are usually connected (the RP5 twice plus a phone), so always pass `-s` to plain `adb`. Don't test `debug` builds on the device; Compose debug builds are much slower. There are no automated tests: check on the device, and say what wasn't tested.
+
+## Testing workflows
+
+**Deck (on the device)**
+- Screenshot right before every tap (`adb -s <serial> exec-out screencap -p > x.png`): the user may be using the device. The deck dims after 30 s, and the first tap only wakes it.
+- Restore a layout: push the backup, then in a pushed script: `am force-stop dev.ryly.deck`, `cat backup > .../deck.xml` (keeps owner and mode), `am start -n dev.ryly.deck/.MainActivity`. Diff afterwards.
+- Root shell: `adb shell "su -c '...'"` splits arguments and mksh has no brace expansion; push a script to `/data/local/tmp/` and run it with `sh`. Never `pkill -f` (it matches its own shell, on the device and here); kill by PID, or `pgrep -x Deck` on the desktop.
+- If the home app crashes, Android forgets it as home: `adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity`.
+
+**Desktop (offscreen, no window)**
+- `Deck --snapshot out.png` renders the UI offscreen every 2 s. Add `--snapshot-input "c:x,y d:x,y m:x,y w"` (click, press, move while pressed, wait; window px at 1360×860) to replay mouse input: it waits for a deck, renders once, logs `snapshot written`, and never releases the button. The editor there is a **dry run** (`LocalDryRun`): edits are logged, not sent. Other screens' buttons would still act, so script only the editor.
+- Only one instance can hold port 47811: a test run replaces the user's running app. Afterwards restart it (`setsid nohup desktop/build/compose/binaries/main/app/Deck/bin/Deck >/dev/null 2>&1 &`).
+- Pages are by index and the user reorders them; render once without input to find coordinates first.
+- For behavior you can't see, add temporary `System.err.println("DBG ...")` lines, read the log, then remove them.
 
 ## Conventions
 
-- **UI:** Material 3 Expressive, icons first, minimal text (no subtitles or flavor text, labels only on focus), dark near-black OLED surfaces. Everything must work with both gamepad and touch. Ask before adding explanatory copy.
-- **Motion / easings:** use bouncy spring animations (`*SpatialSpec`) sparingly and only where overshoot is deliberate (e.g., page dots, button press feedback, widget drag/drop settle). Prefer smooth `tween` or critically damped `*EffectsSpec()` for fills/gauges, bounded sizes (`0 ↔ N`), layout shifts, focus rings, fades, and exit transitions. When animating normalized (`0..1`) or cell-unit values with a spring, pass a sub-pixel `visibilityThreshold` so the tail doesn't visibly snap.
-- **No idle animation on the deck screen.** Nothing there may move on its own (looping or ambient motion like an animated wave, pulse or shimmer) unless it's in edit mode or the user explicitly asked for it. Transitions in response to input or state changes are fine. The deck sits on all day, on an OLED.
-- **State:** all of it lives in `MainViewModel` as Compose state. Settings are stored as JSON strings in SharedPreferences. When adding a setting, update both `SettingsStore.load` and `SettingsStore.save`.
-- **Root calls** go through `sys/Root.kt` and must be best effort: no crash and no blocking if `su` is denied.
-- **Touch on the deck is single-pointer** (`MainActivity.dispatchPrimaryOnly`). Extra fingers are dropped so they can't start a second drag or resize mid-gesture. Don't design deck gestures that need two fingers, and keep any new edit-mode gesture safe against a second pointer anyway.
-- **Gamepad:** key remapping is in `MainActivity.dispatchKeyEvent`. Held-A repeats are dropped deliberately (`CONFIRM_KEYS`). The bare deck ignores the gamepad except B and Home (`isPadKey`), because the buttons are reserved for shortcuts. Don't hijack D-pad navigation directions (such as Left/Right) to directly edit values on a focused row—that breaks navigating between panes (e.g., returning to a sidebar). Require pressing A to enter/focus the control for editing, use Left/Right to adjust it, and A or B to exit back to row navigation.
-- **Shared code first:** anything both apps draw or compute lives in `shared/`. Don't copy deck code into `desktop/`; move it to `shared/ui` (platform bits via `expect`/`actual`) and have both use it. Icons are Compose resources (`Res.drawable.ic_x`, `Ico(Res.drawable.ic_x)`), not Android `R.drawable`; only the launcher icon stays in `app/src/main/res`. Widget glyphs are generated by `scripts/gen-glyphs.py` into `shared/ui`.
-- **Deck ↔ desktop:** the deck owns the layout; desktops only send `EditOp`s, which the deck applies with its own `DeckLayout` rules. Change the protocol (`shared/core/.../protocol/`) only in compatible ways (new optional fields, new message types); both sides ignore unknown fields. Never weaken pairing (certificate pinning, token check), since commands run shell code on the PC.
-- **Desktop on this machine:** testing the desktop runs against the user's live session. Restore any audio volume/mute you change, and never send real keystrokes or type text into the session (harmless keys like F24 only, read back from the uinput event device).
-- **Construction-time state:** `MainViewModel` (and anything it constructs, like `DeckLink`) can be created inside a composition, where state objects can't be written. Initialize state with `mutableStateOf(initial)` and never mutate state in constructors. A crash in the home app also makes Android forget it as the default home; restore it with `cmd package set-home-activity`.
-- **Charge script:** POSIX `sh`/mksh only. Keep the exit handler that restores normal charging, and keep the re-applying of values on every loop.
+- **UI:** Material 3 Expressive, icons first, minimal text (no subtitles or flavor text, labels on focus), dark near-black OLED surfaces, gamepad and touch everywhere. Ask before adding explanatory copy.
+- **Motion:** bouncy springs (`*SpatialSpec`) only where overshoot is deliberate (page dots, press feedback, drop settle). Otherwise `tween` or `*EffectsSpec()`. Springs on `0..1` or cell units need a sub-pixel `visibilityThreshold`.
+- **No idle animation on the deck screen** outside edit mode: it's on all day on an OLED. Responses to input are fine.
+- **Shared code first:** anything both apps draw or compute goes in `shared/` (platform bits via `expect`/`actual`); never copy deck code into `desktop/`. Icons are Compose resources (`Ico(Res.drawable.ic_x)`); glyphs come from `scripts/gen-glyphs.py`.
+- **Deck ↔ desktop:** the deck owns the layout; desktops send `EditOp`s and the deck applies them with `DeckLayout`. Change the protocol only compatibly (new optional fields or message types).
+- **State:** the deck's state lives in `MainViewModel` as Compose state; settings are JSON in SharedPreferences (update `SettingsStore.load` and `save`).
+- **Deck input:** single-pointer only (`MainActivity.dispatchPrimaryOnly`). The bare deck ignores the gamepad except B and Home (`isPadKey`); held-A repeats are dropped (`CONFIRM_KEYS`). Don't make Left/Right edit a focused row directly: A enters the control, Left/Right adjusts, A or B leaves.
+- **Charge script:** POSIX `sh`/mksh; keep the exit handler and the re-apply on every loop.
+- Keep `docs/` current when behavior, commands or device findings change. `README.md` stays short and for people.
 
-## Keep docs current
+## Pitfalls we've hit
 
-When behavior, commands or device findings change, update the matching `docs/` file. Keep `README.md` short and written for people; detail belongs in `docs/`.
+- **State in constructors:** `MainViewModel` (and `DeckLink`) can be created inside a composition, where state can't be written. Use `mutableStateOf(initial)`; never mutate state in a constructor.
+- **Drag/resize previews:** compute from the geometry at gesture start plus the pointer delta, never from the already-previewed layout (that compounds, one cell at a time).
+- **Gesture endings:** a gesture can stop without its end callback (try/finally), coroutines launched from drag callbacks can run after the end (don't let them write gesture state), and a cancelled gesture ends with a fake, already-consumed release: check `isConsumed` before treating an up as a drop.
+- **Widget previews keep their (disabled) click handlers,** which take presses first. The desktop editor reads input in `PointerEventPass.Initial`.
+- **Pagers keep their page by key** when pages are reordered: track pages by id, not index.
+- Compose `lerp(Color, Color)` blends in Oklab: a small blend from black stays black. Use `copy(alpha = …)` for faint overlays.
+- Gamepad focus is contained by `FocusLayer` (`ui/Focus.kt`); new overlays need one. The deck grid is touch-only (`noFocus`).
+- Gboard ignores `IME_FLAG_NO_FULLSCREEN`; `InlineKeyboard` in `ui/Focus.kt` adds `IME_FLAG_NO_EXTRACT_UI`.
+- Device and theme quirks (ColorBlendr black containers, exported battery receiver, animator scale) are in docs/launcher.md.
