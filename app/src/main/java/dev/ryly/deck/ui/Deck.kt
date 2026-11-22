@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -21,11 +22,13 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -80,9 +83,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
@@ -90,13 +95,24 @@ import androidx.compose.ui.zIndex
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.R
+import dev.ryly.deck.Screen
 import dev.ryly.deck.SettingsSection
-import dev.ryly.deck.data.CLEAR
+import dev.ryly.deck.data.Tone
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import kotlin.math.floor
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Widget
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import androidx.compose.ui.input.pointer.PointerEventPass
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -109,8 +125,20 @@ private val BOTTOM_PAD_EDIT = 116.dp
 
 /** Holding a dragged widget this close to the screen edge flips to the next page... */
 private val FLIP_EDGE = 56.dp
-/** ...after this long. */
+/** ...after this long... */
 private const val FLIP_DELAY_MS = 550L
+/** ...taking this long to scroll over. */
+private const val FLIP_ANIM_MS = 700
+/** Width of the tab that shows which page a held widget would flip to. */
+private val FLIP_TAB = 40.dp
+/** Dropping a widget this close to the bottom of the screen removes it. */
+private val REMOVE_ZONE = 110.dp
+
+/** Downward swipes needed inside the deck to surface the "Go home" fail-safe button. */
+private const val HOME_SWIPE_TRIES = 3
+private val HOME_SWIPE_MIN = 64.dp
+private const val HOME_SWIPE_WINDOW_MS = 4_000L
+private const val GO_HOME_HIDE_MS = 4_000L
 
 /**
  * Where the grid sits, in px relative to the deck screen. Every page shares it. Cells are square
@@ -144,6 +172,7 @@ private class MoveDrag(val widget: Widget, val grab: Offset, start: Offset) {
 fun DeckScreen(vm: MainViewModel) {
     val layout = vm.layout
     val pager = rememberPagerState(initialPage = vm.deckPage) { vm.layout.pages }
+    val fling = PagerDefaults.flingBehavior(pager)
     val scope = rememberCoroutineScope()
     var move by remember { mutableStateOf<MoveDrag?>(null) }
     var resize by remember { mutableStateOf<Widget?>(null) }
@@ -157,13 +186,26 @@ fun DeckScreen(vm: MainViewModel) {
         { c, p -> screen[0]?.takeIf { it.isAttached && c.isAttached }?.localPositionOf(c, p) }
     }
 
+    val pagerDragged by pager.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(pagerDragged) {
+        if (pagerDragged && vm.layout.pages > 1) vm.editingWidget = null
+    }
     LaunchedEffect(vm.deckPage) {
         if (vm.deckPage in 0 until pager.pageCount && pager.currentPage != vm.deckPage) {
             if (jump) pager.scrollToPage(vm.deckPage) else pager.animateScrollToPage(vm.deckPage)
         }
         jump = false
     }
-    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { if (it < vm.layout.pages) vm.deckPage = it } }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { page ->
+            if (page < vm.layout.pages) {
+                vm.deckPage = page
+                if (vm.layout.widgets.find { it.id == vm.editingWidget }?.let { it.page != page } == true) {
+                    vm.editingWidget = null
+                }
+            }
+        }
+    }
     LaunchedEffect(dropFrom) { if (dropFrom != null) { delay(1000); dropFrom = null } }
 
     BackHandler {
@@ -186,18 +228,49 @@ fun DeckScreen(vm: MainViewModel) {
     }
 
     val bottomPad by animateDpAsState(
-        if (vm.editing) BOTTOM_PAD_EDIT else BOTTOM_PAD, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "pad",
+        if (vm.editing) BOTTOM_PAD_EDIT else BOTTOM_PAD, tween(220), label = "pad",
     )
     val editingWidget = layout.widgets.find { it.id == vm.editingWidget }
     // Sidebar opens on the side away from the widget so edits stay visible.
     val sidebarLeft = editingWidget != null && editingWidget.x + editingWidget.w / 2f >= layout.cols / 2f
     val d = LocalDensity.current
 
+    // Fail-safe: a few downward swipes in a row (outside edit mode) show a floating Go home button.
+    var goHome by remember { mutableStateOf(false) }
+    LaunchedEffect(goHome) { if (goHome) { delay(GO_HOME_HIDE_MS); goHome = false } }
+    val homeSwipes = remember { ArrayDeque<Long>() }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .onPlaced { screen[0] = it },
+            .onPlaced { screen[0] = it }
+            .pointerInput(Unit) {
+                // Watches every gesture before the widgets see it (sliders consume drags), and
+                // never consumes anything itself.
+                val min = HOME_SWIPE_MIN.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var end = down.position
+                    while (true) {
+                        val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        end = ch.position
+                        if (!ch.pressed) break
+                    }
+                    val dv = end - down.position
+                    if (vm.editing || dv.y < min || abs(dv.x) >= dv.y) {
+                        homeSwipes.clear()
+                        return@awaitEachGesture
+                    }
+                    val now = SystemClock.uptimeMillis()
+                    homeSwipes.addLast(now)
+                    while (now - homeSwipes.first() > HOME_SWIPE_WINDOW_MS) homeSwipes.removeFirst()
+                    if (homeSwipes.size >= HOME_SWIPE_TRIES) {
+                        homeSwipes.clear()
+                        goHome = true
+                    }
+                }
+            },
     ) {
         val grid = with(d) {
             val gap = GAP.roundToPx()
@@ -219,54 +292,105 @@ fun DeckScreen(vm: MainViewModel) {
             )
         }
         val widthPx = constraints.maxWidth.toFloat()
+        val heightPx = constraints.maxHeight.toFloat()
+        val removeZone = with(d) { REMOVE_ZONE.toPx() }
+
+        /** Held over the bottom of the screen: letting go removes the widget. */
+        fun overRemove(m: MoveDrag) = m.pointer.y > heightPx - removeZone
+        val removing by remember { derivedStateOf { move?.let { overRemove(it) } == true } }
 
         // Where the dragged or resized widget would land, and what that does to the others.
         val proposal by remember(layout, grid) {
             derivedStateOf {
                 val m = move
-                if (m != null) grid.snap(m.widget, m.topLeft).copy(page = pager.targetPage) else resize
+                when {
+                    m == null -> resize
+                    overRemove(m) -> null
+                    else -> grid.snap(m.widget, m.topLeft).copy(page = pager.targetPage)
+                }
             }
         }
         val plan = remember(layout, proposal) { proposal?.let { layout.place(it) } }
 
         fun startMove(w: Widget, at: Offset) {
+            vm.editingWidget = null
             dropFrom = null
             move = MoveDrag(w, at - grid.topLeft(w.x, w.y), at)
         }
 
         fun endMove() {
             val m = move ?: return
-            val target = grid.snap(m.widget, m.topLeft).copy(page = pager.targetPage)
             move = null
-            dropFrom = m.widget.id to grid.cells(m.topLeft)
-            if (vm.pending?.id == m.widget.id) {
-                vm.placePending(target)
-            } else if (target != m.widget) {
-                vm.layout.place(target)?.let(vm::applyPlan)
+            val id = m.widget.id
+            val carried = vm.carry?.widget?.id == id
+            val pending = vm.pending?.id == id
+            if (overRemove(m)) {
+                // A carried widget just isn't added (a recently removed one stays there).
+                when {
+                    carried -> {}
+                    pending -> vm.cancelPending()
+                    else -> vm.removeWidget(id)
+                }
+                return
+            }
+            val target = grid.snap(m.widget, m.topLeft).copy(page = pager.targetPage)
+            dropFrom = id to grid.cells(m.topLeft)
+            when {
+                pending -> vm.placePending(target)
+                carried -> vm.placeWidget(target)
+                target != m.widget -> vm.layout.place(target)?.let(vm::applyPlan)
             }
         }
 
-        // Holding a dragged widget at a screen edge flips pages, again every FLIP_DELAY_MS.
+        // A widget dragged out of the Add widget panel: held by its middle, placed when released.
+        val carry = vm.carry
+        LaunchedEffect(carry) {
+            if (carry == null) return@LaunchedEffect
+            val local = { w: Offset -> screen[0]?.takeIf { it.isAttached }?.windowToLocal(w) }
+            val w = carry.widget
+            val m = MoveDrag(w, Offset(grid.span(w.w) / 2f, grid.span(w.h) / 2f), local(carry.window) ?: Offset.Zero)
+            move = m
+            snapshotFlow { carry.window to carry.released }.collect { (at, released) ->
+                local(at)?.let { m.pointer = it }
+                if (released) {
+                    endMove()
+                    vm.endCarry()
+                }
+            }
+        }
+
+        // Holding a dragged widget at a screen edge flips pages; holding on flips again.
         var edge by remember { mutableIntStateOf(0) }
-        LaunchedEffect(move != null) {
-            if (move == null) return@LaunchedEffect
+        val isMoving = move != null
+        LaunchedEffect(isMoving) {
+            edge = 0
+            if (!isMoving) return@LaunchedEffect
             val zone = with(d) { FLIP_EDGE.toPx() }
             var dir = 0
             var since = 0L
+            var flipping = false
             while (true) {
                 val m = move ?: break
                 val x = m.pointer.x
-                val want = when { x < zone -> -1; x > widthPx - zone -> 1; else -> 0 }
+                val want = when { overRemove(m) -> 0; x < zone -> -1; x > widthPx - zone -> 1; else -> 0 }
                 val to = pager.targetPage + want
                 val ok = want != 0 && to in 0 until vm.layout.pages
                 edge = if (ok) want else 0
-                val now = System.currentTimeMillis()
+                val now = SystemClock.uptimeMillis()
                 when {
                     !ok -> dir = 0
                     want != dir -> { dir = want; since = now }
-                    now - since >= FLIP_DELAY_MS && !pager.isScrollInProgress -> {
-                        scope.launch { pager.animateScrollToPage(to) }
-                        since = now
+                    !flipping && now - since >= FLIP_DELAY_MS -> {
+                        flipping = true
+                        // Its own scope: the flip must finish even if the widget is dropped meanwhile.
+                        scope.launch {
+                            try {
+                                pager.animateScrollToPage(to, animationSpec = tween(FLIP_ANIM_MS, easing = FastOutSlowInEasing))
+                            } finally {
+                                flipping = false
+                                since = SystemClock.uptimeMillis()
+                            }
+                        }
                     }
                 }
                 delay(32)
@@ -275,10 +399,12 @@ fun DeckScreen(vm: MainViewModel) {
         }
 
         val moving = move
-        // While the view is on another page than the one a widget was picked up from, a floating
-        // copy follows the finger (the original stays behind, hidden, so its gesture keeps running).
-        val ghost = moving != null && vm.pending?.id != moving.widget.id &&
-            (pager.currentPage != moving.widget.page || pager.isScrollInProgress)
+        val pendingCard = moving != null && vm.pending?.id == moving.widget.id
+        val onDeck = moving != null && layout.widgets.any { it.id == moving.widget.id }
+        // A floating copy follows the finger when the widget isn't on the page being shown (it was
+        // picked up on another page, or comes from the Add widget panel). The original stays
+        // behind, hidden, so its gesture keeps running.
+        val ghost = moving != null && !pendingCard && (!onDeck || pager.currentPage != moving.widget.page || pager.isScrollInProgress)
 
         if (layout.pages == 0) {
             Box(
@@ -287,13 +413,16 @@ fun DeckScreen(vm: MainViewModel) {
                     .pointerInput(Unit) { detectTapGestures(onLongPress = { vm.editing = true }) },
                 contentAlignment = Alignment.Center,
             ) {
-                AnimatedVisibility(!vm.editing, enter = fadeIn(), exit = fadeOut()) {
+                val motion = MaterialTheme.motionScheme
+                AnimatedVisibility(!vm.editing, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
                     EmptyState("The deck is empty") { vm.goHome() }
                 }
             }
         } else {
             HorizontalPager(
                 state = pager,
+                // Pages keep their identity when they move, so nothing on them is rebuilt.
+                key = { vm.layout.pageInfo.getOrNull(it)?.id ?: it.toLong() },
                 userScrollEnabled = moving == null && !resizing,
                 // Keep the page a widget was picked up from alive so its drag survives page flips.
                 beyondViewportPageCount = if (moving != null) layout.pages else 1,
@@ -303,11 +432,11 @@ fun DeckScreen(vm: MainViewModel) {
                 PageTheme(vm, page) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         DeckPage(
-                            vm, page, grid, plan, proposal, moving, ghost, dropFrom, toScreen,
+                            vm, page, grid, plan, proposal, moving, ghost, removing, dropFrom, toScreen,
                             onMoveStart = ::startMove,
                             onMove = { p -> move?.pointer = p },
                             onMoveEnd = ::endMove,
-                            onResizeStart = { resizing = true },
+                            onResizeStart = { vm.editingWidget = null; resizing = true },
                             onResize = { resize = it },
                             onResizeEnd = {
                                 val p = resize
@@ -321,125 +450,235 @@ fun DeckScreen(vm: MainViewModel) {
             }
         }
 
-        if (layout.pages > 1 || (vm.editing && layout.pages > 0)) {
-            PageDots(
-                count = layout.pages,
-                current = pager.currentPage,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset(shift.x.dp, shift.y.dp)
-                    .padding(bottom = if (vm.editing) 96.dp else 18.dp),
-            )
-        }
-
-        if (ghost && moving != null) {
-            PageTheme(vm, pager.targetPage) {
-                WidgetCard(vm, moving.widget, grid, lifted = true) { moving.topLeft }
-            }
-        }
-
-        // Overflow mode: the widget waiting for room, centered over the grid until it's dragged.
-        vm.pending?.let { p ->
-            val held = moving?.takeIf { it.widget.id == p.id }
-            val center = grid.origin + Offset(
-                (grid.span(grid.cols) - grid.span(p.w)) / 2f,
-                (grid.span(grid.rows) - grid.span(p.h)) / 2f,
-            )
-            key(p.id) {
-                val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
-                val pickUp by rememberUpdatedState<(Offset) -> Unit> { at -> move = MoveDrag(p, at - center, at) }
-                val moveTo by rememberUpdatedState<(Offset) -> Unit> { at -> move?.pointer = at }
-                val drop by rememberUpdatedState(::endMove)
-                PageTheme(vm, pager.targetPage) {
-                    WidgetCard(
-                        vm, p, grid, lifted = true,
+        // Everything over the pages takes its colors from the page being shown, blending between
+        // pages while they scroll.
+        BlendedPageTheme(vm, pager) {
+            val motion = MaterialTheme.motionScheme
+            Box(Modifier.fillMaxSize()) {
+                if (layout.pages > 1 || (vm.editing && layout.pages > 0)) {
+                    PageDots(
+                        count = layout.pages,
+                        current = pager.currentPage,
                         modifier = Modifier
-                            .onPlaced { coords[0] = it }
-                            .pointerInput(Unit) {
-                                detectDragGestures(
-                                    onDragStart = { off -> coords[0]?.let { toScreen(it, off) }?.let(pickUp) },
-                                    onDragEnd = { drop() },
-                                    onDragCancel = { drop() },
-                                ) { ch, _ ->
-                                    ch.consume()
-                                    coords[0]?.let { toScreen(it, ch.position) }?.let(moveTo)
-                                }
-                            },
-                    ) { held?.topLeft ?: center }
+                            .align(Alignment.BottomCenter)
+                            .offset(shift.x.dp, shift.y.dp)
+                            .padding(bottom = if (vm.editing) 96.dp else 18.dp),
+                    )
                 }
+
+                // The neighboring page a held widget is about to flip to, in that page's colors.
+                if (layout.pages > 0) {
+                    val ih = with(d) { grid.span(grid.rows).toDp() }
+                    val iy = with(d) { grid.origin.y.toDp() }
+                    val leftMargin = with(d) { grid.origin.x.toDp() }
+                    val rightMargin = with(d) { (widthPx - grid.origin.x - grid.span(grid.cols)).toDp() }
+                    for (dir in intArrayOf(-1, 1)) {
+                        val margin = if (dir < 0) leftMargin else rightMargin
+                        // A minimal stand-in for the next page, peeking in from the screen edge: square
+                        // on the outside, rounded on the inside. Its inner edge and the arrow sit where
+                        // a FLIP_TAB-wide tab centered in the margin would.
+                        val gutter = ((margin - FLIP_TAB) / 2).coerceAtLeast(6.dp)
+                        val corner = 20.dp
+                        AnimatedVisibility(
+                            edge == dir,
+                            modifier = Modifier
+                                .align(if (dir < 0) Alignment.TopStart else Alignment.TopEnd)
+                                .offset(y = iy)
+                                // Above the held widget, including its floating copy (WidgetCard, z 2).
+                                .zIndex(3f),
+                            enter = fadeIn(motion.defaultEffectsSpec()) + slideInHorizontally(motion.defaultEffectsSpec()) { it * dir },
+                            exit = fadeOut(motion.fastEffectsSpec()) + slideOutHorizontally(motion.fastEffectsSpec()) { it * dir },
+                        ) {
+                            val s = pageScheme(vm, (pager.targetPage + dir).coerceIn(0, layout.pages - 1))
+                            Box(
+                                Modifier
+                                    .size(gutter + FLIP_TAB, ih)
+                                    .clip(
+                                        if (dir < 0) RoundedCornerShape(topEnd = corner, bottomEnd = corner)
+                                        else RoundedCornerShape(topStart = corner, bottomStart = corner),
+                                    )
+                                    .background(s.primaryContainer),
+                                contentAlignment = if (dir < 0) Alignment.CenterEnd else Alignment.CenterStart,
+                            ) {
+                                Box(Modifier.width(FLIP_TAB), contentAlignment = Alignment.Center) {
+                                    Ico(
+                                        if (dir < 0) R.drawable.ic_g_chevron_left else R.drawable.ic_chevron_right,
+                                        tint = s.onPrimaryContainer, size = 32.dp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (ghost && moving != null) {
+                    PageTheme(vm, pager.targetPage) {
+                        WidgetCard(vm, moving.widget, grid, lifted = true, fade = if (removing) 0.5f else 1f) { moving.topLeft }
+                    }
+                }
+
+                // Overflow mode: the widget waiting for room, centered over the grid until it's dragged.
+                vm.pending?.let { p ->
+                    val held = moving?.takeIf { it.widget.id == p.id }
+                    val center = grid.origin + Offset(
+                        (grid.span(grid.cols) - grid.span(p.w)) / 2f,
+                        (grid.span(grid.rows) - grid.span(p.h)) / 2f,
+                    )
+                    key(p.id) {
+                        val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                        val pickUp by rememberUpdatedState<(Offset) -> Unit> { at -> move = MoveDrag(p, at - center, at) }
+                        val moveTo by rememberUpdatedState<(Offset) -> Unit> { at -> move?.pointer = at }
+                        val drop by rememberUpdatedState(::endMove)
+                        PageTheme(vm, pager.targetPage) {
+                            WidgetCard(
+                                vm, p, grid, lifted = true, fade = if (held != null && removing) 0.5f else 1f,
+                                modifier = Modifier
+                                    .onPlaced { coords[0] = it }
+                                    .pointerInput(Unit) {
+                                        detectDragGestures(
+                                            onDragStart = { off -> coords[0]?.let { toScreen(it, off) }?.let(pickUp) },
+                                            onDragEnd = { drop() },
+                                            onDragCancel = { drop() },
+                                        ) { ch, _ ->
+                                            ch.consume()
+                                            coords[0]?.let { toScreen(it, ch.position) }?.let(moveTo)
+                                        }
+                                    },
+                            ) { held?.topLeft ?: center }
+                        }
+                    }
+                }
+
+                // "This page is full" above everything while the viewed page has no room for the pending widget.
+                val pending = vm.pending
+                val full = pending != null && layout.pages > 0 && pager.targetPage < layout.pages &&
+                    layout.firstFree(pager.targetPage, pending.type.minW, pending.type.minH, pending) == null
+                AnimatedVisibility(
+                    full,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp).zIndex(10f),
+                    enter = slideInVertically(motion.defaultEffectsSpec()) { -it } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutVertically(motion.fastEffectsSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Text(
+                        "This page is full",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.inverseSurface)
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                    )
+                }
+
+                // The bars ignore taps that turn into sideways swipes and flip pages instead, so the
+                // page can be changed in edit mode without grabbing a widget.
+                val swipePages = Modifier.scrollable(pager, Orientation.Horizontal, reverseDirection = true, flingBehavior = fling)
+                AnimatedVisibility(
+                    vm.editing && editingWidget == null && pending == null && moving == null,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .then(swipePages)
+                        .padding(horizontal = SIDE_PAD, vertical = 20.dp)
+                        .noFocus(),
+                    enter = slideInVertically(motion.defaultSpatialSpec()) { it * 2 } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutVertically(motion.fastEffectsSpec()) { it * 2 } + fadeOut(motion.fastEffectsSpec()),
+                ) { EditBar(vm, onMovePage = { dir -> jump = true; vm.movePage(dir) }) }
+
+                AnimatedVisibility(
+                    pending != null && moving == null,
+                    modifier = Modifier.align(Alignment.BottomCenter).then(swipePages).padding(bottom = 20.dp).noFocus(),
+                    enter = slideInVertically(motion.defaultSpatialSpec()) { it * 2 } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutVertically(motion.fastEffectsSpec()) { it * 2 } + fadeOut(motion.fastEffectsSpec()),
+                ) { OverflowBar(vm) }
+
+                // Drop target for removing, in place of the bars while a widget is held.
+                AnimatedVisibility(
+                    moving != null && vm.editing,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
+                    enter = slideInVertically(motion.defaultSpatialSpec()) { it * 2 } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutVertically(motion.fastEffectsSpec()) { it * 2 } + fadeOut(motion.fastEffectsSpec()),
+                ) { RemoveTarget(removing) }
+
+                // Pad inside AnimatedVisibility so the alpha layer during fade/slide doesn't clip the drop shadow.
+                AnimatedVisibility(
+                    goHome && !vm.editing,
+                    modifier = Modifier.align(Alignment.TopCenter).offset(y = (-8).dp).zIndex(10f).noFocus(),
+                    enter = slideInVertically(motion.defaultEffectsSpec()) { -it } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutVertically(motion.fastEffectsSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Box(Modifier.padding(32.dp)) {
+                        AppTheme(vm.settings.home.theme.isDark(), vm.settings.home, vm.settings.roundedText) {
+                            val c = MaterialTheme.colorScheme
+                            Button(
+                                onClick = { goHome = false; vm.goHome() },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 32.dp, vertical = 18.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
+                                modifier = Modifier.dropShadow(
+                                    CircleShape,
+                                    Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.7f), spread = 2.dp),
+                                ),
+                            ) {
+                                Ico(R.drawable.ic_g_arrow_upward, size = 28.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text("Go home", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                val last = remember { mutableStateOf<Widget?>(null) }
+                if (editingWidget != null) last.value = editingWidget
+                AnimatedVisibility(
+                    editingWidget != null && sidebarLeft,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    enter = slideInHorizontally(motion.defaultSpatialSpec()) { -it } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutHorizontally(motion.fastEffectsSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
+                ) { last.value?.let { WidgetSidebar(vm, it, left = true) } }
+                AnimatedVisibility(
+                    editingWidget != null && !sidebarLeft,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
+                    exit = slideOutHorizontally(motion.fastEffectsSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
+                ) { last.value?.let { WidgetSidebar(vm, it, left = false) } }
             }
         }
+    }
+}
 
-        // Edge glow while a held widget is about to flip pages.
-        val edgeAlpha by animateFloatAsState(if (edge != 0) 1f else 0f, label = "edge")
-        if (edgeAlpha > 0f) {
-            val c = MaterialTheme.colorScheme
-            val left = edge < 0
-            Box(
-                Modifier
-                    .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(FLIP_EDGE)
-                    .graphicsLayer { alpha = edgeAlpha }
-                    .background(
-                        Brush.horizontalGradient(
-                            if (left) listOf(c.primary.copy(alpha = 0.35f), Color.Transparent)
-                            else listOf(Color.Transparent, c.primary.copy(alpha = 0.35f)),
-                        ),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) { Ico(if (left) R.drawable.ic_g_chevron_left else R.drawable.ic_chevron_right, tint = c.primary, size = 32.dp) }
-        }
+/** The theme of the page being shown, blended with its neighbor while the pager is between them. */
+@Composable
+private fun BlendedPageTheme(vm: MainViewModel, pager: PagerState, content: @Composable () -> Unit) {
+    val n = vm.layout.pages
+    if (n == 0) {
+        content()
+    } else {
+        val pos = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, (n - 1).toFloat())
+        val a = floor(pos).toInt()
+        val b = (a + 1).coerceAtMost(n - 1)
+        val scheme = lerpScheme(pageScheme(vm, a), pageScheme(vm, b), pos - a)
+        SchemeTheme(scheme, vm.settings.roundedText, content)
+    }
+}
 
-        // "This page is full" over the grid while the viewed page has no room for the pending widget.
-        val pending = vm.pending
-        val full = pending != null && layout.pages > 0 && pager.targetPage < layout.pages &&
-            layout.firstFree(pager.targetPage, pending.type.minW, pending.type.minH, pending) == null
-        AnimatedVisibility(
-            full,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp),
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
-        ) {
-            Text(
-                "This page is full",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-            )
-        }
-
-        AnimatedVisibility(
-            vm.editing && editingWidget == null && pending == null,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = SIDE_PAD, vertical = 20.dp).noFocus(),
-            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it * 2 } + fadeIn(),
-            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it * 2 } + fadeOut(),
-        ) { EditBar(vm, onMovePage = { dir -> jump = true; vm.movePage(dir) }) }
-
-        AnimatedVisibility(
-            pending != null,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp).noFocus(),
-            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it * 2 } + fadeIn(),
-            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it * 2 } + fadeOut(),
-        ) { OverflowBar(vm) }
-
-        val last = remember { mutableStateOf<Widget?>(null) }
-        if (editingWidget != null) last.value = editingWidget
-        AnimatedVisibility(
-            editingWidget != null && sidebarLeft,
-            modifier = Modifier.align(Alignment.CenterStart),
-            enter = slideInHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } + fadeIn(),
-            exit = slideOutHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) { -it } + fadeOut(),
-        ) { last.value?.let { WidgetSidebar(vm, it, left = true) } }
-        AnimatedVisibility(
-            editingWidget != null && !sidebarLeft,
-            modifier = Modifier.align(Alignment.CenterEnd),
-            enter = slideInHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn(),
-            exit = slideOutHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) { it } + fadeOut(),
-        ) { last.value?.let { WidgetSidebar(vm, it, left = false) } }
+@Composable
+private fun RemoveTarget(active: Boolean) {
+    val c = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (active) c.errorContainer else c.surfaceContainerHigh, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
+    val fg by animateColorAsState(if (active) c.onErrorContainer else c.onSurface, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fg")
+    val scale by animateFloatAsState(if (active) 1.12f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "scale")
+    Row(
+        Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
+            .background(bg)
+            .padding(horizontal = 28.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ico(R.drawable.ic_delete, tint = fg)
+        Spacer(Modifier.width(12.dp))
+        Text("Remove", style = MaterialTheme.typography.titleMedium, color = fg)
     }
 }
 
@@ -492,20 +731,36 @@ private fun EditBar(vm: MainViewModel, onMovePage: (Int) -> Unit) {
             IconButton({ vm.addPage() }, IconButtonDefaults.shapes()) { Ico(R.drawable.ic_library_add) }
         }
 
-        ExtendedFloatingActionButton(
-            text = { Text("Done") },
-            icon = { Ico(R.drawable.ic_check) },
-            onClick = { vm.editing = false },
-            modifier = Modifier.align(Alignment.CenterEnd),
-            containerColor = c.primary,
-            contentColor = c.onPrimary,
-        )
+        Row(
+            Modifier.align(Alignment.CenterEnd),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HorizontalFloatingToolbar(
+                expanded = true,
+                colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
+            ) {
+                IconButton({ vm.undo() }, IconButtonDefaults.shapes(), enabled = vm.canUndo) {
+                    Ico(R.drawable.ic_g_undo)
+                }
+                IconButton({ vm.redo() }, IconButtonDefaults.shapes(), enabled = vm.canRedo) {
+                    Ico(R.drawable.ic_g_redo)
+                }
+            }
+            ExtendedFloatingActionButton(
+                text = { Text("Done") },
+                icon = { Ico(R.drawable.ic_check) },
+                onClick = { vm.editing = false },
+                containerColor = c.primary,
+                contentColor = c.onPrimary,
+            )
+        }
     }
 }
 
 @Composable
-private fun ToolbarDivider() = VerticalDivider(
-    Modifier.height(28.dp).padding(horizontal = 6.dp),
+private fun RowScope.ToolbarDivider() = VerticalDivider(
+    Modifier.align(Alignment.CenterVertically).height(28.dp).padding(horizontal = 6.dp),
     color = MaterialTheme.colorScheme.outlineVariant,
 )
 
@@ -564,8 +819,10 @@ private fun WidgetCard(
     grid: Grid,
     lifted: Boolean,
     modifier: Modifier = Modifier,
+    fade: Float = 1f,
     topLeft: () -> Offset,
 ) {
+    val alpha by animateFloatAsState(fade, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fade")
     val d = LocalDensity.current
     val shape = RoundedCornerShape(CORNER)
     Box(
@@ -573,10 +830,13 @@ private fun WidgetCard(
             .offset { topLeft().round() }
             .size(with(d) { grid.span(w.w).toDp() }, with(d) { grid.span(w.h).toDp() })
             .zIndex(2f)
-            .graphicsLayer { if (lifted) { scaleX = 1.03f; scaleY = 1.03f } }
+            .graphicsLayer {
+                if (lifted) { scaleX = 1.03f; scaleY = 1.03f }
+                this.alpha = alpha
+            }
             .dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.6f)))
             .ring(1f, focusBrush(), shape, gap = 6.dp, width = 4.dp)
-            .then(if (w.color == CLEAR) Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer) else Modifier)
+            .then(if (w.isFlat) Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainer) else Modifier)
             .then(modifier),
     ) { WidgetContent(vm, w, enabled = false) }
 }
@@ -590,6 +850,7 @@ private fun DeckPage(
     proposal: Widget?,
     moving: MoveDrag?,
     ghost: Boolean,
+    removing: Boolean,
     dropFrom: Pair<Long, Offset>?,
     toScreen: (LayoutCoordinates, Offset) -> Offset?,
     onMoveStart: (Widget, Offset) -> Unit,
@@ -599,7 +860,8 @@ private fun DeckPage(
     onResize: (Widget?) -> Unit,
     onResizeEnd: () -> Unit,
 ) {
-    val editAlpha by animateFloatAsState(if (vm.editing) 1f else 0f, label = "edit")
+    val motion = MaterialTheme.motionScheme
+    val editAlpha by animateFloatAsState(if (vm.editing) 1f else 0f, motion.defaultEffectsSpec(), label = "edit")
     val layout = vm.layout
     val shown: DeckLayout = plan?.layout ?: layout
     val pageWidgets = layout.onPage(page)
@@ -621,8 +883,8 @@ private fun DeckPage(
         AnimatedVisibility(
             pageWidgets.isEmpty() && !vm.editing,
             modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(motion.defaultEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
         ) { EmptyState("This page is empty") { vm.goHome() } }
 
         Box(Modifier.offset { grid.origin.round() }.size(spanDp(grid.cols), spanDp(grid.rows))) {
@@ -672,7 +934,7 @@ private fun DeckPage(
                     val target = if (held || proposal?.id == w.id || planned == null || leaving) w else planned
                     WidgetHost(
                         vm, w, target, grid,
-                        faded = leaving,
+                        faded = leaving || (held && removing),
                         hidden = held && ghost,
                         follow = if (held && moving != null) ({ grid.cells(moving.topLeft) }) else null,
                         initial = dropFrom?.takeIf { it.first == w.id }?.second,
@@ -748,8 +1010,8 @@ private fun BoxScope.WidgetHost(
     val gapPx = grid.gap.toFloat()
     val pitch = grid.pitch.toFloat()
     val scope = rememberCoroutineScope()
-    val pos = remember { Animatable(initial ?: Offset(target.x.toFloat(), target.y.toFloat()), Offset.VectorConverter) }
-    val span = remember { Animatable(Offset(target.w.toFloat(), target.h.toFloat()), Offset.VectorConverter) }
+    val pos = remember { Animatable(initial ?: Offset(target.x.toFloat(), target.y.toFloat()), Offset.VectorConverter, visibilityThreshold = CELL_THRESHOLD) }
+    val span = remember { Animatable(Offset(target.w.toFloat(), target.h.toFloat()), Offset.VectorConverter, visibilityThreshold = CELL_THRESHOLD) }
     var resizing by remember { mutableStateOf(false) }
     val moving = follow != null
     val active = resizing || moving
@@ -801,10 +1063,10 @@ private fun BoxScope.WidgetHost(
     // (a percentage scale shrinks a 3-row slider three times as much as a 1-row button).
     // Only the widget being dragged scales, to lift it.
     val editInset by animateDpAsState(
-        if (vm.editing && !active) EDIT_INSET else 0.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "inset",
+        if (vm.editing && !active) EDIT_INSET else 0.dp, tween(180), label = "inset",
     )
     val liftScale by animateFloatAsState(if (active) 1.03f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "lift")
-    val fade by animateFloatAsState(if (faded) 0.3f else 1f, label = "fade")
+    val fade by animateFloatAsState(if (faded) 0.3f else 1f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fade")
     val minWpx = pitch * w.type.minW - gapPx
     val minHpx = pitch * w.type.minH - gapPx
     val marginPx = with(d) { HANDLE_MARGIN.toPx() }
@@ -837,9 +1099,9 @@ private fun BoxScope.WidgetHost(
                 .padding(HANDLE_MARGIN + editInset)
                 .fillMaxSize()
                 .ring(if (selected) 1f else 0f, focusBrush(), shape, gap = 6.dp, width = 4.dp)
-                // A clear widget has no background of its own; outline it so it can be found and grabbed.
+                // A flat widget has no background of its own; outline it so it can be found and grabbed.
                 .then(
-                    if (vm.editing && w.color == CLEAR) Modifier.border(2.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                    if (vm.editing && w.isFlat) Modifier.border(2.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                     else Modifier,
                 ),
         ) {
@@ -919,6 +1181,9 @@ private fun BoxScope.WidgetHost(
     }
 }
 
+/** Sub-pixel settle threshold in cell units (~0.4 px on a 220 px cell). */
+private val CELL_THRESHOLD = Offset(0.002f, 0.002f)
+
 private val CORNER = 28.dp
 private val ARC_OUT = 7.dp
 /** Touch area of the resize handle, centered on the arc. */
@@ -937,7 +1202,7 @@ private val ARC_INSET = CORNER - (CORNER + ARC_OUT) * 0.7071f
 @Composable
 private fun ResizeHandle(lit: Boolean, modifier: Modifier) {
     val c = MaterialTheme.colorScheme
-    val color by animateColorAsState(if (lit) c.primary else c.onSurfaceVariant, label = "grip")
+    val color by animateColorAsState(if (lit) c.primary else c.onSurfaceVariant, MaterialTheme.motionScheme.fastEffectsSpec(), label = "grip")
     val stroke by animateDpAsState(if (lit) 8.dp else 6.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "gripW")
     Canvas(modifier) {
         val radius = (CORNER + ARC_OUT).toPx()
@@ -948,3 +1213,6 @@ private fun ResizeHandle(lit: Boolean, modifier: Modifier) {
         drawPath(path, color, style = Stroke(stroke.toPx(), cap = StrokeCap.Round))
     }
 }
+
+/** Toned and flat: no background of its own. */
+private val Widget.isFlat get() = type.toned && tone == Tone.FLAT

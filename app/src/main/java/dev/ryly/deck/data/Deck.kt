@@ -32,6 +32,8 @@ enum class WidgetType(
     WIFI(R.drawable.ic_wifi, "Wi-Fi", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
     BLUETOOTH(R.drawable.ic_bluetooth, "Bluetooth", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
     DND(R.drawable.ic_do_not_disturb_on, "Do not disturb", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
+    /** The deck's own tap sounds (Settings.tapSounds), e.g. off while streaming. */
+    TAP_SOUND(R.drawable.ic_touch_app, "Tap sounds", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
     /** Icon (optional) and text in one line, e.g. a page title. */
     TEXT(R.drawable.ic_g_title, "Text", Kind.LABEL, 1, 1, ANY, ANY, 3, 1),
     /** A big icon with optional text underneath. */
@@ -45,11 +47,11 @@ enum class WidgetType(
     /** Widgets with an icon that can be hidden or swapped for another glyph. */
     val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || this == BATTERY
 
-    /** Single-color widgets offer a bright (dark on light) or dim (light on dark) variant of each color. */
+    /**
+     * Single-color widgets offer a bright (dark on light), dim (light on dark) or flat (colored
+     * content, no background) variant of each color.
+     */
     val toned get() = kind == Kind.BUTTON || kind == Kind.LABEL || this == CLOCK
-
-    /** Color a new widget of this type starts with. */
-    val defaultColor get() = if (kind == Kind.LABEL) CLEAR else "primary"
 
     /** Which device the widget acts on. Only this one for now; remote PCs come later. */
     val source: String get() = LOCAL_SOURCE
@@ -60,11 +62,20 @@ const val LOCAL_SOURCE = "This device"
 /** Shapes offered for button widgets (index into ui.widgetShape). */
 const val SHAPE_COUNT = 6
 
-/** No background: the widget's content sits straight on the page. */
-const val CLEAR = "clear"
+/** Material You roles a widget can use, plus plain white; anything else is a "#RRGGBB" preset seed. */
+val ROLE_COLORS = listOf("primary", "secondary", "tertiary", "neutral", "white", "error")
 
-/** Material You roles a widget can use, plus plain white and clear; anything else is a "#RRGGBB" preset seed. */
-val ROLE_COLORS = listOf(CLEAR, "primary", "secondary", "tertiary", "neutral", "white", "error")
+/** Toned widgets' variants, stored in opts["tone"] (dim is the default, stored as no value). */
+enum class Tone(val key: String?) {
+    BRIGHT("bright"), DIM(null), FLAT("flat");
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: DIM
+    }
+}
+
+/** Recently removed widgets are forgotten after this long. */
+const val PARKED_TTL_MS = 24L * 60 * 60 * 1000
 
 data class Widget(
     val id: Long,
@@ -83,8 +94,8 @@ data class Widget(
 
     val displayLabel: String get() = label.ifBlank { type.title }
 
-    /** Toned widgets only: true = bright fill with dark content, false = dim container with light content. */
-    val bright: Boolean get() = opts["tone"] == "bright"
+    /** Toned widgets only: bright fill with dark content, dim container with light content, or flat. */
+    val tone: Tone get() = Tone.of(opts["tone"])
 
     /** Toggles only: shape while on (defaults to the off [shape]). */
     val shapeOn: Int get() = opts["shapeOn"]?.toIntOrNull()?.coerceIn(0, SHAPE_COUNT - 1) ?: shape
@@ -118,15 +129,24 @@ data class Widget(
     fun withOpt(key: String, value: String?) = copy(opts = if (value == null) opts - key else opts + (key to value))
 }
 
-/** Per-page settings. [look] null = inherit the Home colors. */
-data class PageInfo(val look: Look? = null)
+/** Per-page settings. [id] keeps a page's identity when pages move; [look] null = inherit the Home colors. */
+data class PageInfo(val id: Long = newPageId(), val look: Look? = null)
+
+private var lastPageId = 0L
+
+/** Unique, increasing page ids (time based, so they stay unique across restarts). */
+fun newPageId(): Long {
+    lastPageId = maxOf(lastPageId + 1, System.currentTimeMillis())
+    return lastPageId
+}
 
 /** The result of dropping a widget somewhere: the new layout and any widgets it had to set aside. */
 data class Plan(val layout: DeckLayout, val parked: List<Widget>)
 
 /**
- * The deck: its pages, grid size and widgets. [parked] holds widgets that were set aside to make
- * room for another; they wait at the top of the Add widget panel with their settings intact.
+ * The deck: its pages, grid size and widgets. [parked] holds widgets that were removed or set
+ * aside to make room for another ("Recently removed"); they wait at the top of the Add widget
+ * panel with their settings intact. [parkedAt] is when each was parked, so they can expire.
  */
 data class DeckLayout(
     val pageInfo: List<PageInfo>,
@@ -134,6 +154,7 @@ data class DeckLayout(
     val rows: Int,
     val widgets: List<Widget>,
     val parked: List<Widget> = emptyList(),
+    val parkedAt: Map<Long, Long> = emptyMap(),
 ) {
     val pages: Int get() = pageInfo.size
 
@@ -155,17 +176,35 @@ data class DeckLayout(
 
     fun replace(w: Widget) = copy(widgets = widgets.map { if (it.id == w.id) w else it })
 
+    /** Takes [list] off the deck and puts them first in Recently removed. */
+    fun park(list: List<Widget>, now: Long = System.currentTimeMillis()): DeckLayout {
+        if (list.isEmpty()) return this
+        val ids = list.map { it.id }.toSet()
+        return copy(
+            widgets = widgets.filter { it.id !in ids },
+            parked = list + parked.filter { it.id !in ids },
+            parkedAt = parkedAt + list.associate { it.id to now },
+        )
+    }
+
+    /** Takes [id] off the Recently removed list. */
+    fun unpark(id: Long) = copy(parked = parked.filter { it.id != id }, parkedAt = parkedAt - id)
+
+    /** Drops Recently removed widgets older than [PARKED_TTL_MS]. */
+    fun pruned(now: Long = System.currentTimeMillis()): DeckLayout {
+        val keep = parked.filter { now - (parkedAt[it.id] ?: now) < PARKED_TTL_MS }
+        return if (keep.size == parked.size) this else copy(parked = keep, parkedAt = parkedAt.filterKeys { id -> keep.any { it.id == id } })
+    }
+
     private fun Widget.inGrid() = page in 0 until pages && x >= 0 && y >= 0 && x + this.w <= cols && y + h <= rows
     private fun Widget.sizeOk() = this.w in type.minW..maxW(type) && h in type.minH..maxH(type)
 
     /** [placed] in the original order (new ones last), with [moved] taken off the parked list. */
     private fun rebuilt(placed: List<Widget>, moved: Widget, newlyParked: List<Widget> = emptyList()): DeckLayout {
         val byId = placed.associateBy { it.id }
-        val gone = newlyParked.map { it.id }.toSet()
-        return copy(
-            widgets = widgets.filter { it.id !in gone }.map { byId[it.id] ?: it } + placed.filter { p -> widgets.none { it.id == p.id } },
-            parked = newlyParked + parked.filter { it.id != moved.id },
-        )
+        return copy(widgets = widgets.map { byId[it.id] ?: it } + placed.filter { p -> widgets.none { it.id == p.id } })
+            .unpark(moved.id)
+            .park(newlyParked)
     }
 
     /**
@@ -311,7 +350,8 @@ data class DeckLayout(
 
     companion object {
         val DEFAULT = DeckLayout(
-            pageInfo = listOf(PageInfo()), cols = 6, rows = 3,
+            // Pure black monochrome: the deck sits on all day, on an OLED.
+            pageInfo = listOf(PageInfo(look = Look(seed = SEED_WHITE, theme = ThemeMode.DARK, pureBlack = true))), cols = 6, rows = 3,
             widgets = listOf(
                 Widget(1, WidgetType.BRIGHTNESS, 0, 0, 0, 1, 3),
                 Widget(2, WidgetType.VOLUME, 0, 1, 0, 1, 3, color = "secondary"),
@@ -336,24 +376,32 @@ class DeckStore(context: Context) {
         val o = JSONObject(prefs.getString("layout", null) ?: return DeckLayout.DEFAULT)
         val info = o.optJSONArray("pageInfo")
         val pageInfo = if (info != null) {
-            (0 until info.length()).map { i -> PageInfo(info.getJSONObject(i).optJSONObject("look")?.let { Look.fromJson(it) }) }
+            (0 until info.length()).map { i ->
+                val p = info.getJSONObject(i)
+                PageInfo(id = p.optLong("id").takeIf { it != 0L } ?: newPageId(), look = p.optJSONObject("look")?.let { Look.fromJson(it) })
+            }
         } else {
             List(o.getInt("pages").coerceAtLeast(1)) { PageInfo() }
         }
+        val parkedArr = o.optJSONArray("parked")
+        val now = System.currentTimeMillis()
         DeckLayout(
             pageInfo = pageInfo,
             cols = o.optInt("cols", 6),
             rows = o.optInt("rows", 3),
             widgets = widgets(o.getJSONArray("widgets")),
-            parked = o.optJSONArray("parked")?.let { widgets(it) }.orEmpty(),
-        )
+            parked = parkedArr?.let { widgets(it) }.orEmpty(),
+            parkedAt = parkedArr?.let { a ->
+                (0 until a.length()).associate { i -> a.getJSONObject(i).let { it.getLong("id") to it.optLong("removedAt", now) } }
+            }.orEmpty(),
+        ).pruned(now)
     }.getOrDefault(DeckLayout.DEFAULT)
 
     private fun widgets(arr: JSONArray) = (0 until arr.length()).mapNotNull { i ->
         val w = arr.getJSONObject(i)
         val type = runCatching { WidgetType.valueOf(w.getString("type")) }.getOrNull() ?: return@mapNotNull null
         val opts = w.optJSONObject("opts")
-        Widget(
+        val widget = Widget(
             id = w.getLong("id"),
             type = type,
             page = w.getInt("page"),
@@ -366,12 +414,19 @@ class DeckStore(context: Context) {
             showLabel = w.optBoolean("showLabel"),
             opts = opts?.keys()?.asSequence()?.associateWith { opts.getString(it) }.orEmpty(),
         )
+        // "clear" was a color; it's now the flat tone.
+        if (widget.color == "clear") {
+            widget.copy(color = "white").let { if (type.toned) it.withOpt("tone", Tone.FLAT.key) else it }
+        } else {
+            widget
+        }
     }
 
-    private fun json(list: List<Widget>) = JSONArray().apply {
+    private fun json(list: List<Widget>, removedAt: Map<Long, Long> = emptyMap()) = JSONArray().apply {
         list.forEach { w ->
             put(
                 JSONObject()
+                    .apply { removedAt[w.id]?.let { put("removedAt", it) } }
                     .put("id", w.id).put("type", w.type.name).put("page", w.page)
                     .put("x", w.x).put("y", w.y).put("w", w.w).put("h", w.h)
                     .put("label", w.label).put("color", w.color)
@@ -382,14 +437,16 @@ class DeckStore(context: Context) {
     }
 
     fun saveLayout(l: DeckLayout) {
-        val info = JSONArray().apply { l.pageInfo.forEach { p -> put(JSONObject().apply { p.look?.let { put("look", it.toJson()) } }) } }
+        val info = JSONArray().apply {
+            l.pageInfo.forEach { p -> put(JSONObject().put("id", p.id).apply { p.look?.let { put("look", it.toJson()) } }) }
+        }
         prefs.edit {
             putString(
                 "layout",
                 JSONObject()
                     .put("pages", l.pages).put("pageInfo", info)
                     .put("cols", l.cols).put("rows", l.rows)
-                    .put("widgets", json(l.widgets)).put("parked", json(l.parked))
+                    .put("widgets", json(l.widgets)).put("parked", json(l.parked, l.parkedAt))
                     .toString(),
             )
         }

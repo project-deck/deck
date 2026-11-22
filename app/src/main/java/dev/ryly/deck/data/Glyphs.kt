@@ -198,4 +198,5 @@ val GLYPHS: Map<String, Int> = linkedMapOf(
     "label" to R.drawable.ic_g_label,
     "page_info" to R.drawable.ic_g_page_info,
     "format_color_reset" to R.drawable.ic_g_format_color_reset,
+    "do_not_touch" to R.drawable.ic_g_do_not_touch,
 )

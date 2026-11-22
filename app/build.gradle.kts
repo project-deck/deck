@@ -25,6 +25,17 @@ android {
             // Personal device build: sign with the local debug key.
             signingConfig = signingConfigs.getByName("debug")
         }
+        create("dev") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+            matchingFallbacks += listOf("release")
+        }
+    }
+
+    lint {
+        checkReleaseBuilds = false
     }
 
     compileOptions {

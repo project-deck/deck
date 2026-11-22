@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -56,7 +57,7 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.R
-import dev.ryly.deck.data.CLEAR
+import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.data.GLYPHS
 import dev.ryly.deck.data.ROLE_COLORS
@@ -97,7 +98,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     if (drag.value * outward > dismissPx || velocity * outward > 1200f) {
                         vm.editingWidget = null
                     } else {
-                        drag.animateTo(0f)
+                        drag.animateTo(0f, spring(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.5f), initialVelocity = velocity)
                     }
                 },
             )
@@ -191,26 +192,20 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
 
                 Field("Color") {
                     if (w.type.toned) {
-                        Choice(listOf(true to "Bright", false to "Dim"), w.bright) {
-                            set(w.withOpt("tone", if (it) "bright" else null))
+                        Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) {
+                            set(w.withOpt("tone", it.key))
                         }
                         Spacer(Modifier.height(14.dp))
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
                             val ac = widgetColors(key)
-                            // Preview exactly what the widget will show.
-                            val dim = w.type.toned && !w.bright
+                            // Preview what the widget will show: dim shows its container with a dot in
+                            // the content color; bright and flat show the vivid fill.
+                            val dim = w.type.toned && w.tone == Tone.DIM
                             val bg = if (dim) ac.container else ac.fill
                             val fg = if (dim) ac.onContainer else ac.onFill
-                            if (key == CLEAR) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Swatch(bg, key == w.color, c.onSurface, size = 40.dp) { set(w.copy(color = key)) }
-                                    if (key != w.color) Ico(R.drawable.ic_g_format_color_reset, tint = c.onSurfaceVariant, size = 20.dp)
-                                }
-                            } else {
-                                Swatch(bg, key == w.color, fg, size = 40.dp, dot = dim) { set(w.copy(color = key)) }
-                            }
+                            Swatch(bg, key == w.color, fg, size = 40.dp, dot = dim) { set(w.copy(color = key)) }
                         }
                     }
                 }

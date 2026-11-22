@@ -2,7 +2,6 @@ package dev.ryly.deck.ui
 
 import android.content.ComponentName
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -163,14 +162,13 @@ private fun PickerFrame(
 private fun PickTile(selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val ring by animateFloatAsState(if (focused) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "ring")
     val c = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier
             .clip(shape)
             .background(if (selected) c.secondaryContainer else c.surfaceContainerHigh)
-            .innerRing(ring, focusBrush(), shape)
+            .innerFocusRing(focused, shape)
             .clickable(interaction, ripple(), onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }

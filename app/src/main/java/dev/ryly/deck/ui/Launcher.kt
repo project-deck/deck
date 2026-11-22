@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -43,6 +44,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,6 +52,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,16 +68,19 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -90,7 +96,9 @@ import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.sys.NetType
+import dev.ryly.deck.sys.Root
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -107,9 +115,15 @@ fun LauncherScreen(vm: MainViewModel) {
     val recents = vm.recents
     val listState = rememberLazyListState()
     var focusedLabel by remember { mutableStateOf<String?>(null) }
+    var focusedKey by remember { mutableStateOf<String?>(null) }
     var labelX by remember { mutableFloatStateOf(0f) }
     var buttonLabel by remember { mutableStateOf<String?>(null) }
     var buttonX by remember { mutableFloatStateOf(0f) }
+    var touchedKey by remember { mutableStateOf<String?>(null) }
+    val inputMode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(inputMode, vm.allApps, vm.settingsOpen, vm.panel) {
+        if (inputMode != InputMode.Touch || vm.allApps || vm.settingsOpen || vm.panel != null) touchedKey = null
+    }
 
     // The most recent app is focused by default: on start, on Home, on returning from an app, and
     // whenever the most recent app changes (lazy lists otherwise keep the old first item in view
@@ -117,13 +131,19 @@ fun LauncherScreen(vm: MainViewModel) {
     // gamepad is first used.
     val firstTile = autoFocus()
     LaunchedEffect(vm.resetTick, recents.firstOrNull()?.key) {
+        touchedKey = null
         listState.scrollToItem(0)
         // Land after FocusLayer's own restore (80 ms) when an overlay just closed.
         delay(120)
         if (recents.isNotEmpty()) runCatching { firstTile.requestFocus() }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(Unit) { detectTapGestures { touchedKey = null } },
+    ) {
         val h = maxHeight
         val w = maxWidth
         val tile = h * TILE
@@ -143,7 +163,7 @@ fun LauncherScreen(vm: MainViewModel) {
             focusedLabel,
             transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
             // Sits well clear of the focused tile's ring (the tile scales up on focus).
-            modifier = Modifier.fillMaxWidth().offset(y = h * ROW_TOP - 70.dp),
+            modifier = Modifier.fillMaxWidth().offset(y = h * ROW_TOP - 50.dp),
             label = "title",
         ) { label ->
             if (label != null) CenteredAt(label, labelX, MaterialTheme.colorScheme.primary, (tile * 1.6f))
@@ -174,20 +194,22 @@ fun LauncherScreen(vm: MainViewModel) {
                 itemsIndexed(recents, key = { _, a -> a.key }) { index, app ->
                     AppTile(
                         size = tile,
-                        onClick = { vm.launch(app) },
+                        selected = touchedKey == app.key,
+                        onSelect = { touchedKey = app.key },
+                        onClick = { touchedKey = null; vm.launch(app) },
                         onOptions = { vm.panel = Panel.AppOptions(app) },
-                        onFocus = { x -> focusedLabel = app.label; labelX = x },
-                        onBlur = { if (focusedLabel == app.label) focusedLabel = null },
+                        onFocus = { x -> focusedKey = app.key; focusedLabel = app.label; labelX = x },
+                        onBlur = { if (focusedKey == app.key) { focusedKey = null; focusedLabel = null } },
                         modifier = Modifier.animateItem().then(if (index == 0) Modifier.focusRequester(firstTile) else Modifier),
                     ) { AppIcon(app.icon, Modifier.fillMaxSize()) }
                 }
                 item(key = "all") {
                     AppTile(
                         size = tile,
-                        onClick = { vm.allApps = true },
+                        onClick = { touchedKey = null; vm.allApps = true },
                         onOptions = {},
-                        onFocus = { x -> focusedLabel = "All apps"; labelX = x },
-                        onBlur = { if (focusedLabel == "All apps") focusedLabel = null },
+                        onFocus = { x -> focusedKey = "all"; focusedLabel = "All apps"; labelX = x },
+                        onBlur = { if (focusedKey == "all") { focusedKey = null; focusedLabel = null } },
                     ) { AllAppsArt(tile) }
                 }
             }
@@ -242,27 +264,30 @@ private fun AppTile(
     onFocus: (centerX: Float) -> Unit,
     onBlur: () -> Unit,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onSelect: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
+    val active = focused || selected
     val motion = MaterialTheme.motionScheme
     val scale by animateFloatAsState(
-        when { pressed -> 0.95f; focused -> 1.04f; else -> 1f }, motion.fastSpatialSpec(), label = "scale",
+        when { pressed -> 0.95f; active -> 1.04f; else -> 1f }, motion.fastSpatialSpec(), label = "scale",
     )
-    val ringAlpha by animateFloatAsState(if (focused) 1f else 0f, motion.fastEffectsSpec(), label = "ring")
     val shape = RoundedCornerShape(size * 0.1f)
     var centerX by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(focused, centerX) { if (focused) onFocus(centerX) else onBlur() }
+    LaunchedEffect(active, centerX) { if (active) onFocus(centerX) else onBlur() }
+    DisposableEffect(Unit) { onDispose { onBlur() } }
 
     Box(
         modifier
             .size(size)
             .onGloballyPositioned { centerX = it.positionInRoot().x + it.size.width / 2f }
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .ring(ringAlpha, focusBrush(), shape, gap = 5.dp, width = 4.dp)
+            .focusRing(active, shape, gap = 5.dp, width = 4.dp)
             .clip(shape)
             .onKeyEvent {
                 if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) { onOptions(); true } else false
@@ -270,7 +295,7 @@ private fun AppTile(
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = { if (onSelect != null && !active) onSelect() else onClick() },
                 onLongClick = onOptions,
             ),
     ) { content() }
@@ -294,6 +319,7 @@ private fun AllAppsArt(tile: Dp) {
 
 /** Fixed icon hues for the dock, toned for the current light/dark scheme. */
 private enum class Hue(val dark: Long, val light: Long) {
+    PURPLE(0xFFC58AF9, 0xFF8430CE),
     ORANGE(0xFFFFB86B, 0xFFE8710A),
     CYAN(0xFF5ED4E6, 0xFF00838F),
     BLUE(0xFF8AB4F8, 0xFF1A73E8),
@@ -310,6 +336,7 @@ private fun SystemDock(
     modifier: Modifier,
 ) {
     fun start(i: Intent) = runCatching { context.startActivity(i) }
+    val scope = rememberCoroutineScope()
     val c = MaterialTheme.colorScheme
     val colorful = vm.settings.colorfulButtons
     val dark = c.isDark
@@ -330,6 +357,7 @@ private fun SystemDock(
             DockButton(icon, tint(hue), filled, { onFocus(label, it) }, { onBlur(label) }, onLong, onClick)
 
         B(R.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
+        B(R.drawable.ic_recents, "App switcher", Hue.PURPLE) { scope.launch { Root.appSwitcher() } }
         B(R.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
         B(R.drawable.ic_wifi, "Wi-Fi", Hue.CYAN) { start(AppRepository.WIFI) }
         B(R.drawable.ic_bluetooth, "Bluetooth", Hue.BLUE) { start(AppRepository.BLUETOOTH) }
@@ -358,7 +386,6 @@ private fun DockButton(
     val pressed by interaction.collectIsPressedAsState()
     val motion = MaterialTheme.motionScheme
     val scale by animateFloatAsState(when { pressed -> 0.88f; focused -> 1.08f; else -> 1f }, motion.fastSpatialSpec(), label = "s")
-    val ringAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "ring")
     var cx by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(focused, cx) { if (focused) onFocus(cx) else onBlur() }
     val c = MaterialTheme.colorScheme
@@ -367,7 +394,7 @@ private fun DockButton(
             .size(62.dp)
             .onGloballyPositioned { cx = it.positionInRoot().x + it.size.width / 2f }
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .ring(ringAlpha, focusBrush(), CircleShape, gap = 3.dp, width = 3.dp)
+            .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
             .clip(CircleShape)
             .background(if (filled) c.primary else Color.Transparent)
             .combinedClickable(

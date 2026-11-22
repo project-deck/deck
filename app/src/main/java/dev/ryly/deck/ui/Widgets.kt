@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -80,7 +81,8 @@ import kotlin.math.sin
 import dev.ryly.deck.Idle
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.R
-import dev.ryly.deck.data.CLEAR
+import dev.ryly.deck.data.ScreenOffMethod
+import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.sys.Root
@@ -95,8 +97,7 @@ import kotlin.math.roundToInt
 @Composable
 fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) {
     val base = widgetColors(w.color)
-    // Single-color widgets draw from container/onContainer; "bright" swaps in the fill pair.
-    val colors = if (w.type.toned && w.bright) base.copy(container = base.fill, onContainer = base.onFill) else base
+    val colors = toneColors(w, base)
     val scope = rememberCoroutineScope()
     val edit = { vm.editing = true }
     when (w.type) {
@@ -105,7 +106,7 @@ fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) {
             val v = if (vm.settings.deckBrightnessOn) vm.settings.deckBrightness else system
             BigSlider(
                 v, vm::setDeckBrightness, w.iconOr(w.type.icon), colors, Modifier.fillMaxSize(), enabled = enabled, corner = 32.dp,
-                showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, track = trackColor(w), handle = true,
+                showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
                 // Backlight level 1..255, the same curve DeviceState writes.
                 absolute = if (w.absoluteValue) { x -> (x * x * 255).roundToInt().coerceIn(1, 255) } else null,
             )
@@ -117,11 +118,13 @@ fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) {
                 v, vm.device::setVolume,
                 w.glyph ?: if (v <= 0f) R.drawable.ic_volume_off else w.type.icon,
                 colors, Modifier.fillMaxSize(), enabled = enabled, corner = 32.dp,
-                showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, track = trackColor(w), handle = true,
+                showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
                 absolute = if (w.absoluteValue) { x -> (x * max).roundToInt() } else null,
             )
         }
-        WidgetType.SCREEN_OFF -> ButtonWidget(w, colors, w.iconOr(w.type.icon), enabled, edit) { vm.idle = Idle.OFF }
+        WidgetType.SCREEN_OFF -> ButtonWidget(w, colors, w.iconOr(w.type.icon), enabled, edit) {
+            if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK) scope.launch { Root.sleep() } else vm.idle = Idle.OFF
+        }
         WidgetType.LAUNCHER -> ButtonWidget(w, colors, w.iconOr(w.type.icon), enabled, edit) { vm.goHome() }
         WidgetType.POWER -> PowerWidget(w, colors, enabled, edit)
         WidgetType.APP -> AppWidget(vm, w, colors, enabled, edit)
@@ -146,14 +149,23 @@ fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) {
                 scope.launch { vm.device.setDnd(!on) }
             }
         }
+        WidgetType.TAP_SOUND -> ToggleWidget(
+            w, colors, vm.settings.tapSounds, R.drawable.ic_touch_app, R.drawable.ic_g_do_not_touch, enabled, edit,
+        ) { vm.setTapSounds(!vm.settings.tapSounds) }
         WidgetType.TEXT -> TextWidget(w, colors)
         WidgetType.ICON -> IconWidget(w, colors)
     }
 }
 
-/** Background behind a slider's or the battery's fill: none for clear widgets. */
-@Composable
-private fun trackColor(w: Widget): Color = if (w.color == CLEAR) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
+/**
+ * Single-color widgets draw from container/onContainer: dim as is, bright swaps in the fill pair,
+ * flat drops the background and colors the content with the fill.
+ */
+fun toneColors(w: Widget, base: AccentColors): AccentColors = if (!w.type.toned) base else when (w.tone) {
+    Tone.BRIGHT -> base.copy(container = base.fill, onContainer = base.onFill)
+    Tone.DIM -> base
+    Tone.FLAT -> base.copy(container = Color.Transparent, onContainer = base.fill)
+}
 
 /** Text options: "align" = "center" (default start), "size" = "s" / "l" (default medium). */
 @Composable
@@ -250,7 +262,7 @@ private fun ShapedButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val p by animateFloatAsState(if (pressed) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "p")
-    val bg by animateColorAsState(container, label = "bg")
+    val bg by animateColorAsState(container, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
     val morphing = on != null && w.shapeOn != w.shape
     val density = LocalDensity.current
     val morph = remember(w.shape, w.shapeOn, morphing, density) { if (morphing) ShapeMorph(w.shape, w.shapeOn, density) else null }
@@ -355,8 +367,8 @@ private fun ToggleWidget(
     enabled: Boolean, onLongClick: () -> Unit, onToggle: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
-    val fg by animateColorAsState(if (on) colors.onFill else if (w.color == CLEAR) c.onSurface else c.onSurfaceVariant, label = "fg")
-    val off = if (w.color == CLEAR) Color.Transparent else c.surfaceContainerHigh
+    val fg by animateColorAsState(if (on) colors.onFill else c.onSurfaceVariant, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fg")
+    val off = c.surfaceContainerHigh
     ShapedButton(w, if (on) colors.fill else off, enabled, onLongClick, onToggle, on = on) { side, rot ->
         IconLabel(w, w.iconOr(if (on) onIcon else offIcon), fg, side, rot)
     }
@@ -399,22 +411,62 @@ private fun PowerWidget(w: Widget, colors: AccentColors, enabled: Boolean, onLon
 private fun AppWidget(vm: MainViewModel, w: Widget, colors: AccentColors, enabled: Boolean, onLongClick: () -> Unit) {
     val cn = w.opt("app")?.let { ComponentName.unflattenFromString(it) }
     val app = cn?.let { c -> vm.appList.find { it.component == c } }
+    val inline = w.w > w.h && !isPolygon(w.shape) && w.showIcon && w.showLabel
     ShapedButton(w, colors.container, enabled, onLongClick, {
         if (app != null) vm.apps.launch(app.component) else { vm.editing = true; vm.editingWidget = w.id }
     }) { side, rot ->
         if (app != null && w.glyph != null) {
-            // A custom glyph replaces the app's own icon.
-            IconLabel(w.copy(label = w.label.ifBlank { app.label }), w.glyph!!, colors.onContainer, side, rot)
-        } else if (app != null) {
-            Column(Modifier.graphicsLayer { rotationZ = -rot }, horizontalAlignment = Alignment.CenterHorizontally) {
-                val s = (side * if (w.showLabel) 0.5f else 0.62f).coerceAtMost(160.dp)
-                if (w.showIcon) Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
-                if (w.showLabel) {
-                    if (w.showIcon) Spacer(Modifier.height(8.dp))
+            val text = w.label.ifBlank { app.label }
+            if (inline) {
+                Row(
+                    Modifier.graphicsLayer { rotationZ = -rot }.padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Ico(w.glyph!!, tint = colors.onContainer, size = (side * 0.36f).coerceIn(28.dp, 72.dp))
+                    Spacer(Modifier.width(14.dp))
                     Text(
-                        w.label.ifBlank { app.label }, style = MaterialTheme.typography.labelLarge, color = colors.onContainer,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
+                        text,
+                        style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        color = colors.onContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+            } else {
+                // A custom glyph replaces the app's own icon.
+                IconLabel(w.copy(label = text), w.glyph!!, colors.onContainer, side, rot)
+            }
+        } else if (app != null) {
+            val text = w.label.ifBlank { app.label }
+            if (inline) {
+                val s = (side * 0.58f).coerceAtMost(160.dp)
+                Row(
+                    Modifier.graphicsLayer { rotationZ = -rot }.padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text,
+                        style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        color = colors.onContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Column(Modifier.graphicsLayer { rotationZ = -rot }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    val s = (side * if (w.showLabel) 0.5f else 0.62f).coerceAtMost(160.dp)
+                    if (w.showIcon) Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
+                    if (w.showLabel) {
+                        if (w.showIcon) Spacer(Modifier.height(8.dp))
+                        Text(
+                            text, style = MaterialTheme.typography.labelLarge, color = colors.onContainer,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
                 }
             }
         } else {
@@ -510,14 +562,14 @@ private fun ClockWidget(vm: MainViewModel, w: Widget, colors: AccentColors) {
 @Composable
 private fun BatteryWidget(vm: MainViewModel, w: Widget, colors: AccentColors) {
     val b by vm.device.battery.collectAsState()
-    val level by animateFloatAsState(b.level / 100f, label = "lvl")
+    val level by animateFloatAsState(b.level / 100f, tween(300), label = "lvl")
     val c = MaterialTheme.colorScheme
     val dir = w.opt("dir") ?: "up"
     val wave = w.opt("wave") == "1"
     val showIcon = w.showIcon
     val fill = if (b.level <= 15 && !b.plugged) c.error else colors.fill
     BoxWithConstraints(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(trackColor(w)),
+        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) { drawBatteryFill(level, dir, wave, fill) }

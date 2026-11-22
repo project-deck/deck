@@ -1,5 +1,6 @@
 package dev.ryly.deck
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -11,13 +12,18 @@ import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.compositionContext
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.ryly.deck.data.ScreenOffMethod
 import dev.ryly.deck.sys.DeviceState
+import dev.ryly.deck.sys.Root
 import dev.ryly.deck.ui.App
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -28,16 +34,35 @@ class MainActivity : ComponentActivity() {
     private var lastInput = SystemClock.uptimeMillis()
     private var swallowTouch = false
     private var swallowKey = -1
+    // Deck touches are single-pointer; see dispatchPrimaryOnly.
+    private var singleTouch = false
+    private var primaryId = -1
+    private var primaryLifted = false
+    private val durationScaleListener = ValueAnimator.DurationScaleChangeListener { scale ->
+        if (scale != 1f) overrideAnimatorDurationScale()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
 
+        // Keep process-local ValueAnimator/RippleDrawable animations at 1x despite the system
+        // "Animator duration scale" developer option.
+        overrideAnimatorDurationScale()
+        ValueAnimator.registerDurationScaleChangeListener(durationScaleListener)
+
         // A home screen never finishes on back; Compose BackHandlers take priority over this.
         onBackPressedDispatcher.addCallback(this) {}
 
-        setContent { App(vm) }
+        // Pin Compose's MotionDurationScale to 1x so the system animator duration scale doesn't
+        // speed up or disable in-app motion.
+        val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(
+            coroutineContext = FixedMotionDurationScale,
+            lifecycle = lifecycle,
+        )
+        window.decorView.compositionContext = recomposer
+        setContent(parent = recomposer) { App(vm) }
 
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { watchDock() } }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { watchIdle() } }
@@ -61,6 +86,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         vm.device.stop()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        ValueAnimator.unregisterDurationScaleChangeListener(durationScaleListener)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -118,15 +148,40 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun watchIdle() {
+        var blankSince = 0L
         while (true) {
             delay(1000)
             val s = vm.settings
-            if (vm.screen != Screen.DECK || vm.editing || vm.panel != null || vm.settingsOpen || vm.idle == Idle.OFF) continue
-            val idleMs = SystemClock.uptimeMillis() - lastInput
-            vm.idle = when {
-                s.offAfterMin > 0 && idleMs >= s.offAfterMin * 60_000L -> Idle.OFF
-                s.dimAfterSec > 0 && idleMs >= s.dimAfterSec * 1000L -> Idle.DIM
-                else -> Idle.AWAKE
+            if (vm.screen != Screen.DECK || vm.editing || vm.panel != null || vm.settingsOpen) {
+                blankSince = 0L
+                continue
+            }
+            val now = SystemClock.uptimeMillis()
+            if (vm.idle == Idle.OFF) {
+                if (blankSince == 0L) blankSince = now
+                if (s.screenOffMethod == ScreenOffMethod.BLANK && s.sleepAfterMin > 0 && now - blankSince >= s.sleepAfterMin * 60_000L) {
+                    blankSince = 0L
+                    lastInput = now
+                    vm.idle = Idle.AWAKE
+                    Root.sleep()
+                }
+                continue
+            }
+            blankSince = 0L
+            val idleMs = now - lastInput
+            if (s.offAfterMin > 0 && idleMs >= s.offAfterMin * 60_000L) {
+                if (s.screenOffMethod == ScreenOffMethod.LOCK) {
+                    lastInput = now
+                    vm.idle = Idle.AWAKE
+                    Root.sleep()
+                } else {
+                    vm.idle = Idle.OFF
+                    blankSince = now
+                }
+            } else if (s.dimAfterSec > 0 && idleMs >= s.dimAfterSec * 1000L) {
+                vm.idle = Idle.DIM
+            } else {
+                vm.idle = Idle.AWAKE
             }
         }
     }
@@ -169,7 +224,41 @@ class MainActivity : ComponentActivity() {
             if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) swallowTouch = false
             return true
         }
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            singleTouch = vm.screen == Screen.DECK
+            primaryId = ev.getPointerId(0)
+            primaryLifted = false
+        }
+        if (singleTouch) return dispatchPrimaryOnly(ev)
         return super.dispatchTouchEvent(ev)
+    }
+
+    /**
+     * The deck is single-touch: only the first finger of a gesture gets through. A second finger
+     * could start another drag or resize mid-gesture, which the deck's editing doesn't handle.
+     * If the first finger lifts while others stay down, the gesture ends there.
+     */
+    private fun dispatchPrimaryOnly(ev: MotionEvent): Boolean {
+        if (primaryLifted) return true
+        if (ev.pointerCount == 1 && ev.getPointerId(0) == primaryId) return super.dispatchTouchEvent(ev)
+        val action = when (ev.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> return true
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (ev.getPointerId(ev.actionIndex) != primaryId) return true
+                primaryLifted = true
+                MotionEvent.ACTION_UP
+            }
+            else -> ev.actionMasked
+        }
+        val i = ev.findPointerIndex(primaryId)
+        if (i < 0) return true
+        val props = arrayOf(MotionEvent.PointerProperties().also { ev.getPointerProperties(i, it) })
+        val coords = arrayOf(MotionEvent.PointerCoords().also { ev.getPointerCoords(i, it) })
+        val single = MotionEvent.obtain(
+            ev.downTime, ev.eventTime, action, 1, props, coords, ev.metaState, ev.buttonState,
+            ev.xPrecision, ev.yPrecision, ev.deviceId, ev.edgeFlags, ev.source, ev.flags,
+        )
+        return try { super.dispatchTouchEvent(single) } finally { single.recycle() }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -240,6 +329,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        val FixedMotionDurationScale = object : MotionDurationScale {
+            override val scaleFactor: Float = 1f
+        }
+
+        val setDurationScale = runCatching {
+            ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType)
+        }.getOrNull()
+
+        fun overrideAnimatorDurationScale() {
+            runCatching { setDurationScale?.invoke(null, 1f) }
+        }
+
         val CONFIRM_KEYS = setOf(
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_MENU,

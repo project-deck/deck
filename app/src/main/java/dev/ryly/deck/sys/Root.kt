@@ -39,6 +39,7 @@ object Root {
         ) == AppOpsManager.MODE_ALLOWED
     }
 
+    suspend fun appSwitcher() = run("input keyevent 187")
     suspend fun sleep() = run("input keyevent 223")
     suspend fun reboot() = run("svc power reboot")
     suspend fun shutdown() = run("svc power shutdown")

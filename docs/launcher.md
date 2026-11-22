@@ -1,21 +1,29 @@
 # Deck (launcher app)
 
-`dev.ryly.deck` is a Jetpack Compose, Material 3 Expressive home app. It has two screens side by side:
+`dev.ryly.deck` is a Jetpack Compose, Material 3 Expressive home app. It has two screens, Home above and the Deck below:
 
-1. **Launcher**: a console-style home. Status bar, a row of recently used apps (plus an All apps tile), and a row of round system buttons: Deck, Files, Wi-Fi, Bluetooth, Brightness, Volume, Settings, Power.
+1. **Launcher**: a console-style home. Status bar, a row of recently used apps (plus an All apps tile), and a row of round system buttons: Deck, App switcher, Files, Wi-Fi, Bluetooth, Brightness, Volume, Settings, Power.
 2. **Deck**: a paged grid of widgets, 6×3 by default and adjustable from 3×2 to 8×5. Used as the macro pad when docked. Cells are always square and the gap is the same both ways (snapped to whole pixels); leftover space goes to the margins, so the grid is centered.
+
+Switching screens (button, dock, Home key) slides the deck up into view or back down, cross-fading both, on a critically damped spring. Swiping up anywhere on plain Home pulls the deck up 1:1 with the finger; letting go past about a third, or with an upward fling, finishes the switch, otherwise it springs back. There's no swipe back down. This lives in `ui/App.kt` (`progress` 0 = Home, 1 = Deck).
 
 The design aims for minimal text, icons first, labels shown only on focus, dark OLED surfaces, and full support for both the gamepad and touch.
 
 ## Build and install
 
 ```sh
-./gradlew assembleRelease     # minified, signed with the local debug key
+# Daily iteration (non-minified, non-debuggable: fast incremental D8, ART-optimized)
+./gradlew assembleDev
+adb install -r app/build/outputs/apk/dev/app-dev.apk
+
+# Final build (R8 minified + resource shrunk, ~3 MB APK)
+./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
+
 adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity   # first time only
 ```
 
-Use release builds on the device; debug Compose builds are noticeably slower there.
+Use `dev` or `release` builds on the device; `debug` Compose builds are noticeably slower there. Both are signed with the local debug key, so `adb install -r` swaps between them cleanly. `lint.checkReleaseBuilds` is off so builds don't run `lintVital` on every install; run `./gradlew lint` explicitly when needed.
 
 Toolchain: AGP 9.5.2, Gradle 9.8.2 (JDK 21 daemon), Kotlin Compose plugin 2.4.21. `compileSdk` 37, `minSdk` 33, `targetSdk` 36. Main libraries: Compose BOM, Material 3 1.5.0, `graphics-shapes`, `material-kolor` (seed-color themes).
 
@@ -27,7 +35,7 @@ app/src/main/java/dev/ryly/deck/
   MainViewModel.kt    all UI state: screen, panels, settings, deck layout editing
   data/
     Apps.kt           launchable apps, usage stats, Games/Software auto-detection
-    Deck.kt           WidgetType catalogue, Widget, DeckLayout (grid fitting), DeckStore
+    Deck.kt           WidgetType catalogue, Widget, PageInfo, DeckLayout (placement, parking), DeckStore
     Settings.kt       Settings + AppPrefs and their stores
   sys/
     DeviceState.kt    live brightness/volume/battery/network/radios/media + setters, isDocked()
@@ -36,13 +44,13 @@ app/src/main/java/dev/ryly/deck/
     App.kt            root composable: launcher/deck switch, overlays
     Launcher.kt       home screen, status bar, system dock
     AllApps.kt        Games / Software tabs, sort and filter
-    Deck.kt           grid pages, edit mode (drag/resize), pixel shift
+    Deck.kt           grid pages, edit mode (drag/resize/carry, page flips, overflow mode), pixel shift
     Widgets.kt        widget rendering (shaped buttons, toggles, media, clock, battery)
     WidgetSidebar.kt  per-widget editor (label, color, shape, options)
-    Panels.kt         modal panels: sliders, power, app options, add widget, sort, filter
+    Panels.kt         modal panels: sliders, power, app options, add widget, page settings
     SettingsScreen.kt settings: Appearance, Home, Deck, About
     Components.kt     shared pieces: focus ring, menu item, BigSlider, AppIcon
-    Theme.kt          dynamic color, seed presets, container-color repair
+    Theme.kt          dynamic color, seed presets, per-page themes and blending, container-color repair
 ```
 
 The state lives in one `MainViewModel` as Compose `mutableStateOf` values; there's no navigation library. `Screen` (LAUNCHER/DECK) plus the `allApps`, `panel` and `settingsOpen` flags decide what's on screen.
@@ -65,11 +73,13 @@ Gamepad focus (everywhere except the deck):
 
 - **Every menu** focuses its first item when it opens (single-choice lists like Sort focus the current choice). If a menu was opened by touch, nothing can be focused until the gamepad is used, so `autoFocus()` re-requests it on the first d-pad press.
 
-- **Home:** the most recent app is focused by default: on start, on Home, and on returning from an app. Under touch nothing can be focused, so the first d-pad press focuses it.
-- **All apps:** the top-left app is focused when the screen opens and when the tab changes. Left from the grid's first column goes to the filter/sort rail; right from the rail goes back to the grid. The d-pad never changes tabs (use L/R or tap a tab).
+- **Home:** the most recent app is focused by default: on start, on Home, and on returning from an app. Under touch nothing can be focused, so the first d-pad press focuses it. Tapping an app tile on Home or in All apps selects it first (showing its focus ring and name); a second tap launches it.
+- **All apps:** the top-left app is focused when the screen opens and when the tab changes. Up from the grid's top row goes to the filter/sort header dropdowns; down from the header goes back to the grid. The d-pad never changes tabs (use L/R or tap a tab).
 - **Settings:** each setting is one row (label left, control right) and one focus stop with a focus ring. A toggles or cycles; left/right steps choices, sliders, steppers and the color row. The controls inside a row are touch-only. Focusing a section in the rail opens it.
 
 On the deck, the first touch or B press after the screen dims only wakes it; it doesn't also press anything.
+
+**The deck is single-touch.** `MainActivity.dispatchPrimaryOnly` passes only the first finger of each gesture while the deck is the current screen (panels over it included); extra fingers are dropped, and if the first finger lifts while others stay down the gesture ends there. Two fingers could otherwise start a second drag or resize in the middle of one, which edit mode doesn't handle. Keep this in mind before adding any multi-touch gesture to the deck. Swiping down inside the deck 3 times in a row surfaces a temporary floating "Go home" button at the top of the screen as a fail-safe.
 
 ## Deck widgets
 
@@ -78,20 +88,42 @@ On the deck, the first touch or B press after the screen dims only wakes it; it 
 | Brightness, Volume | Slider | 1–2 wide, at least 2 tall |
 | Screen off, Home, Power, App | Button | Power needs a second tap within 3 s |
 | Wi-Fi, Bluetooth, Do not disturb | Toggle | Switched through root (`svc`, `cmd notification`) |
+| Tap sounds | Toggle | The deck's own tap sounds (`Settings.tapSounds`, also in Settings → Deck → Sound), e.g. off while streaming |
+| Text | Label | Optional icon then text on one line, for page titles. Size S/M/L (`opts["size"]`), start or center (`opts["align"]`); the text shrinks to fit |
+| Icon | Label | A big icon with optional text centered under it |
 | Media | Media | Play/pause for the active media session. Previous and next appear when the widget is wide |
 | Clock, Battery | Display | |
 
-Each widget has a label, a color (a Material You role or a preset seed color), a shape (6 options, including expressive polygons), and a show-label flag. Buttons, toggles, sliders, App and Battery can hide their icon or swap it for another glyph (stored by name in `opts["glyph"]`; `opts["icon"]` is "0" to hide, or "1" to show on Battery, where it's off by default). In the sidebar, the icon and the App widget's app are a single row each that opens a searchable picker panel (`ui/Pickers.kt`); the icon row shows a "Default" pill while no custom glyph is set. The glyphs (about 180 Material Symbols, rounded filled) are generated: add names to `scripts/gen-glyphs.py` and run it with an `@iconify-json/material-symbols` `icons.json`; it writes `res/drawable/ic_g_*.xml` and `data/Glyphs.kt`, reusing an existing `ic_<name>` drawable where there is one. Sliders draw a pill handle bar inside the top of their fill and show their value big and centered, inverting where the fill crosses it. It shows while touched and for 1.8 s afterwards, or all the time with "Always show value" (`opts["value"]`). It's a percentage, or with `opts["fmt"] = "abs"` the raw value: backlight 1–255 or volume step. Edit mode (long-press the deck): drag to move, resize, tap to open the sidebar editor. The toolbar adds widgets and adds or removes pages. The layout is checked for overlaps, and changing the grid size re-places widgets, adding pages if needed.
+Each widget has a label, a color (a Material You role or a preset seed color), a tone for single-color widgets (buttons, Clock, labels: bright, dim, or flat = colored content with no background, `opts["tone"]`; labels start flat white), a shape (6 options, including expressive polygons), and a show-label flag. Buttons, toggles, sliders, App and Battery can hide their icon or swap it for another glyph (stored by name in `opts["glyph"]`; `opts["icon"]` is "0" to hide, or "1" to show on Battery, where it's off by default). In the sidebar, the icon and the App widget's app are a single row each that opens a searchable picker panel (`ui/Pickers.kt`); the icon row shows a "Default" pill while no custom glyph is set. The glyphs (about 180 Material Symbols, rounded filled) are generated: add names to `scripts/gen-glyphs.py` and run it with an `@iconify-json/material-symbols` `icons.json`; it writes `res/drawable/ic_g_*.xml` and `data/Glyphs.kt`, reusing an existing `ic_<name>` drawable where there is one. Sliders draw a pill handle bar inside the top of their fill and show their value big and centered, inverting where the fill crosses it. It shows while touched and for 1.8 s afterwards, or all the time with "Always show value" (`opts["value"]`). It's a percentage, or with `opts["fmt"] = "abs"` the raw value: backlight 1–255 or volume step. Changing the grid size re-places widgets, adding pages if needed.
 
 Battery fills up, down, left or right (`opts["dir"]`), with a flat or wavy edge (`opts["wave"] = "1"`). The wave is a fixed-size static ripple, not animated.
 
-**No idle animation on the deck:** nothing on the deck screen may move on its own unless it's in edit mode or explicitly requested. Transitions in response to input or state changes (presses, toggles, value changes, page swipes) are fine.
+## Pages
+
+Each page has a `PageInfo`: a stable `id` (the pager's key, so moving a page doesn't rebuild what's on it) and a `look`, either null (inherit the Home colors) or its own colors. There's no global deck theme anymore; layouts from before per-page colors get the old deck colors on every page. A fresh install starts with one pure black monochrome page, and a new page copies the current page's colors. Everything drawn over the pages (toolbars, dots, sidebar) blends between two pages' colors while the pager is between them (`BlendedPageTheme`).
+
+Deleting a page asks first if it has widgets; they go to Recently removed. The last page can be deleted; the deck then shows "The deck is empty", and an empty page shows "This page is empty". Both say to long-press and offer a Home button.
+
+## Editing the deck
+
+Long-press the deck to edit. Bottom bar: Add widget and deck settings on the left; the current page's actions in the middle (move left/right, page colors, delete, add a page to the right); Done on the right. Sideways swipes on the bars flip pages instead of pressing a button, so pages can be changed without grabbing a widget.
+
+- **Move / resize:** drag a widget, or its corner arc. Moving or resizing a widget, or switching pages, hides the widget edit sidebar. Hold a dragged widget at the screen edge and a sliver of the next page appears there (its colors, square against the screen edge, rounded on the inside, grid height, with an arrow); after 550 ms the deck flips to that page (700 ms scroll) and keeps flipping while held. While the shown page isn't the one the widget came from, a floating copy follows the finger and the original stays hidden on its page so its gesture keeps running (that page stays composed during the drag).
+- **Making room** (`DeckLayout.place`): covered widgets are pushed to the nearest free cells; if that fails they swap into the spot the moved widget left (as a group, or one bigger widget at that corner); then they shrink, then the rest of the page shrinks and grows back as far as it can; whatever still doesn't fit is parked. The preview shows the result, with widgets that would leave faded.
+- **Remove:** drop a widget on the Remove target that replaces the bar during a drag (bottom 110 dp), or use Remove in the sidebar.
+- **Recently removed:** removed and parked widgets keep their settings at the top of Add widget for 24 hours (`PARKED_TTL_MS`), then are forgotten. They're saved immediately, so a crash doesn't lose them.
+- **Add widget:** tap a tile to add it (to the tapped empty cell, or the first free spot), or long-press it (a little longer than a normal long press, so scrolling wins) and drag it onto the page. The panel hides but stays alive while carrying (`MainViewModel.carry`). Tiles are grouped under a header per device.
+- **Overflow mode:** adding to a full page holds the widget over the grid with "This page is full" on top. Drag it or tap a cell to place it with the rules above, or use the bar: × cancels, Add page puts it on a new page.
+
+Popups have a close button (touch only; B closes them on the gamepad), except the Home brightness and volume slider popups which dismiss by tapping outside or pressing B.
+
+**No idle animation on the deck:** nothing on the deck screen may move on its own unless it's in edit mode or explicitly requested. Transitions in response to input or state changes (presses, toggles, value changes, page swipes) are fine. Keep bouncy springs (`*SpatialSpec`) sparse—only where playful overshoot fits (such as page dots, press feedback, or drag-and-drop settle)—and use smooth `tween` or critically damped `*EffectsSpec()` for fills, bounded sizes, layout shifts, focus rings, fades, and exits.
 
 ## Docked behavior
 
 - **Dock detection:** polls `/sys/class/power_supply/usb/present` every 500 ms and only acts after 2 matching readings. Android's own plugged state can't be used, because the [charge limiter](charging.md) suspends input while draining and Android then reports "unplugged". Reading the file works because SELinux is permissive.
 - **Auto switching:** docking opens the deck, but only from the plain launcher, never out of a menu. Undocking returns home. Both can be turned off in Settings.
-- **While on the deck:** the screen stays on, dims after `dimAfterSec` (default 30 s) to `dimLevel`, and goes black after `offAfterMin` (default 10 min). Pixel shift nudges the grid by up to 3 px every minute.
+- **While on the deck:** the screen stays on, dims after `dimAfterSec` (default 30 s) to `dimLevel`, and after `offAfterMin` (default 10 min) either blanks (`ScreenOffMethod.BLANK`, pure black with backlight off) or locks the device (`ScreenOffMethod.LOCK`, via `Root.sleep()`). In blank mode, an optional `sleepAfterMin` setting locks the device after that many minutes of being blank. The `Screen off` widget follows the same method. Pixel shift nudges the grid by up to 3 px every minute.
 
 ## Root usage
 
@@ -103,7 +135,7 @@ Shared prefs in `/data/data/dev.ryly.deck/shared_prefs/`:
 
 | File | Contents |
 |---|---|
-| `deck.xml` | `layout`: JSON of pages, grid size and widgets. **The user's custom layout: back it up before testing** |
+| `deck.xml` | `layout`: JSON of pages (`pageInfo`: id and colors), grid size, widgets and Recently removed (`parked`, with `removedAt`). **The user's custom layout: back it up before testing** |
 | `settings.xml` | `v1`: JSON of `Settings` |
 | `apps.xml` | Hidden apps and Games/Software overrides |
 | `launches.xml` | Last-launch times (adds to usage stats for ordering) |
@@ -111,5 +143,6 @@ Shared prefs in `/data/data/dev.ryly.deck/shared_prefs/`:
 ## Device quirks
 
 - **ColorBlendr monochrome theme:** it makes every dynamic `*Container` color pure black. `ui/Theme.kt` rebuilds any container darker than its surface. Check contrast on the device.
+- **Animator duration scale:** `MainActivity` pins Compose's `MotionDurationScale` to `1f` via a custom `createLifecycleAwareWindowRecomposer` and resets the process-local `ValueAnimator` duration scale (for `RippleDrawable`) to `1f`, so the system "Animator duration scale" developer option doesn't speed up or disable in-app motion. System-driven window/transition animations still follow the system setting.
 - **Battery broadcasts:** the receiver must be `RECEIVER_EXPORTED`. Android 13 doesn't deliver sticky system broadcasts to `NOT_EXPORTED` receivers.
 - **Status:** dock auto-switching hasn't been tested with a real cable pull.

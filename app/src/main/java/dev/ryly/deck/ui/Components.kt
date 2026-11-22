@@ -1,5 +1,10 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.R
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.IconButton
+import android.graphics.Matrix
+import android.graphics.SweepGradient
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import androidx.activity.compose.BackHandler
@@ -7,6 +12,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -19,9 +25,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ripple
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -75,7 +86,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -86,6 +101,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -156,11 +172,134 @@ fun Modifier.innerRing(alpha: Float, brush: Brush, shape: Shape, width: Dp = 3.d
     translate(w / 2, w / 2) { drawOutline(outline, brush, alpha = alpha, style = Stroke(w)) }
 }
 
-/** Focus highlight brush: primary into tertiary. */
+/** Focus highlight brush: primary into tertiary (used for static selection outlines). */
 @Composable
 fun focusBrush(): Brush {
     val c = MaterialTheme.colorScheme
     return remember(c.primary, c.tertiary) { Brush.linearGradient(listOf(c.primary, c.tertiary)) }
+}
+
+/** Entry angle (top-left) so the initial shine sweeps left-to-right across the top edge. */
+private const val FOCUS_START_ANGLE = 205f
+/** Calm steady-state rotation speed (degrees/sec, ~6 s per full revolution). */
+private const val FOCUS_BASE_DEG_PER_SEC = 60f
+/** Extra rotation speed on newly gaining focus, decaying smoothly into steady rotation. */
+private const val FOCUS_BOOST_DEG_PER_SEC = 280f
+/** Decay time constant (seconds) for the initial speed boost and bright shine crest. */
+private const val FOCUS_SHINE_TAU_SEC = 0.42f
+private val FOCUS_STOPS = floatArrayOf(0f, 0.14f, 0.32f, 0.56f, 0.80f, 0.90f, 1f)
+
+private class FocusRingAnim {
+    var angle by mutableFloatStateOf(FOCUS_START_ANGLE)
+    var shine by mutableFloatStateOf(0f)
+}
+
+@Composable
+private fun rememberFocusRingAnim(focused: Boolean): Pair<State<Float>, FocusRingAnim> {
+    val alpha = animateFloatAsState(
+        if (focused) 1f else 0f,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "focusRing",
+    )
+    val anim = remember { FocusRingAnim() }
+    val alphaVisible by remember { derivedStateOf { alpha.value > 0.01f } }
+    val active = focused || alphaVisible
+    LaunchedEffect(focused) {
+        if (focused) {
+            anim.angle = FOCUS_START_ANGLE
+            anim.shine = 1f
+        }
+    }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        var prev = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (prev != 0L) {
+                    val dt = ((now - prev) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val boost = anim.shine * FOCUS_BOOST_DEG_PER_SEC
+                    anim.angle = (anim.angle + (FOCUS_BASE_DEG_PER_SEC + boost) * dt) % 360f
+                    if (anim.shine > 0.001f) {
+                        anim.shine *= exp(-dt / FOCUS_SHINE_TAU_SEC)
+                        if (anim.shine < 0.001f) anim.shine = 0f
+                    }
+                }
+                prev = now
+            }
+        }
+    }
+    return alpha to anim
+}
+
+/**
+ * Rotating sweep gradient normalized to [bounds] so wide rows/pills and squares sweep smoothly
+ * around the perimeter without pinching. Includes a bright crest that intensifies on focus gain.
+ */
+private fun focusSweepBrush(scheme: ColorScheme, angleDeg: Float, shine: Float, bounds: Size): Brush {
+    val dark = scheme.isDark
+    val crest = lerp(
+        scheme.primary,
+        Color.White,
+        (if (dark) 0.25f else 0.35f) + (if (dark) 0.55f else 0.45f) * shine,
+    )
+    val deep = if (dark) {
+        lerp(scheme.tertiary, scheme.primaryContainer, 0.42f)
+    } else {
+        lerp(scheme.tertiary, scheme.onPrimaryContainer, 0.28f)
+    }
+    val colors = intArrayOf(
+        crest.toArgb(),
+        lerp(scheme.primary, crest, 0.35f).toArgb(),
+        scheme.primary.toArgb(),
+        deep.toArgb(),
+        scheme.tertiary.toArgb(),
+        lerp(scheme.tertiary, crest, 0.35f).toArgb(),
+        crest.toArgb(),
+    )
+    return object : ShaderBrush() {
+        override fun createShader(size: Size): Shader = SweepGradient(0f, 0f, colors, FOCUS_STOPS).apply {
+            val m = Matrix()
+            m.postRotate(angleDeg)
+            m.postScale((bounds.width / 2f).coerceAtLeast(1f), (bounds.height / 2f).coerceAtLeast(1f))
+            m.postTranslate(bounds.width / 2f, bounds.height / 2f)
+            setLocalMatrix(m)
+        }
+    }
+}
+
+/** Animated Switch-style outside focus ring: subtle rotating gradient with a shine burst on focus. */
+@Composable
+fun Modifier.focusRing(focused: Boolean, shape: Shape, gap: Dp = 5.dp, width: Dp = 3.dp): Modifier {
+    val (alpha, anim) = rememberFocusRingAnim(focused)
+    val scheme = MaterialTheme.colorScheme
+    return drawBehind {
+        val a = alpha.value
+        if (a <= 0.01f) return@drawBehind
+        val g = gap.toPx() + width.toPx() / 2
+        val outer = Size(size.width + 2 * g, size.height + 2 * g)
+        val ringShape = if (shape is CornerBasedShape) RoundedCornerShape(shape.topStart.toPx(size, this) + g) else shape
+        val outline = ringShape.createOutline(outer, layoutDirection, this)
+        val brush = focusSweepBrush(scheme, anim.angle, anim.shine, outer)
+        translate(-g, -g) { drawOutline(outline, brush, alpha = a, style = Stroke(width.toPx())) }
+    }
+}
+
+/** Animated Switch-style inside focus ring, for stacked rows and grid pickers. */
+@Composable
+fun Modifier.innerFocusRing(focused: Boolean, shape: Shape, width: Dp = 3.dp): Modifier {
+    val (alpha, anim) = rememberFocusRingAnim(focused)
+    val scheme = MaterialTheme.colorScheme
+    return drawWithContent {
+        drawContent()
+        val a = alpha.value
+        if (a <= 0.01f) return@drawWithContent
+        val w = width.toPx()
+        val inner = Size(size.width - w, size.height - w)
+        val ringShape = if (shape is CornerBasedShape) RoundedCornerShape((shape.topStart.toPx(size, this) - w / 2).coerceAtLeast(0f)) else shape
+        val outline = ringShape.createOutline(inner, layoutDirection, this)
+        val brush = focusSweepBrush(scheme, anim.angle, anim.shine, inner)
+        translate(w / 2, w / 2) { drawOutline(outline, brush, alpha = a, style = Stroke(w)) }
+    }
 }
 
 data class AccentColors(val container: Color, val onContainer: Color, val fill: Color, val onFill: Color)
@@ -178,8 +317,7 @@ fun MenuItem(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val c = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (focused) c.secondaryContainer else Color.Transparent, label = "bg")
-    val ring by animateFloatAsState(if (focused) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "ring")
+    val bg by animateColorAsState(if (focused) c.secondaryContainer else Color.Transparent, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
     val fg = when { danger -> c.error; focused -> c.onSecondaryContainer; else -> c.onSurface }
     val shape = RoundedCornerShape(18.dp)
     Row(
@@ -188,7 +326,7 @@ fun MenuItem(
             .height(56.dp)
             .clip(shape)
             .background(bg)
-            .innerRing(ring, focusBrush(), shape)
+            .innerFocusRing(focused, shape)
             .clickable(interaction, ripple(), onClick = onClick)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -255,16 +393,15 @@ fun BigSlider(
     val onChange by rememberUpdatedState(onValueChange)
     val shown by animateFloatAsState(
         value,
-        if (dragging) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+        if (dragging) snap() else tween(180),
         label = "slider",
     )
-    val ringAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "ring")
     val shape = RoundedCornerShape(corner)
     val slop = LocalViewConfiguration.current.touchSlop
 
     BoxWithConstraints(
         modifier
-            .ring(ringAlpha, MaterialTheme.colorScheme.primary, shape)
+            .focusRing(focused, shape)
             .clip(shape)
             .background(track)
             .focusable(enabled, interaction)
@@ -395,34 +532,56 @@ fun BigSlider(
 private const val MIN_FILL = 0.3f
 private const val VALUE_LINGER_MS = 1800L
 
-/** Modal panel floating over a scrim; back / B / tapping outside dismisses. */
+/**
+ * Modal panel floating over a scrim; the close button, back / B or tapping outside dismisses.
+ * [hidden] makes it invisible but keeps it alive (a widget is being dragged out of it).
+ */
 @Composable
 fun BoxScope.Overlay(
     visible: Boolean,
     onDismiss: () -> Unit,
+    hidden: Boolean = false,
+    bare: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+    val spatial = MaterialTheme.motionScheme
+    val show by animateFloatAsState(if (hidden) 0f else 1f, spatial.fastEffectsSpec(), label = "hide")
+    AnimatedVisibility(visible, enter = fadeIn(spatial.defaultEffectsSpec()), exit = fadeOut(spatial.fastEffectsSpec())) {
         Box(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = show }
                 .background(Color.Black.copy(alpha = 0.6f))
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         )
     }
-    val spatial = MaterialTheme.motionScheme
     AnimatedVisibility(
         visible,
-        modifier = Modifier.align(Alignment.Center),
+        modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = show },
         enter = scaleIn(spatial.defaultSpatialSpec(), initialScale = 0.85f) + fadeIn(spatial.defaultEffectsSpec()),
-        exit = scaleOut(spatial.fastSpatialSpec(), targetScale = 0.9f) + fadeOut(spatial.fastEffectsSpec()),
+        exit = scaleOut(spatial.fastEffectsSpec(), targetScale = 0.9f) + fadeOut(spatial.fastEffectsSpec()),
     ) {
-        Surface(
-            shape = RoundedCornerShape(36.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            // Swallow taps so they don't reach the scrim.
-            modifier = Modifier.pointerInput(Unit) { detectTapGestures { } },
-        ) { FocusLayer(blocked = !visible, Modifier.padding(28.dp)) { content() } }
+        if (bare) {
+            FocusLayer(
+                blocked = !visible,
+                Modifier.pointerInput(Unit) { detectTapGestures { } },
+            ) { content() }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(36.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                // Swallow taps so they don't reach the scrim.
+                modifier = Modifier.pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                Column(horizontalAlignment = Alignment.End) {
+                    // Touch-only; the gamepad closes with B.
+                    IconButton(onDismiss, Modifier.padding(top = 12.dp, end = 12.dp).noFocus()) {
+                        Ico(R.drawable.ic_close, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    FocusLayer(blocked = !visible, Modifier.padding(start = 28.dp, end = 28.dp, bottom = 28.dp)) { content() }
+                }
+            }
+        }
     }
     if (visible) BackHandler(onBack = onDismiss)
 }

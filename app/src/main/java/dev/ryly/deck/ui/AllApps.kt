@@ -2,13 +2,22 @@ package dev.ryly.deck.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -22,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,13 +42,18 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,93 +63,240 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.R
 import dev.ryly.deck.data.AppFilter
 import dev.ryly.deck.data.AppSort
+import kotlin.math.roundToInt
 
-val SORT_LABELS = mapOf(
+private val SORT_LABELS = mapOf(
     AppSort.RECENT to "Recently used",
     AppSort.MOST_USED to "Most used",
     AppSort.LEAST_USED to "Least used",
     AppSort.NAME to "Name",
     AppSort.NEWEST to "Newest",
 )
-val FILTER_LABELS = mapOf(
+private val FILTER_LABELS = mapOf(
     AppFilter.ALL to "All",
-    AppFilter.INSTALLED to "Installed",
+    AppFilter.INSTALLED to "User",
     AppFilter.SYSTEM to "System",
     AppFilter.HIDDEN to "Hidden",
 )
 
 private const val COLUMNS = 6
+private val SIDE_PADDING = 56.dp
+private val MENU_WIDTH = 260.dp
+private val MENU_PADDING = 8.dp
+
+private enum class HeaderMenu { FILTER, SORT }
 
 @Composable
 fun AllAppsScreen(vm: MainViewModel) {
     val pager = rememberPagerState(initialPage = vm.allAppsTab) { 2 }
-    BackHandler { vm.allApps = false }
-    LaunchedEffect(vm.allAppsTab) { if (pager.currentPage != vm.allAppsTab) pager.animateScrollToPage(vm.allAppsTab) }
+    var openMenu by remember { mutableStateOf<HeaderMenu?>(null) }
+    var lastMenu by remember { mutableStateOf(HeaderMenu.FILTER) }
+    openMenu?.let { lastMenu = it }
+
+    BackHandler {
+        if (openMenu != null) openMenu = null else vm.allApps = false
+    }
+    LaunchedEffect(vm.allAppsTab) {
+        openMenu = null
+        if (pager.currentPage != vm.allAppsTab) pager.animateScrollToPage(vm.allAppsTab)
+    }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { vm.allAppsTab = it } }
-    // The d-pad moves between the rail and the visible grid only; tabs change with L/R or a tap.
-    val railFocus = remember { FocusRequester() }
+
+    // The d-pad moves between the header dropdowns and the visible grid only; tabs change with L/R or a tap.
+    val headerFocus = remember { FocusRequester() }
+    val filterFocus = remember { FocusRequester() }
+    val sortFocus = remember { FocusRequester() }
     val gridFocus = remember { List(2) { FocusRequester() } }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Tabs: L  Games  Software  R
-        Row(
-            Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ShoulderHint("L")
-            Spacer(Modifier.width(36.dp))
-            Tab("Games", pager.currentPage == 0) { vm.allAppsTab = 0 }
-            Spacer(Modifier.width(48.dp))
-            Tab("Software", pager.currentPage == 1) { vm.allAppsTab = 1 }
-            Spacer(Modifier.width(36.dp))
-            ShoulderHint("R")
-        }
-        Row(Modifier.weight(1f)) {
-            Column(
-                Modifier
-                    .width(104.dp)
-                    .padding(top = 40.dp)
-                    .focusProperties { right = gridFocus[pager.currentPage] },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                RailButton(
-                    R.drawable.ic_filter_list, active = vm.settings.filter != AppFilter.ALL, Modifier.focusRequester(railFocus),
-                ) { vm.panel = Panel.Filter }
-                RailButton(R.drawable.ic_sort, active = false) { vm.panel = Panel.Sort }
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    buildString {
-                        append(SORT_LABELS[vm.settings.sort])
-                        if (vm.settings.filter != AppFilter.ALL) append("  ·  ").append(FILTER_LABELS[vm.settings.filter])
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.fillMaxWidth().padding(end = 64.dp, bottom = 8.dp),
-                )
+    // Root-relative anchors (right, bottom) for each header dropdown trigger.
+    var rootPos by remember { mutableStateOf(Offset.Zero) }
+    var filterAnchor by remember { mutableStateOf(IntOffset.Zero) }
+    var sortAnchor by remember { mutableStateOf(IntOffset.Zero) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .onGloballyPositioned { rootPos = it.positionInRoot() },
+    ) {
+        FocusLayer(blocked = openMenu != null, Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                // Header: tabs on the left, filter and sort dropdown triggers on the right.
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = SIDE_PADDING, end = SIDE_PADDING, top = 24.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier.noFocus(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            { vm.allApps = false },
+                            IconButtonDefaults.shapes(),
+                            Modifier.focusProperties { canFocus = false },
+                        ) { Ico(R.drawable.ic_arrow_back) }
+                        Spacer(Modifier.width(12.dp))
+                        Tab("Games", pager.currentPage == 0) { vm.allAppsTab = 0 }
+                        Spacer(Modifier.width(24.dp))
+                        Tab("Software", pager.currentPage == 1) { vm.allAppsTab = 1 }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        Modifier
+                            .focusRequester(headerFocus)
+                            .focusRestorer(filterFocus)
+                            .focusGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DropdownTrigger(
+                            icon = if (vm.settings.filter == AppFilter.HIDDEN) R.drawable.ic_visibility_off else R.drawable.ic_filter_list,
+                            label = FILTER_LABELS.getValue(vm.settings.filter),
+                            active = vm.settings.filter != AppFilter.ALL,
+                            expanded = openMenu == HeaderMenu.FILTER,
+                            modifier = Modifier
+                                .focusRequester(filterFocus)
+                                .onGloballyPositioned { c ->
+                                    val p = c.positionInRoot() - rootPos
+                                    filterAnchor = IntOffset((p.x + c.size.width).roundToInt(), (p.y + c.size.height).roundToInt())
+                                }
+                                .onKeyEvent {
+                                    if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                    when (it.key) {
+                                        Key.DirectionLeft, Key.DirectionUp -> true
+                                        Key.DirectionRight -> { runCatching { sortFocus.requestFocus() }; true }
+                                        Key.DirectionDown -> { runCatching { gridFocus[pager.currentPage].requestFocus() }; true }
+                                        else -> false
+                                    }
+                                },
+                        ) { openMenu = if (openMenu == HeaderMenu.FILTER) null else HeaderMenu.FILTER }
+
+                        DropdownTrigger(
+                            icon = R.drawable.ic_sort,
+                            label = SORT_LABELS.getValue(vm.settings.sort),
+                            active = false,
+                            expanded = openMenu == HeaderMenu.SORT,
+                            modifier = Modifier
+                                .focusRequester(sortFocus)
+                                .onGloballyPositioned { c ->
+                                    val p = c.positionInRoot() - rootPos
+                                    sortAnchor = IntOffset((p.x + c.size.width).roundToInt(), (p.y + c.size.height).roundToInt())
+                                }
+                                .onKeyEvent {
+                                    if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                    when (it.key) {
+                                        Key.DirectionRight, Key.DirectionUp -> true
+                                        Key.DirectionLeft -> { runCatching { filterFocus.requestFocus() }; true }
+                                        Key.DirectionDown -> { runCatching { gridFocus[pager.currentPage].requestFocus() }; true }
+                                        else -> false
+                                    }
+                                },
+                        ) { openMenu = if (openMenu == HeaderMenu.SORT) null else HeaderMenu.SORT }
+                    }
+                }
+
                 HorizontalPager(pager, Modifier.weight(1f)) { page ->
                     AppGrid(
-                        vm, games = page == 0, active = page == pager.currentPage, gridFocus[page],
-                        onLeftEdge = { runCatching { railFocus.requestFocus() } },
+                        vm = vm,
+                        games = page == 0,
+                        active = page == pager.currentPage,
+                        focus = gridFocus[page],
+                        onTopEdge = { runCatching { headerFocus.requestFocus() } },
+                        onEmptyActive = { runCatching { filterFocus.requestFocus() } },
                     )
+                }
+            }
+        }
+
+        // In-window dropdown menu so MainActivity's gamepad remapping (A/B) and immersive bars stay intact.
+        if (openMenu != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { detectTapGestures { openMenu = null } },
+            )
+        }
+        val density = LocalDensity.current
+        val menuPx = with(density) { (MENU_WIDTH + MENU_PADDING * 2).roundToPx() }
+        val gapPx = with(density) { 8.dp.roundToPx() }
+        val edgePx = with(density) { 16.dp.roundToPx() }
+        val anchor = if (lastMenu == HeaderMenu.FILTER) filterAnchor else sortAnchor
+        val motion = MaterialTheme.motionScheme
+        AnimatedVisibility(
+            visible = openMenu != null,
+            modifier = Modifier.offset {
+                IntOffset((anchor.x - menuPx).coerceAtLeast(edgePx), anchor.y + gapPx)
+            },
+            enter = scaleIn(motion.fastEffectsSpec(), initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f)) +
+                fadeIn(motion.fastEffectsSpec()),
+            exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 0f)) +
+                fadeOut(motion.fastEffectsSpec()),
+        ) {
+            val shape = RoundedCornerShape(24.dp)
+            val c = MaterialTheme.colorScheme
+            Surface(
+                shape = shape,
+                color = c.surfaceContainerHigh,
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .border(1.dp, c.outlineVariant.copy(alpha = 0.35f), shape)
+                    .pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                FocusLayer(blocked = openMenu == null, Modifier.padding(MENU_PADDING)) {
+                    Column(Modifier.width(MENU_WIDTH)) {
+                        when (lastMenu) {
+                            HeaderMenu.FILTER -> AppFilter.entries.forEach { f ->
+                                val selected = f == vm.settings.filter
+                                MenuItem(
+                                    if (f == AppFilter.HIDDEN) R.drawable.ic_visibility_off else R.drawable.ic_filter_list,
+                                    FILTER_LABELS.getValue(f),
+                                    modifier = if (selected) Modifier.focusRequester(autoFocus(openMenu == HeaderMenu.FILTER, openMenu)) else Modifier,
+                                    selected = selected,
+                                ) {
+                                    vm.updateSettings(vm.settings.copy(filter = f))
+                                    openMenu = null
+                                }
+                            }
+                            HeaderMenu.SORT -> AppSort.entries.forEach { s ->
+                                val selected = s == vm.settings.sort
+                                MenuItem(
+                                    R.drawable.ic_sort,
+                                    SORT_LABELS.getValue(s),
+                                    modifier = if (selected) Modifier.focusRequester(autoFocus(openMenu == HeaderMenu.SORT, openMenu)) else Modifier,
+                                    selected = selected,
+                                ) {
+                                    vm.updateSettings(vm.settings.copy(sort = s))
+                                    openMenu = null
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -142,27 +304,76 @@ fun AllAppsScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun ShoulderHint(text: String) {
-    Box(
-        Modifier
-            .size(width = 34.dp, height = 24.dp)
-            .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline) }
+private fun DropdownTrigger(
+    @DrawableRes icon: Int,
+    label: String,
+    active: Boolean,
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val c = MaterialTheme.colorScheme
+    val highlighted = active || expanded
+    val bg by animateColorAsState(
+        if (highlighted) c.primaryContainer else c.surfaceContainer,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "bg",
+    )
+    val fg by animateColorAsState(
+        if (highlighted) c.onPrimaryContainer else c.onSurface,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "fg",
+    )
+    val iconTint by animateColorAsState(
+        if (highlighted) c.onPrimaryContainer else c.onSurfaceVariant,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "ico",
+    )
+    val chevronRot by animateFloatAsState(
+        if (expanded) 180f else 0f,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "chev",
+    )
+    Row(
+        modifier
+            .height(44.dp)
+            .focusRing(focused, CircleShape, gap = 3.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(interaction, ripple(), onClick = onClick)
+            .padding(start = 14.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Ico(icon, tint = iconTint, size = 18.dp)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Ico(
+            R.drawable.ic_g_expand_more,
+            modifier = Modifier.graphicsLayer { rotationZ = chevronRot },
+            tint = iconTint,
+            size = 18.dp,
+        )
+    }
 }
 
 @Composable
 private fun Tab(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val w by animateDpAsState(if (selected) 56.dp else 0.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "tab")
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
+    val w by animateDpAsState(if (selected) 56.dp else 0.dp, tween(180), label = "tab")
     val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier
-            .ring(if (focused) 1f else 0f, focusBrush(), shape, gap = 2.dp)
             .clip(shape)
-            .clickable(interaction, ripple(), onClick = onClick)
+            .focusProperties { canFocus = false }
+            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -178,26 +389,25 @@ private fun Tab(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RailButton(@DrawableRes icon: Int, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val c = MaterialTheme.colorScheme
-    Box(
-        modifier
-            .size(52.dp)
-            .ring(if (focused) 1f else 0f, focusBrush(), CircleShape, gap = 3.dp)
-            .clip(CircleShape)
-            .background(if (active) c.primaryContainer else c.surfaceContainer)
-            .clickable(interaction, ripple(), onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Ico(icon, tint = if (active) c.onPrimaryContainer else c.onSurfaceVariant) }
-}
-
-@Composable
-private fun AppGrid(vm: MainViewModel, games: Boolean, active: Boolean, focus: FocusRequester, onLeftEdge: () -> Unit) {
+private fun AppGrid(
+    vm: MainViewModel,
+    games: Boolean,
+    active: Boolean,
+    focus: FocusRequester,
+    onTopEdge: () -> Unit,
+    onEmptyActive: () -> Unit,
+) {
     val apps = vm.tabApps(games)
+    var touchedKey by remember { mutableStateOf<String?>(null) }
+    val inputMode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(active, inputMode, vm.settings.filter, vm.settings.sort, vm.panel) {
+        if (!active || inputMode != InputMode.Touch || vm.panel != null) touchedKey = null
+    }
     // Top-left app, whenever this tab becomes the visible one or its first app changes.
-    val first = autoFocus(active, apps.firstOrNull()?.key)
+    val first = autoFocus(active && apps.isNotEmpty(), apps.firstOrNull()?.key)
+    LaunchedEffect(active, apps.isEmpty()) {
+        if (active && apps.isEmpty()) onEmptyActive()
+    }
 
     if (apps.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -207,12 +417,13 @@ private fun AppGrid(vm: MainViewModel, games: Boolean, active: Boolean, focus: F
     }
     LazyVerticalGrid(
         columns = GridCells.Fixed(COLUMNS),
-        contentPadding = PaddingValues(start = 16.dp, end = 64.dp, top = 6.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = SIDE_PADDING, end = SIDE_PADDING, top = 6.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         // The neighbouring tab stays composed while swiping; keep the gamepad out of it.
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { touchedKey = null } }
             .focusRequester(focus)
             .focusRestorer(first)
             .then(if (active) Modifier else Modifier.noFocus()),
@@ -223,17 +434,20 @@ private fun AppGrid(vm: MainViewModel, games: Boolean, active: Boolean, focus: F
             GridApp(
                 label = app.label,
                 dim = hidden,
-                onClick = { vm.launch(app) },
+                selected = touchedKey == app.key,
+                onSelect = { touchedKey = app.key },
+                onClick = { touchedKey = null; vm.launch(app) },
                 onOptions = { vm.panel = Panel.AppOptions(app) },
                 modifier = Modifier
                     .animateItem()
                     .then(if (i == 0) Modifier.focusRequester(first) else Modifier)
-                    // At the grid's side edges the pager would otherwise pull focus into the other
-                    // tab. Left goes to the rail; right stops.
+                    // At the grid's edges the pager would otherwise pull focus into the other tab.
+                    // Up from the top row goes to the header dropdowns; left/right stop at the edges.
                     .onKeyEvent {
                         if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when {
-                            it.key == Key.DirectionLeft && col == 0 -> { onLeftEdge(); true }
+                            it.key == Key.DirectionUp && i < COLUMNS -> { onTopEdge(); true }
+                            it.key == Key.DirectionLeft && col == 0 -> true
                             it.key == Key.DirectionRight && (col == COLUMNS - 1 || i == apps.lastIndex) -> true
                             else -> false
                         }
@@ -248,6 +462,8 @@ private fun AppGrid(vm: MainViewModel, games: Boolean, active: Boolean, focus: F
 private fun GridApp(
     label: String,
     dim: Boolean,
+    selected: Boolean,
+    onSelect: () -> Unit,
     onClick: () -> Unit,
     onOptions: () -> Unit,
     modifier: Modifier = Modifier,
@@ -256,21 +472,26 @@ private fun GridApp(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
+    val active = focused || selected
     val scale by animateFloatAsState(
-        when { pressed -> 0.92f; focused -> 1.05f; else -> 1f }, MaterialTheme.motionScheme.fastSpatialSpec(), label = "s",
+        when { pressed -> 0.92f; active -> 1.05f; else -> 1f }, MaterialTheme.motionScheme.fastSpatialSpec(), label = "s",
     )
-    val ringAlpha by animateFloatAsState(if (focused) 1f else 0f, label = "ring")
     val shape = RoundedCornerShape(22.dp)
     Column(
         modifier
             .onKeyEvent { if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) { onOptions(); true } else false }
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onOptions),
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = { if (!active) onSelect() else onClick() },
+                onLongClick = onOptions,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Only the focused app shows its name, above the icon and clear of its focus ring.
         // The space is reserved so the grid doesn't shift.
         Box(Modifier.fillMaxWidth().height(30.dp), contentAlignment = Alignment.BottomCenter) {
-            if (focused) {
+            if (active) {
                 Text(
                     label,
                     style = MaterialTheme.typography.titleSmall,
@@ -287,7 +508,7 @@ private fun GridApp(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (dim) 0.4f else 1f }
-                .ring(ringAlpha, focusBrush(), shape, gap = 4.dp, width = 3.5.dp)
+                .focusRing(active, shape, gap = 4.dp, width = 3.5.dp)
                 .clip(shape),
         ) { icon() }
     }

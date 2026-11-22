@@ -1,6 +1,7 @@
 package dev.ryly.deck
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,9 @@ import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.AppSort
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.DeckStore
+import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.Tone
+import androidx.compose.ui.geometry.Offset
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.PageInfo
 import dev.ryly.deck.data.Plan
@@ -42,8 +46,6 @@ sealed interface Panel {
     data class HideApp(val app: AppEntry) : Panel
     /** [cell] is the empty grid cell that was tapped, if any. */
     data class AddWidget(val cell: Pair<Int, Int>? = null) : Panel
-    data object Sort : Panel
-    data object Filter : Panel
     /** Icon / app choosers for the widget editor. */
     data class PickIcon(val widget: Long) : Panel
     data class PickApp(val widget: Long) : Panel
@@ -155,6 +157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         editing = false
         editingWidget = null
         pending = null
+        carry = null
         screen = Screen.LAUNCHER
         resetTick++
     }
@@ -225,7 +228,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (deckStore.hasPageInfo()) return l
         val old = settingsStore.legacyDeckLook()
         if (old == null || old == settings.home) return l
-        return l.copy(pageInfo = l.pageInfo.map { PageInfo(old) }).also(deckStore::saveLayout)
+        return l.copy(pageInfo = l.pageInfo.map { it.copy(look = old) }).also(deckStore::saveLayout)
     }
 
     // --- deck pages ---------------------------------------------------------
@@ -239,14 +242,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         commit(layout.copy(pageInfo = layout.pageInfo.mapIndexed { i, p -> if (i == page) p.copy(look = look) else p }))
     }
 
-    /** Adds an empty page right after the current one and goes to it. */
-    fun addPage() {
+    /** Adds an empty page right after the current one, with the same colors, and goes to it. */
+    fun addPage() = addPage(record = true)
+
+    private fun addPage(record: Boolean) {
+        editingWidget = null
         val at = if (layout.pages == 0) 0 else deckPage + 1
+        val look = if (layout.pages == 0) DeckLayout.DEFAULT.pageInfo[0].look else layout.pageInfo.getOrNull(deckPage)?.look
         commit(
             layout.copy(
-                pageInfo = layout.pageInfo.toMutableList().apply { add(at, PageInfo()) },
+                pageInfo = layout.pageInfo.toMutableList().apply { add(at, PageInfo(look = look)) },
                 widgets = layout.widgets.map { if (it.page >= at) it.copy(page = it.page + 1) else it },
             ),
+            record = record,
         )
         deckPage = at
     }
@@ -273,16 +281,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (layout.widgets.any { it.page == page }) panel = Panel.DeletePage(page) else removePage(page)
     }
 
-    /** Deletes a page and its widgets. The last page can go too; the deck then shows an empty state. */
+    /**
+     * Deletes a page; its widgets go to Recently removed. The last page can go too; the deck then
+     * shows an empty state.
+     */
     fun removePage(page: Int) {
         if (page !in 0 until layout.pages) return
         editingWidget = null
+        val parked = layout.park(layout.onPage(page))
         commit(
-            layout.copy(
+            parked.copy(
                 pageInfo = layout.pageInfo.filterIndexed { i, _ -> i != page },
-                widgets = layout.widgets
-                    .filter { it.page != page }
-                    .map { if (it.page > page) it.copy(page = it.page - 1) else it },
+                widgets = parked.widgets.map { if (it.page > page) it.copy(page = it.page - 1) else it },
             ),
         )
         deckPage = deckPage.coerceAtMost((layout.pages - 1).coerceAtLeast(0))
@@ -290,27 +300,86 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- deck editing -------------------------------------------------------
 
-    private fun commit(l: DeckLayout) {
+    private data class DeckSnapshot(val layout: DeckLayout, val page: Int)
+    private val undoStack = ArrayDeque<DeckSnapshot>()
+    private val redoStack = ArrayDeque<DeckSnapshot>()
+    var canUndo by mutableStateOf(false); private set
+    var canRedo by mutableStateOf(false); private set
+    private var lastLabelEditId: Long? = null
+    private var lastLabelEditMs: Long = 0L
+
+    private fun syncHistory() {
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+    }
+
+    private fun pushUndo() {
+        undoStack.addLast(DeckSnapshot(layout, deckPage))
+        while (undoStack.size > MAX_UNDO) undoStack.removeFirst()
+        redoStack.clear()
+        syncHistory()
+    }
+
+    private fun commit(l: DeckLayout, record: Boolean = true, coalesceLabelId: Long? = null) {
+        if (l == layout) return
+        if (record) {
+            val now = SystemClock.uptimeMillis()
+            val coalesce = coalesceLabelId != null &&
+                coalesceLabelId == lastLabelEditId &&
+                now - lastLabelEditMs < 2_000L &&
+                undoStack.isNotEmpty()
+            if (!coalesce) pushUndo() else { redoStack.clear(); syncHistory() }
+            lastLabelEditId = coalesceLabelId
+            lastLabelEditMs = if (coalesceLabelId != null) now else 0L
+        }
         layout = l
         deckStore.saveLayout(l)
+    }
+
+    fun undo() {
+        val prev = undoStack.removeLastOrNull() ?: return
+        lastLabelEditId = null
+        redoStack.addLast(DeckSnapshot(layout, deckPage))
+        restore(prev)
+    }
+
+    fun redo() {
+        val next = redoStack.removeLastOrNull() ?: return
+        lastLabelEditId = null
+        undoStack.addLast(DeckSnapshot(layout, deckPage))
+        restore(next)
+    }
+
+    private fun restore(s: DeckSnapshot) {
+        layout = s.layout
+        deckStore.saveLayout(s.layout)
+        deckPage = s.page.coerceIn(0, (s.layout.pages - 1).coerceAtLeast(0))
+        pending = null
+        if (editingWidget != null && s.layout.widgets.none { it.id == editingWidget && it.page == deckPage }) editingWidget = null
+        syncHistory()
     }
 
     fun updateWidget(w: Widget): Boolean {
         val old = layout.widgets.find { it.id == w.id } ?: return false
         val geometryChanged = old.x != w.x || old.y != w.y || old.w != w.w || old.h != w.h || old.page != w.page
         if (geometryChanged && !layout.fits(w)) return false
-        commit(layout.replace(w))
+        val labelOnly = old.copy(label = w.label) == w
+        commit(layout.replace(w), coalesceLabelId = if (labelOnly) w.id else null)
         return true
     }
 
     /** Commits the result of a drag or a placement (including any widgets it parked). */
     fun applyPlan(plan: Plan) = commit(plan.layout)
 
-    /** Adds a new widget; see [insert]. */
-    fun addWidget(type: WidgetType, cell: Pair<Int, Int>? = null): Widget? = insert(
-        Widget(id = System.nanoTime(), type = type, page = deckPage, x = 0, y = 0, w = type.defW, h = type.defH, color = type.defaultColor),
-        cell,
+    /** A new widget of [type] with its default size and colors (labels start as flat white text). */
+    fun newWidget(type: WidgetType) = Widget(
+        id = System.nanoTime(), type = type, page = deckPage, x = 0, y = 0, w = type.defW, h = type.defH,
+        color = if (type.kind == Kind.LABEL) "white" else "primary",
+        opts = if (type.kind == Kind.LABEL) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
     )
+
+    /** Adds a new widget; see [insert]. */
+    fun addWidget(type: WidgetType, cell: Pair<Int, Int>? = null): Widget? = insert(newWidget(type), cell)
 
     /** Brings a parked widget back with its settings; see [insert]. */
     fun addParked(w: Widget, cell: Pair<Int, Int>? = null): Widget? = insert(w, cell)
@@ -320,8 +389,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * spot, at its own size, then its default size, then its smallest. If the page is full it
      * becomes [pending] instead (overflow mode) and this returns null.
      */
-    private fun insert(probe: Widget, cell: Pair<Int, Int>?): Widget? {
-        if (layout.pages == 0) addPage()
+    private fun insert(probe: Widget, cell: Pair<Int, Int>?, record: Boolean = true): Widget? {
+        var shouldRecord = record
+        if (layout.pages == 0) {
+            if (shouldRecord) { pushUndo(); shouldRecord = false }
+            addPage(record = false)
+        }
         val t = probe.type
         val sizes = listOf(
             probe.w.coerceIn(t.minW, layout.maxW(t)) to probe.h.coerceIn(t.minH, layout.maxH(t)),
@@ -330,7 +403,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ).distinct()
         val base = probe.copy(page = deckPage)
         fun put(w: Widget): Widget {
-            commit(layout.copy(widgets = layout.widgets + w, parked = layout.parked.filter { it.id != w.id }))
+            commit(layout.copy(widgets = layout.widgets + w).unpark(w.id), record = shouldRecord)
             return w
         }
         // A tapped cell wins: the widget grows right/down from it, shifted back if it would hang off the grid.
@@ -354,20 +427,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
+    /**
+     * Drops [w] (moved, new, or parked) at its page and cell, making room as a drag does: push,
+     * swap, shrink, then park whatever still doesn't fit.
+     */
+    fun placeWidget(w: Widget): Boolean {
+        val plan = layout.place(w) ?: return false
+        commit(plan.layout)
+        return true
+    }
+
     /** Overflow mode: drops the pending widget at [at] (page and cell), making room as a drag would. */
     fun placePending(at: Widget) {
         val p = pending ?: return
-        val plan = layout.place(at.copy(id = p.id)) ?: return
-        commit(plan.layout)
-        pending = null
+        if (placeWidget(at.copy(id = p.id))) pending = null
+    }
+
+    /**
+     * A widget being dragged from the Add widget panel onto the deck. [window] is the finger in
+     * window px; the deck screen follows it and places the widget when [released].
+     */
+    class Carry(val widget: Widget, start: Offset) {
+        var window by mutableStateOf(start)
+        var released by mutableStateOf(false)
+    }
+
+    var carry by mutableStateOf<Carry?>(null); private set
+
+    /** Starts dragging [w] (new or parked) out of the Add widget panel, which hides meanwhile. */
+    fun startCarry(w: Widget, at: Offset) {
+        if (layout.pages == 0) addPage()
+        val t = w.type
+        editingWidget = null
+        carry = Carry(
+            w.copy(page = deckPage, w = w.w.coerceIn(t.minW, layout.maxW(t)), h = w.h.coerceIn(t.minH, layout.maxH(t))),
+            at,
+        )
+    }
+
+    /** The carried widget was dropped (placed or thrown away by the deck screen); close the panel. */
+    fun endCarry() {
+        carry = null
+        panel = null
     }
 
     /** Overflow mode: puts the pending widget on a new page after the current one. */
     fun pendingToNewPage() {
         val p = pending ?: return
-        addPage()
+        pushUndo()
+        addPage(record = false)
         pending = null
-        insert(p, null)?.let { editingWidget = it.id }
+        insert(p, null, record = false)?.let { editingWidget = it.id }
     }
 
     /** Leaves overflow mode. A new widget is dropped; a parked one stays parked. */
@@ -375,12 +485,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         pending = null
     }
 
+    /** Takes a widget off the deck; it goes to Recently removed for a day. */
     fun removeWidget(id: Long) {
         if (editingWidget == id) editingWidget = null
-        commit(layout.copy(widgets = layout.widgets.filterNot { it.id == id }))
+        val w = layout.widgets.find { it.id == id } ?: return
+        commit(layout.park(listOf(w)).pruned())
     }
 
-    fun removeParked(id: Long) = commit(layout.copy(parked = layout.parked.filterNot { it.id == id }))
+    fun setTapSounds(on: Boolean) = updateSettings(settings.copy(tapSounds = on))
 
     fun setGrid(cols: Int, rows: Int) {
         if (cols == layout.cols && rows == layout.rows) return
@@ -390,5 +502,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         unregisterApps()
+    }
+
+    private companion object {
+        const val MAX_UNDO = 50
     }
 }

@@ -62,6 +62,7 @@ import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.data.PALETTE_STYLES
+import dev.ryly.deck.data.ScreenOffMethod
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.SEED_SYSTEM
@@ -106,7 +107,7 @@ fun SettingsScreen(vm: MainViewModel) {
                 val backFocused by back.collectIsFocusedAsState()
                 IconButton(
                     { vm.settingsOpen = false }, IconButtonDefaults.shapes(),
-                    Modifier.ring(if (backFocused) 1f else 0f, focusBrush(), CircleShape, gap = 2.dp),
+                    Modifier.focusRing(backFocused, CircleShape, gap = 2.dp),
                     interactionSource = back,
                 ) { Ico(R.drawable.ic_arrow_back) }
                 Spacer(Modifier.width(8.dp))
@@ -121,9 +122,10 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
             }
         }
+        val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
         AnimatedContent(
             vm.settingsSection,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
             modifier = Modifier.weight(1f),
             label = "section",
         ) { sec ->
@@ -156,9 +158,10 @@ internal fun NavItem(@DrawableRes icon: Int, label: String, selected: Boolean, m
     val focused by interaction.collectIsFocusedAsState()
     val c = MaterialTheme.colorScheme
     val bg by animateColorAsState(
-        when { selected -> c.secondaryContainer; focused -> c.surfaceContainerHigh; else -> Color.Transparent }, label = "bg",
+        when { selected -> c.secondaryContainer; focused -> c.surfaceContainerHigh; else -> Color.Transparent },
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "bg",
     )
-    val ring by animateFloatAsState(if (focused) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "ring")
     val select by rememberUpdatedState(onClick)
     LaunchedEffect(focused) { if (focused && !selected) select() }
     Row(
@@ -167,7 +170,7 @@ internal fun NavItem(@DrawableRes icon: Int, label: String, selected: Boolean, m
             .height(56.dp)
             .clip(CircleShape)
             .background(bg)
-            .innerRing(ring, focusBrush(), CircleShape)
+            .innerFocusRing(focused, CircleShape)
             .clickable(interaction, ripple(), onClick = onClick)
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -225,8 +228,7 @@ fun SettingRow(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val c = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (focused) c.surfaceContainerHighest else Color.Transparent, label = "bg")
-    val ring by animateFloatAsState(if (focused) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "ring")
+    val bg by animateColorAsState(if (focused) c.surfaceContainerHighest else Color.Transparent, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
     val step by rememberUpdatedState(onStep)
     Row(
         modifier
@@ -234,7 +236,7 @@ fun SettingRow(
             .heightIn(min = 64.dp)
             .clip(ROW_SHAPE)
             .background(bg)
-            .innerRing(ring, focusBrush(), ROW_SHAPE)
+            .innerFocusRing(focused, ROW_SHAPE)
             .onKeyEvent { e ->
                 val s = step
                 if (s == null || !enabled || e.type != KeyEventType.KeyDown) return@onKeyEvent false
@@ -336,7 +338,7 @@ private fun ActionRow(@DrawableRes icon: Int, title: String, detail: String? = n
     }
 
 /**
- * Color swatch: a circle that turns into a cookie with a check when selected.
+ * Color swatch: a circle that turns into a rounded square with a check when selected.
  * With [dot], unselected swatches show a dot in the content color (for light-on-dark variants).
  */
 @Composable
@@ -344,7 +346,8 @@ fun Swatch(
     color: Color, selected: Boolean, check: Color, size: androidx.compose.ui.unit.Dp = 48.dp,
     dot: Boolean = false, onClick: () -> Unit,
 ) {
-    val shape = if (selected) MaterialShapes.Cookie9Sided.toShape() else CircleShape
+    val corner by animateFloatAsState(if (selected) 28f else 50f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "corner")
+    val shape = RoundedCornerShape(percent = corner.roundToInt())
     Box(
         Modifier
             .size(size)
@@ -423,11 +426,14 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
             }
         }
     }
-    ChoiceRow(
-        "Style",
-        PALETTE_STYLES.map { it to it.replace("TonalSpot", "Tonal") },
-        look.style, enabled = look.seed != SEED_SYSTEM && look.seed != SEED_WHITE,
-    ) { onChange(look.copy(style = it)) }
+    // Palette styles only apply to preset colors, not the system colors or monochrome.
+    if (look.seed != SEED_SYSTEM && look.seed != SEED_WHITE) {
+        ChoiceRow(
+            "Style",
+            PALETTE_STYLES.map { it to it.replace("TonalSpot", "Tonal") },
+            look.style,
+        ) { onChange(look.copy(style = it)) }
+    }
     ChoiceRow("Theme", THEME_OPTIONS, look.theme) { onChange(look.copy(theme = it)) }
     SwitchRow("Pure black", look.pureBlack) { onChange(look.copy(pureBlack = it)) }
 }
@@ -471,7 +477,20 @@ private fun DeckSection(vm: MainViewModel) {
         ChoiceRow("Screen off after", listOf(0 to "Off", 5 to "5m", 10 to "10m", 30 to "30m", 60 to "1h"), s.offAfterMin) {
             vm.updateSettings(s.copy(offAfterMin = it))
         }
+        ChoiceRow(
+            "Screen off method",
+            listOf(ScreenOffMethod.BLANK to "Blank screen", ScreenOffMethod.LOCK to "Lock screen"),
+            s.screenOffMethod,
+        ) { vm.updateSettings(s.copy(screenOffMethod = it)) }
+        if (s.screenOffMethod == ScreenOffMethod.BLANK) {
+            ChoiceRow("Sleep after", listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h"), s.sleepAfterMin) {
+                vm.updateSettings(s.copy(sleepAfterMin = it))
+            }
+        }
         SwitchRow("Pixel shift", s.pixelShift) { vm.updateSettings(s.copy(pixelShift = it)) }
+    }
+    Group("Sound") {
+        SwitchRow("Tap sounds", s.tapSounds) { vm.setTapSounds(it) }
     }
     Group("Docking") {
         SwitchRow("Open deck when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }

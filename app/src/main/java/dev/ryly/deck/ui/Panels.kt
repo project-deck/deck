@@ -59,9 +59,18 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.R
-import dev.ryly.deck.data.AppFilter
-import dev.ryly.deck.data.AppSort
 import dev.ryly.deck.data.WidgetType
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalHapticFeedback
+import dev.ryly.deck.data.Widget
 import dev.ryly.deck.sys.Root
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,7 +82,17 @@ private class Last<T> { var value: T? = null }
 fun BoxScope.Panels(vm: MainViewModel) {
     val last = remember { Last<Panel>() }
     vm.panel?.let { last.value = it }
-    Overlay(vm.panel != null, onDismiss = { vm.panel = null }) {
+    // Hidden while a widget is carried out of it, and through its exit once that's dropped.
+    var carried by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.carry) { if (vm.carry != null) carried = true }
+    LaunchedEffect(vm.panel) { if (vm.panel != null && vm.carry == null) carried = false }
+    val bare = last.value is Panel.Brightness || last.value is Panel.Volume
+    Overlay(
+        vm.panel != null,
+        onDismiss = { vm.panel = null },
+        hidden = vm.carry != null || (vm.panel == null && carried),
+        bare = bare,
+    ) {
         when (val p = last.value) {
             Panel.Brightness -> {
                 val v by vm.device.brightness.collectAsState()
@@ -87,25 +106,6 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.AppOptions -> AppOptionsPanel(vm, p)
             is Panel.HideApp -> HideAppPanel(vm, p)
             is Panel.AddWidget -> AddWidgetPanel(vm, p)
-            Panel.Sort -> Column(Modifier.width(360.dp)) {
-                AppSort.entries.forEachIndexed { i, s ->
-                    MenuItem(
-                        R.drawable.ic_sort, SORT_LABELS.getValue(s),
-                        modifier = if (s == vm.settings.sort) Modifier.focusRequester(autoFocus()) else Modifier,
-                        selected = s == vm.settings.sort,
-                    ) { vm.updateSettings(vm.settings.copy(sort = s)); vm.panel = null }
-                }
-            }
-            Panel.Filter -> Column(Modifier.width(360.dp)) {
-                AppFilter.entries.forEach { f ->
-                    MenuItem(
-                        if (f == AppFilter.HIDDEN) R.drawable.ic_visibility_off else R.drawable.ic_filter_list,
-                        FILTER_LABELS.getValue(f),
-                        modifier = if (f == vm.settings.filter) Modifier.focusRequester(autoFocus()) else Modifier,
-                        selected = f == vm.settings.filter,
-                    ) { vm.updateSettings(vm.settings.copy(filter = f)); vm.panel = null }
-                }
-            }
             is Panel.PickIcon -> vm.layout.widgets.find { it.id == p.widget }?.let { IconPickerPanel(vm, it) }
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)
@@ -122,9 +122,10 @@ private fun SliderPanel(value: Float, onChange: (Float) -> Unit, @DrawableRes ic
             MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface,
             MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary,
         ),
-        Modifier.size(width = 560.dp, height = 88.dp).focusRequester(autoFocus()),
+        Modifier.size(width = 560.dp, height = 112.dp).focusRequester(autoFocus()),
         vertical = false,
-        corner = 44.dp,
+        corner = 32.dp,
+        handle = true,
     )
 }
 
@@ -152,7 +153,7 @@ fun ShapeAction(
             Modifier
                 .size(size)
                 .graphicsLayer { rotationZ = 25f * p; scaleX = 1f - 0.08f * p; scaleY = 1f - 0.08f * p }
-                .ring(if (focused) 1f else 0f, focusBrush(), shape)
+                .focusRing(focused, shape)
                 .clip(shape)
                 .background(container),
             contentAlignment = Alignment.Center,
@@ -272,21 +273,22 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     val sources = remember { WidgetType.entries.map { it.source }.distinct() }
     var source by remember { mutableStateOf<String?>(null) } // null = all
     val c = MaterialTheme.colorScheme
-    val shapes = listOf(
-        MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.SoftBurst,
-        MaterialShapes.Cookie6Sided, MaterialShapes.Pill, MaterialShapes.Sunny,
-    )
     val q = query.trim()
     fun shown(t: WidgetType, name: String) =
         (source == null || t.source == source) && (q.isEmpty() || name.contains(q, ignoreCase = true) || t.title.contains(q, ignoreCase = true))
-    val types = WidgetType.entries.filter { shown(it, it.title) }
-    // Widgets set aside to make room for others, with their settings; they come first.
-    val parked = vm.layout.parked.filter { shown(it.type, parkedName(vm, it)) }
+    // Removed widgets keep their settings for a day; they come first.
+    val removed = vm.layout.pruned().parked.filter { shown(it.type, parkedName(vm, it)) }
+    val groups = sources.map { src -> src to WidgetType.entries.filter { it.source == src && shown(it, it.title) } }.filter { it.second.isNotEmpty() }
     /** Close the panel; if the page was full, overflow mode has taken over. */
-    fun added(w: dev.ryly.deck.data.Widget?) {
+    fun added(w: Widget?) {
         vm.panel = null
         if (w != null) vm.editingWidget = w.id
     }
+    var first = true
+    /** Gamepad focus starts on the first tile. */
+    @Composable
+    fun firstFocus(): Modifier = if (first) { first = false; Modifier.focusRequester(autoFocus()) } else Modifier
+
     Row(Modifier.height(420.dp)) {
         // Sidebar: search, then filters.
         Column(Modifier.width(260.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -310,50 +312,37 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         }
         Spacer(Modifier.width(24.dp))
         Box(Modifier.width(600.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-            if (types.isEmpty() && parked.isEmpty()) {
+            if (groups.isEmpty() && removed.isEmpty()) {
                 Ico(R.drawable.ic_search, Modifier.align(Alignment.Center).alpha(0.3f), size = 56.dp)
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (parked.isNotEmpty()) {
-                        Text(
-                            "Set aside", style = MaterialTheme.typography.labelLarge, color = c.primary,
-                            modifier = Modifier.padding(start = 12.dp, bottom = 12.dp),
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            maxItemsInEachRow = 5,
-                        ) {
-                            parked.forEachIndexed { i, w ->
-                                Box {
+                    if (removed.isNotEmpty()) {
+                        SectionHeader("Recently removed")
+                        TileFlow {
+                            removed.forEach { w ->
+                                key(w.id) {
                                     ShapeAction(
-                                        parkedIcon(w), parkedName(vm, w), shapes[w.type.ordinal % shapes.size].toShape(),
+                                        parkedIcon(w), parkedName(vm, w), tileShape(w.type),
                                         c.tertiaryContainer, c.onTertiaryContainer,
-                                        if (i == 0) Modifier.focusRequester(autoFocus()) else Modifier,
+                                        firstFocus().then(carryOut(vm) { w }),
                                         size = 84.dp,
                                     ) { added(vm.addParked(w, p.cell)) }
-                                    // Discard it for good.
-                                    IconButton(
-                                        { vm.removeParked(w.id) },
-                                        Modifier.align(Alignment.TopEnd).size(36.dp).noFocus(),
-                                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.surfaceContainerHighest, contentColor = c.onSurface),
-                                    ) { Ico(R.drawable.ic_close, size = 18.dp) }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(28.dp))
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        maxItemsInEachRow = 5,
-                    ) {
-                        types.forEachIndexed { i, t ->
-                            ShapeAction(
-                                t.icon, t.title, shapes[t.ordinal % shapes.size].toShape(), c.secondaryContainer, c.onSecondaryContainer,
-                                if (i == 0 && parked.isEmpty()) Modifier.focusRequester(autoFocus()) else Modifier,
-                                size = 84.dp,
-                            ) { added(vm.addWidget(t, p.cell)) }
+                    groups.forEach { (src, types) ->
+                        SectionHeader(src)
+                        TileFlow {
+                            types.forEach { t ->
+                                key(t) {
+                                    ShapeAction(
+                                        t.icon, t.title, tileShape(t), c.secondaryContainer, c.onSecondaryContainer,
+                                        firstFocus().then(carryOut(vm) { vm.newWidget(t) }),
+                                        size = 84.dp,
+                                    ) { added(vm.addWidget(t, p.cell)) }
+                                }
+                            }
                         }
                     }
                 }
@@ -362,8 +351,75 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     }
 }
 
-private fun parkedName(vm: MainViewModel, w: dev.ryly.deck.data.Widget): String =
+@Composable
+private fun SectionHeader(text: String) = Text(
+    text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 12.dp),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TileFlow(content: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.padding(bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        maxItemsInEachRow = 5,
+    ) { content() }
+}
+
+private val TILE_SHAPES = listOf(
+    MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.SoftBurst,
+    MaterialShapes.Cookie6Sided, MaterialShapes.Pill, MaterialShapes.Sunny,
+)
+
+@Composable
+private fun tileShape(t: WidgetType) = TILE_SHAPES[t.ordinal % TILE_SHAPES.size].toShape()
+
+/**
+ * Long-press a tile (long enough that a scroll gets in first) and drag it out of the panel onto
+ * the deck. The panel hides while the widget is carried, but stays alive so this gesture keeps
+ * running; the deck screen follows [MainViewModel.carry] and places the widget on release.
+ */
+@Composable
+private fun carryOut(vm: MainViewModel, make: () -> Widget): Modifier {
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val makeNow by rememberUpdatedState(make)
+    val haptics = LocalHapticFeedback.current
+    return Modifier
+        .onPlaced { coords[0] = it }
+        .pointerInput(Unit) {
+            val timeout = viewConfiguration.longPressTimeoutMillis + 100
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // Null = held still long enough; false = let go or moved first (a tap or a scroll).
+                val early = withTimeoutOrNull(timeout) {
+                    var r: Boolean? = null
+                    while (r == null) {
+                        val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                        if (ch == null || !ch.pressed || (ch.position - down.position).getDistance() > slop) r = false
+                    }
+                    r
+                }
+                if (early != null) return@awaitEachGesture
+                val start = coords[0]?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                vm.startCarry(makeNow(), start.localToWindow(down.position))
+                // From here on everything is ours, so the tile's click and the scroll never fire.
+                while (true) {
+                    val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    ch.consume()
+                    coords[0]?.takeIf { it.isAttached }?.let { vm.carry?.window = it.localToWindow(ch.position) }
+                    if (!ch.pressed) break
+                }
+                vm.carry?.released = true
+            }
+        }
+}
+
+private fun parkedName(vm: MainViewModel, w: Widget): String =
     w.label.ifBlank { if (w.type == WidgetType.APP) widgetApp(vm, w)?.label ?: w.type.title else w.type.title }
 
 @DrawableRes
-private fun parkedIcon(w: dev.ryly.deck.data.Widget): Int = w.glyph ?: defaultGlyph(w)
+private fun parkedIcon(w: Widget): Int = w.glyph ?: defaultGlyph(w)

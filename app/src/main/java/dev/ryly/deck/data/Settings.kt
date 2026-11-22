@@ -8,6 +8,7 @@ enum class ThemeMode { DARK, LIGHT, AUTO }
 enum class ClockFormat { AUTO, H12, H24 }
 enum class AppSort { RECENT, MOST_USED, LEAST_USED, NAME, NEWEST }
 enum class AppFilter { ALL, INSTALLED, SYSTEM, HIDDEN }
+enum class ScreenOffMethod { BLANK, LOCK }
 
 /** Palette styles offered for preset colors (names match com.materialkolor.PaletteStyle). */
 val PALETTE_STYLES = listOf("TonalSpot", "Vibrant", "Expressive", "Neutral")
@@ -66,7 +67,12 @@ data class Settings(
     /** Dimmed brightness as a fraction of the normal deck brightness. */
     val dimFactor: Float = 0.35f,
     val offAfterMin: Int = 10,
+    val screenOffMethod: ScreenOffMethod = ScreenOffMethod.BLANK,
+    /** When blanking the screen, lock/sleep the device after this many minutes (0 = never). */
+    val sleepAfterMin: Int = 0,
     val pixelShift: Boolean = true,
+    /** The deck's own tap sounds; off is handy while streaming the screen with audio. */
+    val tapSounds: Boolean = true,
 )
 
 class SettingsStore(context: Context) {
@@ -107,7 +113,10 @@ class SettingsStore(context: Context) {
             dimAfterSec = o.optInt("dimAfterSec", d.dimAfterSec),
             dimFactor = o.optDouble("dimFactor", d.dimFactor.toDouble()).toFloat(),
             offAfterMin = o.optInt("offAfterMin", d.offAfterMin),
+            screenOffMethod = e("screenOffMethod", d.screenOffMethod, ScreenOffMethod.entries.toTypedArray()),
+            sleepAfterMin = o.optInt("sleepAfterMin", d.sleepAfterMin),
             pixelShift = o.optBoolean("pixelShift", d.pixelShift),
+            tapSounds = o.optBoolean("tapSounds", d.tapSounds),
         )
     }
 
@@ -129,7 +138,10 @@ class SettingsStore(context: Context) {
             .put("autoDeck", s.autoDeck).put("autoHome", s.autoHome)
             .put("deckBrightnessOn", s.deckBrightnessOn).put("deckBrightness", s.deckBrightness.toDouble())
             .put("dimAfterSec", s.dimAfterSec).put("dimFactor", s.dimFactor.toDouble())
-            .put("offAfterMin", s.offAfterMin).put("pixelShift", s.pixelShift)
+            .put("offAfterMin", s.offAfterMin)
+            .put("screenOffMethod", s.screenOffMethod.name).put("sleepAfterMin", s.sleepAfterMin)
+            .put("pixelShift", s.pixelShift)
+            .put("tapSounds", s.tapSounds)
         prefs.edit { putString("v1", o.toString()) }
     }
 }

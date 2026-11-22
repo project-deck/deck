@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,8 +60,8 @@ fun App(vm: MainViewModel) = ScaledDensity(vm.settings.uiScale) {
     InlineKeyboard { AppContent(vm) }
 }
 
-/** Home <-> Deck: slow and critically damped, so the long slide reads as one smooth move. */
-private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 180f)
+/** Home <-> Deck: critically damped, so the long slide reads as one smooth move. */
+private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.0005f)
 
 /** Ease for the cross-fade, so neither screen lingers half-transparent. */
 private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
@@ -75,8 +77,13 @@ private fun AppContent(vm: MainViewModel) {
     fun Themed(deck: Boolean, content: @Composable () -> Unit) =
         if (deck) PageTheme(vm, vm.deckPage, content) else AppTheme(s.home.theme.isDark(), s.home, s.roundedText, content)
 
+    // Compose plays click sounds through the view; the deck can turn them off (e.g. while streaming).
+    val view = LocalView.current
+    val sounds = vm.screen != Screen.DECK || s.tapSounds
+    SideEffect { view.isSoundEffectsEnabled = sounds }
+
     // 0 = Home, 1 = Deck. Home sits above the deck, so the deck slides up into view and back down.
-    val progress = remember { Animatable(if (vm.screen == Screen.DECK) 1f else 0f) }
+    val progress = remember { Animatable(if (vm.screen == Screen.DECK) 1f else 0f, visibilityThreshold = 0.0005f) }
     // Speed (progress per second) a swipe was released at, handed to the animation that finishes it.
     val fling = remember { FloatArray(1) }
     LaunchedEffect(vm.screen) {
@@ -150,7 +157,7 @@ private fun AppContent(vm: MainViewModel) {
                 AnimatedVisibility(
                     vm.allApps,
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
-                    exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
+                    exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
                     FocusLayer(blocked = !vm.allApps || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { AllAppsScreen(vm) }
                 }
@@ -158,7 +165,7 @@ private fun AppContent(vm: MainViewModel) {
                 AnimatedVisibility(
                     vm.settingsOpen,
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
-                    exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
+                    exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
                     FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { SettingsScreen(vm) }
                 }

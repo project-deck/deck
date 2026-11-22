@@ -27,7 +27,6 @@ import com.materialkolor.hct.Hct
 import com.materialkolor.palettes.TonalPalette
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.R
-import dev.ryly.deck.data.CLEAR
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
@@ -49,10 +48,11 @@ fun seedScheme(seed: Int, style: String, dark: Boolean): ColorScheme = dynamicCo
     else runCatching { PaletteStyle.valueOf(style) }.getOrDefault(PaletteStyle.TonalSpot),
 )
 
+/** The color scheme for [look] in light or [dark] mode. */
 @Composable
-fun AppTheme(dark: Boolean, look: Look, roundedText: Boolean, content: @Composable () -> Unit) {
+fun rememberScheme(dark: Boolean, look: Look): ColorScheme {
     val context = LocalContext.current
-    val scheme = remember(context, dark, look) {
+    return remember(context, dark, look) {
         val base = if (look.seed == SEED_SYSTEM) {
             if (dark) repair(dynamicDarkColorScheme(context)) else dynamicLightColorScheme(context)
         } else {
@@ -64,10 +64,56 @@ fun AppTheme(dark: Boolean, look: Look, roundedText: Boolean, content: @Composab
             else -> base.copy(background = base.surfaceContainerLow, surface = base.surfaceContainerLow)
         }
     }
+}
+
+@Composable
+fun AppTheme(dark: Boolean, look: Look, roundedText: Boolean, content: @Composable () -> Unit) =
+    SchemeTheme(rememberScheme(dark, look), roundedText, content)
+
+@Composable
+fun SchemeTheme(scheme: ColorScheme, roundedText: Boolean, content: @Composable () -> Unit) {
     val typography = remember(roundedText) { typography(if (roundedText) 100f else 0f) }
     MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), typography = typography) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
     }
+}
+
+/** The color scheme of one deck page. */
+@Composable
+fun pageScheme(vm: MainViewModel, page: Int): ColorScheme {
+    val look = vm.pageLook(page)
+    return rememberScheme(look.theme.isDark(), look)
+}
+
+/** Every color of [a] blended toward [b] by [t], for themes that follow a page swipe. */
+fun lerpScheme(a: ColorScheme, b: ColorScheme, t: Float): ColorScheme {
+    if (t <= 0f) return a
+    if (t >= 1f) return b
+    fun l(x: Color, y: Color) = lerp(x, y, t)
+    return a.copy(
+        primary = l(a.primary, b.primary), onPrimary = l(a.onPrimary, b.onPrimary),
+        primaryContainer = l(a.primaryContainer, b.primaryContainer), onPrimaryContainer = l(a.onPrimaryContainer, b.onPrimaryContainer),
+        inversePrimary = l(a.inversePrimary, b.inversePrimary),
+        secondary = l(a.secondary, b.secondary), onSecondary = l(a.onSecondary, b.onSecondary),
+        secondaryContainer = l(a.secondaryContainer, b.secondaryContainer), onSecondaryContainer = l(a.onSecondaryContainer, b.onSecondaryContainer),
+        tertiary = l(a.tertiary, b.tertiary), onTertiary = l(a.onTertiary, b.onTertiary),
+        tertiaryContainer = l(a.tertiaryContainer, b.tertiaryContainer), onTertiaryContainer = l(a.onTertiaryContainer, b.onTertiaryContainer),
+        background = l(a.background, b.background), onBackground = l(a.onBackground, b.onBackground),
+        surface = l(a.surface, b.surface), onSurface = l(a.onSurface, b.onSurface),
+        surfaceVariant = l(a.surfaceVariant, b.surfaceVariant), onSurfaceVariant = l(a.onSurfaceVariant, b.onSurfaceVariant),
+        surfaceTint = l(a.surfaceTint, b.surfaceTint),
+        inverseSurface = l(a.inverseSurface, b.inverseSurface), inverseOnSurface = l(a.inverseOnSurface, b.inverseOnSurface),
+        error = l(a.error, b.error), onError = l(a.onError, b.onError),
+        errorContainer = l(a.errorContainer, b.errorContainer), onErrorContainer = l(a.onErrorContainer, b.onErrorContainer),
+        outline = l(a.outline, b.outline), outlineVariant = l(a.outlineVariant, b.outlineVariant),
+        scrim = l(a.scrim, b.scrim),
+        surfaceBright = l(a.surfaceBright, b.surfaceBright), surfaceDim = l(a.surfaceDim, b.surfaceDim),
+        surfaceContainer = l(a.surfaceContainer, b.surfaceContainer),
+        surfaceContainerHigh = l(a.surfaceContainerHigh, b.surfaceContainerHigh),
+        surfaceContainerHighest = l(a.surfaceContainerHighest, b.surfaceContainerHighest),
+        surfaceContainerLow = l(a.surfaceContainerLow, b.surfaceContainerLow),
+        surfaceContainerLowest = l(a.surfaceContainerLowest, b.surfaceContainerLowest),
+    )
 }
 
 /** Theme of one deck page: its own colors, or Home's when it inherits. */
@@ -87,8 +133,6 @@ val ColorScheme.isDark: Boolean get() = background.luminance() < 0.5f
 fun widgetColors(color: String): AccentColors {
     val c = MaterialTheme.colorScheme
     return when (color) {
-        // No background; accents (slider and battery fills, a toggle that's on) are a light wash.
-        CLEAR -> AccentColors(Color.Transparent, c.onSurface, c.onSurface.copy(alpha = 0.22f), c.onSurface)
         "white" -> if (c.isDark) {
             AccentColors(Color(0xFF1F1F1F), Color.White, Color.White, Color.Black)
         } else {
