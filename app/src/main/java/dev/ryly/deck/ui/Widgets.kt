@@ -69,7 +69,16 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         WidgetType.BLUETOOTH -> WidgetLive(on = vm.device.btOn.collectAsState().value)
         WidgetType.DND -> WidgetLive(on = vm.device.dnd.collectAsState().value)
         WidgetType.TAP_SOUND -> WidgetLive(on = vm.settings.tapSounds)
-        WidgetType.MEDIA -> WidgetLive(on = vm.device.playing.collectAsState().value)
+        WidgetType.MEDIA, WidgetType.PLAY_PAUSE -> WidgetLive(on = vm.device.playing.collectAsState().value)
+        WidgetType.MEDIA_SCRUBBER -> {
+            val playing by vm.device.playing.collectAsState()
+            val prog by vm.device.mediaProgress.collectAsState()
+            WidgetLive(
+                level = prog.fraction,
+                on = playing,
+                format = if (prog.durationMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * prog.durationMs).toLong()) } else null,
+            )
+        }
         WidgetType.BATTERY -> {
             val b by vm.device.battery.collectAsState()
             WidgetLive(battery = b.level, plugged = b.plugged)
@@ -80,14 +89,23 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             WidgetLive(time = time, ampm = ampm, date = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now)))
         }
         WidgetType.APP -> WidgetLive(label = app(w)?.label)
-        WidgetType.PC_VOLUME, WidgetType.PC_MIC, WidgetType.PC_MUTE, WidgetType.PC_MIC_MUTE, WidgetType.PC_COMMAND, WidgetType.PC_KEYS -> {
+        WidgetType.PC_VOLUME, WidgetType.PC_MIC, WidgetType.PC_MUTE, WidgetType.PC_MIC_MUTE, WidgetType.PC_COMMAND, WidgetType.PC_KEYS,
+        WidgetType.PC_PLAY_PAUSE, WidgetType.PC_NEXT, WidgetType.PC_PREV, WidgetType.PC_SCRUBBER -> {
             val conn = vm.link.pc(w.src)
+            val isMedia = w.type == WidgetType.PC_PLAY_PAUSE || w.type == WidgetType.PC_NEXT || w.type == WidgetType.PC_PREV || w.type == WidgetType.PC_SCRUBBER
             val mic = w.type == WidgetType.PC_MIC || w.type == WidgetType.PC_MIC_MUTE
-            val st = conn?.values?.get(if (mic) StateKeys.SOURCE else StateKeys.SINK)
+            val key = when {
+                isMedia -> StateKeys.MEDIA
+                mic -> StateKeys.SOURCE
+                else -> StateKeys.SINK
+            }
+            val st = conn?.values?.get(key)
+            val durMs = if (w.type == WidgetType.PC_SCRUBBER) conn?.extras?.get(StateKeys.MEDIA) ?: 0L else 0L
             WidgetLive(
                 level = st?.first ?: 0f,
                 on = st?.second == true,
-                muted = st?.second == true,
+                muted = !isMedia && st?.second == true,
+                format = if (durMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * durMs).toLong()) } else null,
                 label = if (w.type == WidgetType.PC_COMMAND) conn?.commands?.find { it.id == w.opt("cmd") }?.name else null,
                 online = conn?.status == LinkStatus.ONLINE,
                 failedAt = vm.link.failed[w.id],
@@ -111,8 +129,10 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             is WidgetAction.Level -> when (w.type) {
                 WidgetType.BRIGHTNESS -> vm.setDeckBrightness(a.value)
                 WidgetType.VOLUME -> vm.device.setVolume(a.value)
+                WidgetType.MEDIA_SCRUBBER -> vm.device.seekMedia(a.value)
                 WidgetType.PC_VOLUME -> vm.link.value(w.src, w.id, Actions.VOLUME, "sink", a.value, StateKeys.SINK)
                 WidgetType.PC_MIC -> vm.link.value(w.src, w.id, Actions.VOLUME, "source", a.value, StateKeys.SOURCE)
+                WidgetType.PC_SCRUBBER -> vm.link.value(w.src, w.id, Actions.MEDIA_SEEK, "", a.value, StateKeys.MEDIA)
                 else -> {}
             }
             WidgetAction.Toggle -> when (w.type) {
@@ -120,8 +140,10 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
                 WidgetType.BLUETOOTH -> scope.launch { vm.device.setBluetooth(!vm.device.btOn.value) }
                 WidgetType.DND -> scope.launch { vm.device.setDnd(!vm.device.dnd.value) }
                 WidgetType.TAP_SOUND -> vm.setTapSounds(!vm.settings.tapSounds)
+                WidgetType.PLAY_PAUSE -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                 WidgetType.PC_MUTE -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "sink"))
                 WidgetType.PC_MIC_MUTE -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "source"))
+                WidgetType.PC_PLAY_PAUSE -> vm.link.invoke(w.src, w.id, Actions.MEDIA_PLAY_PAUSE)
                 else -> {}
             }
             is WidgetAction.Media -> vm.device.mediaKey(
@@ -151,6 +173,10 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
                 }
             }
             WidgetType.APP -> app(w)?.let { vm.apps.launch(it.component) } ?: editWidget(w)
+            WidgetType.MEDIA_NEXT -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            WidgetType.MEDIA_PREV -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            WidgetType.PC_NEXT -> vm.link.invoke(w.src, w.id, Actions.MEDIA_NEXT)
+            WidgetType.PC_PREV -> vm.link.invoke(w.src, w.id, Actions.MEDIA_PREVIOUS)
             WidgetType.PC_COMMAND -> {
                 val cmd = vm.link.pc(w.src)?.commands?.find { it.id == w.opt("cmd") }
                 if (cmd != null) vm.link.invoke(w.src, w.id, Actions.COMMAND, mapOf("id" to cmd.id)) else editWidget(w)

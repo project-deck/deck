@@ -264,7 +264,7 @@ fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
         }
         if (t.isSlider) {
             SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
-            if (!t.remote) Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) { set(w.withOpt("fmt", if (it) "abs" else null)) } }
+            if (t.hasAbsoluteFormat) Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) { set(w.withOpt("fmt", if (it) "abs" else null)) } }
         }
         if (t.hasLabel) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

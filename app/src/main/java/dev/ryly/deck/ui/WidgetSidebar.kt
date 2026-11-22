@@ -175,9 +175,11 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                 }
                 if (w.type.isSlider) {
                     SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
-                    Field("Value") {
-                        Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) {
-                            set(w.withOpt("fmt", if (it) "abs" else null))
+                    if (w.type.hasAbsoluteFormat) {
+                        Field("Value") {
+                            Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) {
+                                set(w.withOpt("fmt", if (it) "abs" else null))
+                            }
                         }
                     }
                 }

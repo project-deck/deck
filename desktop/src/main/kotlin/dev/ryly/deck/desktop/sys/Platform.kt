@@ -20,6 +20,8 @@ object Platform {
 
     fun keys(): KeyBackend = if (os == "linux") UinputKeyboard() else NoKeys(os)
 
+    fun media(): MediaBackend = if (os == "linux") MprisMedia() else NoMedia
+
     private object NoAudio : AudioBackend {
         override val sink: StateFlow<AudioLevel?> = MutableStateFlow(null)
         override val source: StateFlow<AudioLevel?> = MutableStateFlow(null)
@@ -36,5 +38,14 @@ object Platform {
         override fun tap(combo: String) {}
         override suspend fun type(text: String) {}
         override fun close() {}
+    }
+
+    private object NoMedia : MediaBackend {
+        override val state: StateFlow<MediaState> = MutableStateFlow(MediaState())
+        override fun start(scope: CoroutineScope) {}
+        override fun playPause() {}
+        override fun next() {}
+        override fun previous() {}
+        override fun seek(fraction: Float) {}
     }
 }

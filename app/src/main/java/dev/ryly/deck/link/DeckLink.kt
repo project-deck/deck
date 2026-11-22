@@ -58,6 +58,8 @@ class PcConn(pc: PairedPc) {
     var commands by mutableStateOf<List<CommandDto>>(emptyList()); internal set
     /** StateKeys -> (value, on). */
     val values = mutableStateMapOf<String, Pair<Float?, Boolean?>>()
+    /** StateKeys -> extra (e.g. media duration in ms). */
+    val extras = mutableStateMapOf<String, Long?>()
     var viaUsb by mutableStateOf(false); internal set
     internal var socket: WebSocket? = null
     internal var job: Job? = null
@@ -160,7 +162,10 @@ class DeckLink(private val context: Context, private val scope: CoroutineScope, 
             while (pendingValues.isNotEmpty()) {
                 val batch = pendingValues.toMap()
                 pendingValues.clear()
-                batch.forEach { (k, value) -> invoke(k.first, widget, k.second, mapOf("dev" to k.third), Event.VALUE, value) }
+                batch.forEach { (k, value) ->
+                    val params = if (k.third.isEmpty()) emptyMap() else mapOf("dev" to k.third)
+                    invoke(k.first, widget, k.second, params, Event.VALUE, value)
+                }
                 delay(33)
             }
         }
@@ -276,7 +281,10 @@ class DeckLink(private val context: Context, private val scope: CoroutineScope, 
                             live?.let { send(c, it) }
                         }
                         is PcMsg.Commands -> c.commands = m.commands
-                        is PcMsg.State -> c.values[m.key] = m.value to m.on
+                        is PcMsg.State -> {
+                            c.values[m.key] = m.value to m.on
+                            if (m.extra != null) c.extras[m.key] = m.extra
+                        }
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
                         is PcMsg.Edit -> onEdit(m.op)
                         is PcMsg.Denied -> { if (online || m.reason.startsWith("Unpaired")) unpairedRemotely(c); break }

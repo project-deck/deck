@@ -55,6 +55,10 @@ enum class WidgetType(
     POWER("ic_power_settings_new", "Power", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
     APP("ic_apps", "App", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
     MEDIA("ic_play_arrow", "Media", Kind.MEDIA, 1, 1, ANY, ANY, 2, 1),
+    PLAY_PAUSE("ic_play_arrow", "Play / pause", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
+    MEDIA_NEXT("ic_skip_next", "Skip", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
+    MEDIA_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
+    MEDIA_SCRUBBER("ic_play_arrow", "Playback", Kind.SLIDER, 2, 1, ANY, 2, 3, 1),
     CLOCK("ic_schedule", "Clock", Kind.DISPLAY, 1, 1, ANY, ANY, 2, 1),
     BATTERY("ic_battery_full", "Battery", Kind.DISPLAY, 1, 1, ANY, ANY, 1, 1),
     WIFI("ic_wifi", "Wi-Fi", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
@@ -74,9 +78,15 @@ enum class WidgetType(
     PC_MIC_MUTE("ic_g_mic_off", "Mic mute", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_COMMAND("ic_g_terminal", "Command", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_KEYS("ic_g_keyboard", "Keystroke", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
+    PC_PLAY_PAUSE("ic_play_arrow", "Play / pause", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
+    PC_NEXT("ic_skip_next", "Skip", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
+    PC_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
+    PC_SCRUBBER("ic_play_arrow", "Playback", Kind.SLIDER, 2, 1, ANY, 2, 3, 1, remote = true),
     ;
 
     val isSlider get() = kind == Kind.SLIDER
+    val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
+    val hasAbsoluteFormat get() = this == BRIGHTNESS || this == VOLUME
     val hasShape get() = kind == Kind.BUTTON || kind == Kind.TOGGLE
     val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || this == BATTERY || this == ICON
 
@@ -144,9 +154,9 @@ data class Widget(
     /** Toggles only: shape while on (defaults to the off [shape]). */
     val shapeOn: Int get() = opts["shapeOn"]?.toIntOrNull()?.coerceIn(0, SHAPE_COUNT - 1) ?: shape
 
-    private val iconOptIn get() = type == WidgetType.BATTERY || type == WidgetType.TEXT
+    private val iconOptIn get() = type == WidgetType.TEXT
 
-    /** Icon visibility. Battery's and Text's icons are opt-in ("icon" = "1"); everyone else's is opt-out ("icon" = "0"). */
+    /** Icon visibility. Text's icon is opt-in ("icon" = "1"); everyone else's is opt-out ("icon" = "0"). */
     val showIcon: Boolean get() = if (iconOptIn) opts["icon"] == "1" else opts["icon"] != "0"
     fun withShowIcon(on: Boolean) = withOpt(
         "icon",

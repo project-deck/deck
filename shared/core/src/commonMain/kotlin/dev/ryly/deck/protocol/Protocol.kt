@@ -122,9 +122,9 @@ sealed interface PcMsg {
     @Serializable @SerialName("commands")
     data class Commands(val commands: List<CommandDto>) : PcMsg
 
-    /** Live state for a key such as [StateKeys.SINK]: a 0..1 [value] and/or an [on] flag. */
+    /** Live state for a key such as [StateKeys.SINK]: a 0..1 [value], an [on] flag, and optional [extra] (e.g. duration ms). */
     @Serializable @SerialName("state")
-    data class State(val key: String, val value: Float? = null, val on: Boolean? = null) : PcMsg
+    data class State(val key: String, val value: Float? = null, val on: Boolean? = null, val extra: Long? = null) : PcMsg
 
     /** Outcome of an [DeckMsg.Invoke] (commands report failure; the deck flashes it). */
     @Serializable @SerialName("result")
@@ -259,6 +259,8 @@ data class DeckLive(
     val dnd: Boolean = false,
     val tapSounds: Boolean = true,
     val playing: Boolean = false,
+    val mediaProgress: Float = 0f,
+    val mediaDurationMs: Long = 0L,
     val battery: Int = 0,
     val plugged: Boolean = false,
     /** Apps used by App widgets, by component ("pkg/cls"). */
@@ -294,6 +296,12 @@ object Actions {
     const val KEYS = "keys.combo"
     /** params: text. */
     const val TEXT = "keys.text"
+    /** Playback controls (MPRIS on Linux). */
+    const val MEDIA_PLAY_PAUSE = "media.play_pause"
+    const val MEDIA_NEXT = "media.next"
+    const val MEDIA_PREVIOUS = "media.previous"
+    /** event VALUE with value 0..1. */
+    const val MEDIA_SEEK = "media.seek"
 }
 
 object StateKeys {
@@ -301,6 +309,8 @@ object StateKeys {
     const val SINK = "audio.sink"
     /** Default input (microphone). */
     const val SOURCE = "audio.source"
+    /** Active media player: value = progress 0..1, on = playing, extra = duration ms. */
+    const val MEDIA = "media.player"
 }
 
 /**

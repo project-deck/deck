@@ -170,7 +170,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val d = device
             val deviceFlow = combine(
-                listOf(d.brightness, d.volume, d.wifiOn, d.btOn, d.dnd, d.playing, d.battery),
+                listOf(d.brightness, d.volume, d.wifiOn, d.btOn, d.dnd, d.playing, d.battery, d.mediaProgress),
             ) { it.toList() }
             val ownFlow = snapshotFlow {
                 Triple(
@@ -192,6 +192,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }.toMap()
                     val battery = ds[6] as Battery
+                    val mediaProg = ds[7] as dev.ryly.deck.sys.MediaProgress
                     link.pushLive(
                         DeckMsg.Live(
                             DeckLive(
@@ -200,6 +201,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 volumeMax = device.maxVolume,
                                 wifi = ds[2] as Boolean, bluetooth = ds[3] as Boolean, dnd = ds[4] as Boolean,
                                 tapSounds = tapSounds, playing = ds[5] as Boolean,
+                                mediaProgress = mediaProg.fraction, mediaDurationMs = mediaProg.durationMs,
                                 battery = battery.level, plugged = battery.plugged,
                                 apps = looks,
                             ),

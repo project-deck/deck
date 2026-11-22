@@ -238,6 +238,7 @@ fun BigSlider(
     showIcon: Boolean = true,
     alwaysShowValue: Boolean = false,
     absolute: ((Float) -> Int)? = null,
+    format: ((Float) -> String)? = null,
     track: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     handle: Boolean = false,
 ) {
@@ -373,7 +374,9 @@ fun BigSlider(
                     .toSp()
             }
             val text = buildAnnotatedString {
-                if (absolute != null) {
+                if (format != null) {
+                    append(format(value))
+                } else if (absolute != null) {
                     append("${absolute(value)}")
                 } else {
                     append("${(value * 100).roundToInt()}")
@@ -451,6 +454,68 @@ fun BatteryGlyph(level: Float, plugged: Boolean, modifier: Modifier = Modifier) 
             }
             drawPath(p, cut, style = Stroke(stroke * 1.6f))
             drawPath(p, bolt)
+        }
+    }
+}
+
+/** Dynamic vertical battery icon tinted with [tint], showing live charge level and a bolt when [plugged]. */
+@Composable
+fun DynamicBatteryIcon(level: Float, plugged: Boolean, tint: Color, size: Dp, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier
+            .size(width = size * 0.64f, height = size)
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen },
+    ) {
+        val stroke = (this.size.width * 0.12f).coerceAtLeast(1.6.dp.toPx())
+        val capH = this.size.height * 0.10f
+        val capW = this.size.width * 0.44f
+        val bodyTop = capH + stroke * 0.5f
+        val bodyH = this.size.height - bodyTop - stroke * 0.5f
+        val bodyW = this.size.width - stroke
+        val r = CornerRadius(this.size.width * 0.22f)
+
+        // Terminal cap
+        drawRoundRect(
+            tint,
+            Offset((this.size.width - capW) / 2f, 0f),
+            Size(capW, capH + stroke * 0.4f),
+            CornerRadius(capW * 0.35f),
+        )
+        // Battery outline
+        drawRoundRect(
+            tint,
+            Offset(stroke / 2f, bodyTop),
+            Size(bodyW, bodyH),
+            r,
+            style = Stroke(stroke),
+        )
+        // Proportional fill from bottom up
+        val pad = stroke * 1.35f
+        val innerW = (bodyW - pad * 2f + stroke).coerceAtLeast(0f)
+        val innerH = (bodyH - pad * 2f + stroke).coerceAtLeast(0f)
+        val fillH = innerH * level.coerceIn(0.05f, 1f)
+        drawRoundRect(
+            tint,
+            Offset(pad, bodyTop + bodyH - pad - fillH + stroke * 0.5f - stroke * 0.5f),
+            Size(innerW, fillH),
+            CornerRadius(innerW * 0.18f),
+        )
+        if (plugged) {
+            val bw = bodyW * 0.58f
+            val bh = bodyH * 0.62f
+            val ox = (this.size.width - bw) / 2f
+            val oy = bodyTop + (bodyH - bh) / 2f
+            val p = Path().apply {
+                moveTo(ox + bw * 0.60f, oy)
+                lineTo(ox, oy + bh * 0.56f)
+                lineTo(ox + bw * 0.46f, oy + bh * 0.56f)
+                lineTo(ox + bw * 0.38f, oy + bh)
+                lineTo(ox + bw, oy + bh * 0.42f)
+                lineTo(ox + bw * 0.54f, oy + bh * 0.42f)
+                close()
+            }
+            drawPath(p, Color.Black, style = Stroke(stroke * 1.8f), blendMode = androidx.compose.ui.graphics.BlendMode.Clear)
+            drawPath(p, tint)
         }
     }
 }

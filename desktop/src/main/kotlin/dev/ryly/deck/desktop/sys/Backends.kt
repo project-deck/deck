@@ -47,3 +47,18 @@ interface KeyBackend {
 
     fun close()
 }
+
+/** Active media player state (MPRIS on Linux). */
+data class MediaState(val playing: Boolean = false, val positionMs: Long = 0L, val durationMs: Long = 0L) {
+    val progress: Float get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+}
+
+interface MediaBackend {
+    val state: StateFlow<MediaState>
+    fun start(scope: CoroutineScope)
+    fun playPause()
+    fun next()
+    fun previous()
+    /** Seeks to [fraction] (0..1) of the current track's duration. */
+    fun seek(fraction: Float)
+}

@@ -6,11 +6,16 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
 import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -29,6 +34,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 data class Battery(val level: Int = 0, val charging: Boolean = false, val plugged: Boolean = false)
+
+data class MediaProgress(val positionMs: Long = 0L, val durationMs: Long = 0L) {
+    val fraction: Float get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+}
 
 enum class NetType { NONE, WIFI, ETHERNET, OTHER }
 data class Net(val type: NetType = NetType.NONE, val level: Int = 0, val ssid: String? = null)
@@ -88,6 +97,12 @@ class DeviceState(private val context: Context) {
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing
 
+    private val _mediaProgress = MutableStateFlow(MediaProgress())
+    val mediaProgress: StateFlow<MediaProgress> = _mediaProgress
+
+    private val mediaSessions: MediaSessionManager? = context.getSystemService(MediaSessionManager::class.java)
+    private val notifListener = ComponentName(context, NotificationService::class.java)
+
     private val brightnessObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) { _brightness.value = readBrightness() }
     }
@@ -145,10 +160,34 @@ class DeviceState(private val context: Context) {
 
     private val poll = object : Runnable {
         override fun run() {
-            _playing.value = audio.isMusicActive
+            val ctrl = activeMediaController()
+            if (ctrl != null) {
+                val ps = ctrl.playbackState
+                val isPlaying = ps?.state == PlaybackState.STATE_PLAYING
+                _playing.value = isPlaying || audio.isMusicActive
+                val dur = ctrl.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+                val pos = if (ps != null && dur > 0L) {
+                    val base = ps.position.coerceAtLeast(0L)
+                    if (isPlaying && ps.lastPositionUpdateTime > 0L) {
+                        val elapsed = (SystemClock.elapsedRealtime() - ps.lastPositionUpdateTime).coerceAtLeast(0L)
+                        (base + (elapsed * ps.playbackSpeed).toLong()).coerceIn(0L, dur)
+                    } else {
+                        base.coerceIn(0L, dur)
+                    }
+                } else 0L
+                _mediaProgress.value = MediaProgress(pos, dur)
+            } else {
+                _playing.value = audio.isMusicActive
+                if (_mediaProgress.value.durationMs != 0L) _mediaProgress.value = MediaProgress()
+            }
             handler.postDelayed(this, 1000)
         }
     }
+
+    private fun activeMediaController(): MediaController? = runCatching {
+        val list = mediaSessions?.getActiveSessions(notifListener).orEmpty()
+        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
+    }.getOrNull()
 
     fun start() {
         context.contentResolver.registerContentObserver(
@@ -258,6 +297,18 @@ class DeviceState(private val context: Context) {
         audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
         audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
         if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) handler.postDelayed({ _playing.value = audio.isMusicActive }, 400)
+    }
+
+    /** Seeks the active media session to [fraction] (0..1) of its duration. */
+    fun seekMedia(fraction: Float) {
+        val f = fraction.coerceIn(0f, 1f)
+        val ctrl = activeMediaController() ?: return
+        val dur = ctrl.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L)
+            ?: _mediaProgress.value.durationMs
+        if (dur <= 0L) return
+        val target = (f * dur).toLong().coerceIn(0L, dur)
+        _mediaProgress.value = MediaProgress(target, dur)
+        runCatching { ctrl.transportControls.seekTo(target) }
     }
 
     // Radio toggles go through root; the state flows update from the system broadcasts.

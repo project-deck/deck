@@ -90,6 +90,8 @@ data class WidgetLive(
     val muted: Boolean = false,
     /** Sliders with the absolute format: the raw value for a level (backlight 1..255, volume step). */
     val absolute: ((Float) -> Int)? = null,
+    /** Sliders with custom value formatting (e.g. playback scrubber "1:23"). */
+    val format: ((Float) -> String)? = null,
     val battery: Int = 0,
     val plugged: Boolean = false,
     val time: String = "",
@@ -162,6 +164,7 @@ private fun toggleIcons(t: WidgetType): Pair<DrawableResource, DrawableResource>
     WidgetType.TAP_SOUND -> Res.drawable.ic_touch_app to Res.drawable.ic_g_do_not_touch
     WidgetType.PC_MUTE -> Res.drawable.ic_volume_off to Res.drawable.ic_volume_up
     WidgetType.PC_MIC_MUTE -> Res.drawable.ic_g_mic_off to Res.drawable.ic_g_mic
+    WidgetType.PLAY_PAUSE, WidgetType.PC_PLAY_PAUSE -> Res.drawable.ic_pause to Res.drawable.ic_play_arrow
     else -> t.iconRes to t.iconRes
 }
 
@@ -171,8 +174,19 @@ private fun sliderIcon(w: Widget, live: WidgetLive): DrawableResource {
     return when (w.type) {
         WidgetType.VOLUME, WidgetType.PC_VOLUME -> if (off) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up
         WidgetType.PC_MIC -> if (off) Res.drawable.ic_g_mic_off else Res.drawable.ic_g_mic
+        WidgetType.MEDIA_SCRUBBER, WidgetType.PC_SCRUBBER -> if (live.on) Res.drawable.ic_pause else Res.drawable.ic_play_arrow
         else -> w.type.iconRes
     }
+}
+
+/** Formats milliseconds as "m:ss" or "h:mm:ss". */
+fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    val ss = s.toString().padStart(2, '0')
+    return if (h > 0L) "$h:${m.toString().padStart(2, '0')}:$ss" else "$m:$ss"
 }
 
 // --- the widget ----------------------------------------------------------------------------------
@@ -199,8 +213,10 @@ fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
         when (w.type.kind) {
             Kind.SLIDER -> BigSlider(
                 live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live), colors, Modifier.fillMaxSize(),
+                vertical = !w.type.isHorizontalSlider,
                 enabled = active, corner = 32.dp, showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
-                absolute = if (w.absoluteValue) live.absolute else null,
+                absolute = if (w.absoluteValue && w.type.hasAbsoluteFormat) live.absolute else null,
+                format = live.format,
             )
             Kind.TOGGLE -> {
                 val (onIcon, offIcon) = toggleIcons(w.type)
@@ -671,10 +687,12 @@ private fun BatteryWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
         val iconSize = (min(maxWidth.value, maxHeight.value) * 0.2f).dp.coerceIn(20.dp, 48.dp)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (showIcon) {
-                Ico(
-                    w.glyph ?: if (b.plugged) Res.drawable.ic_power else Res.drawable.ic_battery_full,
-                    tint = fg, size = iconSize,
-                )
+                val custom = w.glyph
+                if (custom != null) {
+                    Ico(custom, tint = fg, size = iconSize)
+                } else {
+                    DynamicBatteryIcon(b.battery / 100f, b.plugged, fg, iconSize)
+                }
             }
             Text(
                 buildAnnotatedString {
@@ -688,8 +706,6 @@ private fun BatteryWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
                     w.displayLabel, style = MaterialTheme.typography.labelLarge, color = fg,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
                 )
-            } else if (b.plugged && !showIcon) {
-                BatteryGlyph(b.battery / 100f, true)
             }
         }
     }

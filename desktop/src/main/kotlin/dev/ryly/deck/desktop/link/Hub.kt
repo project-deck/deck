@@ -76,6 +76,7 @@ class Hub(private val scope: CoroutineScope) {
     val tls = TlsIdentity.loadOrCreate()
     val audio = Platform.audio()
     val keys = Platform.keys()
+    val media = Platform.media()
 
     val decks = mutableStateListOf<DeckConn>()
     val pairing = mutableStateListOf<PairRequest>()
@@ -91,8 +92,12 @@ class Hub(private val scope: CoroutineScope) {
     fun start() {
         audio.start(scope)
         keys.start()
+        media.start(scope)
         forward(audio.sink, StateKeys.SINK)
         forward(audio.source, StateKeys.SOURCE)
+        scope.launch {
+            media.state.collect { m -> broadcast(PcMsg.State(StateKeys.MEDIA, m.progress, m.playing, m.durationMs)) }
+        }
         startServer()
         mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
         if (config.adbReverse) adb.start(scope, config.port)
@@ -202,6 +207,7 @@ class Hub(private val scope: CoroutineScope) {
         sendMsg(PcMsg.Welcome(config.pcId, config.name, Platform.os, commands = config.commands))
         audio.sink.value?.let { sendMsg(state(StateKeys.SINK, it)) }
         audio.source.value?.let { sendMsg(state(StateKeys.SOURCE, it)) }
+        media.state.value.let { sendMsg(PcMsg.State(StateKeys.MEDIA, it.progress, it.playing, it.durationMs)) }
         withContext(Dispatchers.Main) {
             decks.removeAll { it.id == conn.id }
             decks.add(conn)
@@ -293,6 +299,10 @@ class Hub(private val scope: CoroutineScope) {
                 }
             }
             Actions.TEXT -> if (m.event == Event.PRESS) m.params["text"]?.let { scope.launch { keys.type(it) } }
+            Actions.MEDIA_PLAY_PAUSE -> if (m.event == Event.PRESS) media.playPause()
+            Actions.MEDIA_NEXT -> if (m.event == Event.PRESS) media.next()
+            Actions.MEDIA_PREVIOUS -> if (m.event == Event.PRESS) media.previous()
+            Actions.MEDIA_SEEK -> m.value?.let { media.seek(it) }
             else -> reply(conn, m.id, false, "Unknown action ${m.action}")
         }
     }

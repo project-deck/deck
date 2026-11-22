@@ -403,11 +403,12 @@ private fun PageBar(layout: DeckLayout, st: EditorState, op: (EditOp) -> Unit) {
 private fun rememberPreviewEnv(hub: Hub, deck: DeckConn, info: DeckInfo): WidgetEnv {
     val sink by hub.audio.sink.collectAsState()
     val source by hub.audio.source.collectAsState()
+    val media by hub.media.state.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     return PreviewEnv(
         hub.config.pcId, deck.live ?: DeckLive(), sink?.let { it.volume to it.muted }, source?.let { it.volume to it.muted },
-        hub.config.commands.associate { it.id to it.name }, info.clock24, now,
+        media, hub.config.commands.associate { it.id to it.name }, info.clock24, now,
     )
 }
 
@@ -420,6 +421,7 @@ private class PreviewEnv(
     val deck: DeckLive,
     val sink: Pair<Float, Boolean>?,
     val source: Pair<Float, Boolean>?,
+    val media: dev.ryly.deck.desktop.sys.MediaState,
     val commands: Map<String, String>,
     val clock24: Boolean,
     val now: Long,
@@ -436,7 +438,12 @@ private class PreviewEnv(
             WidgetType.BLUETOOTH -> WidgetLive(on = deck.bluetooth)
             WidgetType.DND -> WidgetLive(on = deck.dnd)
             WidgetType.TAP_SOUND -> WidgetLive(on = deck.tapSounds)
-            WidgetType.MEDIA -> WidgetLive(on = deck.playing)
+            WidgetType.MEDIA, WidgetType.PLAY_PAUSE -> WidgetLive(on = deck.playing)
+            WidgetType.MEDIA_SCRUBBER -> WidgetLive(
+                level = deck.mediaProgress,
+                on = deck.playing,
+                format = if (deck.mediaDurationMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * deck.mediaDurationMs).toLong()) } else null,
+            )
             WidgetType.BATTERY -> WidgetLive(battery = deck.battery, plugged = deck.plugged)
             WidgetType.CLOCK -> {
                 val d = Date(now)
@@ -450,6 +457,12 @@ private class PreviewEnv(
             WidgetType.PC_VOLUME, WidgetType.PC_MUTE -> WidgetLive(level = sink?.first ?: 0.5f, on = mine && sink?.second == true, muted = mine && sink?.second == true)
             WidgetType.PC_MIC, WidgetType.PC_MIC_MUTE -> WidgetLive(level = source?.first ?: 0.5f, on = mine && source?.second == true, muted = mine && source?.second == true)
             WidgetType.PC_COMMAND -> WidgetLive(label = if (mine) commands[w.opt("cmd")] else null)
+            WidgetType.PC_PLAY_PAUSE -> WidgetLive(on = mine && media.playing)
+            WidgetType.PC_SCRUBBER -> WidgetLive(
+                level = if (mine) media.progress else 0f,
+                on = mine && media.playing,
+                format = if (mine && media.durationMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * media.durationMs).toLong()) } else null,
+            )
             else -> WidgetLive()
         }
     }

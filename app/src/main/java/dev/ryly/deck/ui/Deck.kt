@@ -999,7 +999,8 @@ private fun BoxScope.WidgetHost(
     Box(
         Modifier
             .offset {
-                val p = followNow?.invoke()?.also { lastFollow[0] = it } ?: pos.value
+                val anim = pos.value
+                val p = followNow?.invoke()?.also { lastFollow[0] = it } ?: lastFollow[0] ?: anim
                 IntOffset((p.x * pitch - marginPx).roundToInt(), (p.y * pitch - marginPx).roundToInt())
             }
             // The margin makes full-height/width widgets larger than the grid; don't let the
