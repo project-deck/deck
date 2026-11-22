@@ -9,6 +9,8 @@ Switching screens (button, dock, Home key) slides the deck up into view or back 
 
 Swiping down on plain Home pulls the **notifications panel** down from the top 1:1 instead (the first movement picks the direction). The bell button top left (a DND icon while Do not disturb is on, with the count next to it) opens it too, reached with Up from the app row. The panel lists clearable notifications (ongoing ones and group summaries are skipped). The top row has Do not disturb, Sound, Vibration and Clear all. DND is its own toggle; while it's on, Sound and Vibration read as off and are disabled. Sound switches the ringer between normal and vibrate. It never uses `RINGER_MODE_SILENT`, because on Android 13 the system turns that into DND (`set_zen_mode: important_interruptions,ringerModeExternal` in `dumpsys notification`). Vibration sets `ring_vibration_intensity` and `notification_vibration_intensity` to 0 (off) or deletes them (system default) through root, so sound off plus vibration off is quiet without DND. Swipe a notification sideways (it follows the finger) or press Left/Right to dismiss it. Notifications with buttons show Open plus their actions (reply actions are skipped). On the gamepad, A on such a card moves focus onto its buttons, A again picks one, and B goes back to the card. Without buttons, tap or A opens it. B, tapping the scrim or dragging the panel up closes the panel. Notifications come from `sys/NotificationService.kt`, a `NotificationListenerService` that `Root.ensurePermissions` enables with `cmd notification allow_listener`.
 
+**Pinned shortcuts.** Other apps can add shortcuts to Home ("Add to home screen", e.g. a game in Droid Deck). `PinShortcutActivity` handles `CONFIRM_PIN_SHORTCUT` and accepts the request without a dialog. `AppRepository` lists pinned shortcuts (`LauncherApps.getShortcuts`, which only works while Deck is the default home app) as `AppEntry`s with a `shortcutId`, alongside apps in recents and All apps, and launches them with `startShortcut`. The focus label shows the pinning app's icon before the name, and the options menu shows its icon and name under the shortcut's (`AppEntry.hostIcon`, `hostLabel`). Hide and Games/Software choices for a shortcut are keyed by `AppEntry.prefKey` (that shortcut), not by its package. **Name and icon overrides:** options menu → Edit renames any app or shortcut or gives it an image from the photo picker (center-cropped to a square, drawn edge to edge). Stored per `AppEntry.key` by `data/AppCustom.kt` (`app_custom` prefs, `files/app_icons/`) and applied when apps load. In the options menu, Remove unpins the shortcut instead of uninstalling. App widgets and the app picker list apps only, not shortcuts.
+
 ## Build and install
 
 `scripts/deck.sh deck` (dev: non-minified, fast incremental builds) or `scripts/deck.sh deck-release` (R8 minified, ~4 MB). The first time, make it the home app: `adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity`. Both variants are signed with the local debug key, so they replace each other without losing data. `lint.checkReleaseBuilds` is off; run `./gradlew lint` when needed.
@@ -43,7 +45,7 @@ app/src/main/java/dev/ryly/deck/
   MainActivity.kt     window, gamepad mapping, dock watcher, idle dim/off
   MainViewModel.kt    all UI state: screen, panels, settings, deck layout editing
   data/
-    Apps.kt           launchable apps, usage stats, Games/Software auto-detection
+    Apps.kt           launchable apps and pinned shortcuts, usage stats, Games/Software auto-detection
     Switcher.kt       running/loaded recents + active foreground services + task snapshots via root
     Deck.kt           DeckStore (layout storage; the model is in shared/core)
     Settings.kt       Settings + AppPrefs and their stores
@@ -55,6 +57,7 @@ app/src/main/java/dev/ryly/deck/
     WebSources.kt     runs web widgets and pictures: polling, SSE and WebSocket push, actions, image loading (docs/widgets.md)
     Plugins.kt        plugin manifests (fetched on the deck, offered by desktop editors)
     Stores.kt         secrets (never sent to desktops), plugin URLs, stored picture images
+    HaClient.kt       Home Assistant: sign-in and tokens, mDNS discovery, the WebSocket (state, templates, service calls, entity registry), held slider values
   sys/
     DeviceState.kt    live brightness/volume/battery/network/radios/media + setters, isDocked()
     Root.kt           `su -c` wrapper, permission self-grant, sleep/reboot/shutdown
@@ -69,7 +72,8 @@ app/src/main/java/dev/ryly/deck/
     Widgets.kt        DeckWidgetEnv: the deck's live state and actions for the shared widget drawing
     WidgetSidebar.kt  per-widget editor (label, color, shape, options)
     Panels.kt         modal panels: sliders, power, app options, add widget, page settings
-    SettingsScreen.kt settings: Appearance, Home, Deck, Computers (pairing), Setup, About (+ Android shortcut)
+    SettingsScreen.kt settings: Appearance, Home, Deck, Computers (pairing), Home Assistant, Setup, About (+ Android shortcut)
+    HomeAssistant.kt  connecting Home Assistant (found or typed, then its login page in a WebView), entity picker, sidebar Entity row
     Components.kt     menu item, AppIcon, Overlay (focus rings and BigSlider are in shared/ui)
     Theme.kt          per-page theme helpers (the theme itself is in shared/ui)
 ```
@@ -118,6 +122,7 @@ On the deck, the first touch or B press after the screen dims only wakes it; it 
 | PC volume, Mic volume, Mute, Mic mute, Command, Keystroke | Slider / Toggle / Button | Act on a paired desktop (`opts["src"]`); see [desktop.md](desktop.md). Listed under each PC in Add widget; dim while it's offline |
 | Picture | Picture | An image picked on the deck (sidebar → Image, the system photo picker) or uploaded from a desktop, or a URL such as a camera snapshot. Fit: cover, contain or fill. See [widgets.md](widgets.md) |
 | Web button, toggle, slider, progress, text | Button / Toggle / Slider / Progress / Text | Content from an HTTP endpoint (polled, or pushed over SSE or a WebSocket), actions as HTTP requests, plugin widgets. Added and set up from a desktop's editor; the deck's sidebar styles them, with "Endpoint" for color and style. See [widgets.md](widgets.md) |
+| HA button, slider, meter, value | Toggle / Slider / Progress / Text | A Home Assistant entity: added from Add widget's Home Assistant section, which asks for the entity next (the sidebar's Entity row changes it). Connect in Settings → Home Assistant. See [widgets.md](widgets.md#home-assistant) |
 
 Each widget has a label, a color (a Material You role or a preset seed color), a tone for single-color widgets (buttons, Clock, labels: bright, dim, or flat = colored content with no background, `opts["tone"]`; labels start flat white), a shape (6 options, including expressive polygons), and a show-label flag. Buttons, toggles, sliders, App and Battery can hide their icon or swap it for another glyph (stored by name in `opts["glyph"]`; `opts["icon"]` is "0" to hide, or "1" to show on Battery, where it's off by default). In the sidebar, the icon and the App widget's app are a single row each that opens a searchable picker panel (`ui/Pickers.kt`); the icon row shows a "Default" pill while no custom glyph is set. The glyphs (about 180 Material Symbols, rounded filled) are generated: add names to `scripts/gen-glyphs.py` and run it with an `@iconify-json/material-symbols` `icons.json`; it writes `shared/ui/src/commonMain/composeResources/drawable/ic_g_*.xml` and `shared/ui/.../ui/common/Glyphs.kt`, reusing an existing `ic_<name>` drawable where there is one. Sliders draw a pill handle bar inside the top of their fill and show their value big and centered, inverting where the fill crosses it. It shows while touched and for 1.8 s afterwards, or all the time with "Always show value" (`opts["value"]`). It's a percentage, or with `opts["fmt"] = "abs"` the raw value: backlight 1–255 or volume step. Changing the grid size re-places widgets, adding pages if needed.
 
@@ -165,6 +170,7 @@ Shared prefs in `/data/data/dev.ryly.deck/shared_prefs/`:
 | `pcs.xml` | This deck's id and paired desktops (pinned certificate fingerprint, token, last address) |
 | `secrets.xml` | Secrets for web widgets (`{secret:name}`). Only names go to desktops; excluded from Android backups |
 | `plugins.xml` | Plugin manifest URLs |
+| `homeassistant.xml` | Home Assistant URL and the sign-in's client id (credentials are the secrets `homeassistant.refresh` or `homeassistant`) |
 
 Picture images are in `files/images/` (by content hash); unused ones are deleted at start.
 

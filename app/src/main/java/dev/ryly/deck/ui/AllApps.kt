@@ -134,7 +134,7 @@ fun AllAppsScreen(vm: MainViewModel) {
         vm = vm,
         includeHidden = false,
         twoTapTouch = true,
-        isDim = { it.pkg in vm.appPrefs.hideAll },
+        isDim = { it.prefKey in vm.appPrefs.hideAll },
         onAppClick = { vm.launch(it) },
         onAppOptions = { vm.panel = Panel.AppOptions(it) },
         onBack = { vm.allApps = false },
@@ -475,7 +475,7 @@ private fun TabGroup(selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-private data class GridLabelAnchor(val key: String, val label: String, val cx: Float, val topY: Float)
+private data class GridLabelAnchor(val key: String, val label: String, val cx: Float, val topY: Float, val icon: android.graphics.drawable.Drawable? = null)
 
 /**
  * Shared 6-column app grid with uniform X/Y spacing, a floating label pill above the focused/selected
@@ -586,7 +586,7 @@ fun AppIconGrid(
                         onClick = { touchedKey = null; onClick(app) },
                         onOptions = onOptions?.let { cb -> { cb(app) } },
                         onActiveBounds = { cx, topY ->
-                            activeLabel = GridLabelAnchor(app.key, app.label, cx - boxPos.x, topY - boxPos.y)
+                            activeLabel = GridLabelAnchor(app.key, app.label, cx - boxPos.x, topY - boxPos.y, app.hostIcon)
                         },
                         onInactive = {
                             if (activeLabel?.key == app.key) activeLabel = null
@@ -614,7 +614,7 @@ fun AppIconGrid(
                                 }
                             },
                         badge = badge?.let { b -> { b(app) } },
-                    ) { AppIcon(app.icon, Modifier.fillMaxSize()) }
+                    ) { AppIcon(app.icon, Modifier.fillMaxSize(), fill = app.fillIcon) }
                 }
             }
         }
@@ -638,13 +638,16 @@ fun AppIconGrid(
                         }
                     },
             ) {
-                Box(
+                Row(
                     Modifier
                         .clip(CircleShape)
                         .background(c.surfaceContainerHighest.copy(alpha = 0.94f))
                         .border(1.dp, c.outlineVariant.copy(alpha = 0.35f), CircleShape)
                         .padding(horizontal = 14.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    lbl.icon?.let { Box(Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))) { AppIcon(it, Modifier.fillMaxSize()) } }
                     Text(
                         lbl.label,
                         style = MaterialTheme.typography.titleMedium,
@@ -652,6 +655,7 @@ fun AppIconGrid(
                         color = c.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
             }

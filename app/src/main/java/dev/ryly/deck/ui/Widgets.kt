@@ -128,14 +128,15 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         return { m -> Box(m) { AppIcon(app.icon, Modifier.fillMaxSize()) } }
     }
 
-    private fun app(w: Widget) = w.opt("app")?.let { ComponentName.unflattenFromString(it) }?.let { c -> vm.appList.find { it.component == c } }
+    private fun app(w: Widget) = w.opt("app")?.let { ComponentName.unflattenFromString(it) }?.let { c -> vm.appList.find { it.component == c && !it.isShortcut } }
 
     override fun act(w: Widget, a: WidgetAction) {
         when (a) {
             WidgetAction.Edit -> vm.editing = true
             WidgetAction.ClearFailed -> { vm.link.failed.remove(w.id); vm.web.failed.remove(w.id) }
             // Web widgets: a tap that isn't set up yet opens the widget's editor.
-            else -> if (w.type.web) { if (!vm.web.act(w, a) && a == WidgetAction.Press) editWidget(w) } else deviceAct(w, a)
+            // A tap on a widget with nothing to do yet (no endpoint or entity) opens its settings.
+            else -> if (w.type.web) { if (!vm.web.act(w, a) && (a == WidgetAction.Press || (a == WidgetAction.Toggle && w.type.ha))) editWidget(w) } else deviceAct(w, a)
         }
     }
 

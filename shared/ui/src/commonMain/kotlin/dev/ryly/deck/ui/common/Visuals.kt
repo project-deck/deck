@@ -324,7 +324,9 @@ fun BigSlider(
                             if (!dragged && abs(travel) > slop) { dragged = true; dragging = true }
                             if (dragged) {
                                 v = (v + along / span).coerceIn(0f, 1f)
-                                if (commitOnRelease) dragValue = v else onChange(v)
+                                // Drawn where the finger is, whatever the value's source reports meanwhile.
+                                dragValue = v
+                                if (!commitOnRelease) onChange(v)
                                 ch.consume()
                             }
                         }

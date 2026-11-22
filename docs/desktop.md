@@ -4,7 +4,7 @@
 
 1. **Runs PC actions** for deck widgets: output volume and mute, mic volume and mute, shell commands, shortcuts (tapped or held down), and typing text.
 2. **Edits the deck remotely.** It shows the deck's pages as the deck draws them. You can add, move, resize, restyle and remove widgets, manage pages, page colors and grid size, and undo or redo.
-3. **Sets up web widgets, pictures and plugins** (they run on the deck): endpoints, actions, headers, plugin options, secrets, image uploads. See [widgets.md](widgets.md).
+3. **Sets up web widgets, pictures, plugins and Home Assistant** (they run on the deck): endpoints, actions, headers, plugin options, secrets, image uploads, HA entities and service calls. See [widgets.md](widgets.md).
 
 Linux comes first. Windows and macOS only need new `sys/` backends.
 
@@ -18,7 +18,7 @@ scripts/deck.sh desktop-uninstall   # remove that again (config stays)
 
 Underneath: `./gradlew :desktop:createDistributable` → `desktop/build/compose/binaries/main/app/Deck/bin/Deck` (`--hidden` starts in the tray). Only one copy can run, since it holds port 47811. For offscreen test renders (`--snapshot`, `--snapshot-input`), see AGENTS.md.
 
-The app folder bundles a trimmed Java runtime, so it runs on its own (about 165 MB, not yet trimmed further). Closing the window keeps it running in the tray; quit from the tray menu. On GNOME the tray needs the AppIndicator extension.
+The app folder bundles a trimmed Java runtime, so it runs on its own (about 165 MB, not yet trimmed further). Closing the window keeps it running in the tray. The tray icon is a StatusNotifierItem with a dbusmenu menu (`sys/SniTray.kt`, dbus-java), so the shell draws the menu: Open, Reload (reloads the config, drops deck connections so they reconnect, restarts mDNS, adb reverse and uinput), Settings folder, Quit. It's green with a deck connected, red without. On GNOME it needs the AppIndicator extension; without a StatusNotifierWatcher it falls back to AWT's tray. The window and tray icons are drawn from `desktop/icon.svg`'s shapes in `sys/AppIcon.kt`.
 
 Config is in `~/.config/deck-desktop/` (mode 0700):
 
@@ -78,8 +78,10 @@ All in [`shared/core/.../protocol/Protocol.kt`](../shared/core/src/commonMain/ko
 | `image` (a picture's preview, ≤ 360 px, base64) | `image.set` (upload a picture's image) |
 | `plugins` (URLs and manifests) | `plugin.add`, `plugin.remove`, `plugin.refresh` |
 | `secrets` (names only) | `secret.set` (name, value; no value deletes) |
+| `ha` (Home Assistant URL, name, state, error, servers found on the network) | `ha.login` (URL, client id, code from a browser sign-in), `ha.set` (URL, long-lived token), `ha.signout` |
+| `ha.entities` (entities with area and the widget types they suit, or an error) | `ha.list` (fetch it) |
 
-`Add` also takes an optional size (`w`, `h`), for plugin widgets. The deck sends `web`, `image`, `plugins` and `secrets` when a desktop connects and whenever they change. Older builds skip message types they don't know.
+`Add` also takes an optional size (`w`, `h`), for plugin widgets. The deck sends `web`, `image`, `plugins`, `secrets` and `ha` when a desktop connects and whenever they change. Older builds skip message types they don't know.
 
 Actions: `audio.volume` / `audio.mute` (`dev` = sink or source), `command.run` (`id`), `keys.combo` (`keys` such as `ctrl+shift+m`; `hold=1` sends press and release separately), `keys.text` (`text`). Key names are listed in `KeyNames`.
 
@@ -106,7 +108,7 @@ They dim while their desktop is offline. In the editor, shortcuts are recorded b
 
 On the RP5 and this PC (GNOME, Wayland): mDNS and USB discovery, pairing (confirmed by a temporary auto-accept hook), USB preference and reconnecting, remote edits (pages, add, update, show), live volume/mute both ways, mic mute, a shortcut and hold-to-press via uinput (F24, read back), a command. The editor's drag, drag from Add widget, edge page flip, resize, selection and search were checked offscreen with scripted input.
 
-**Not yet tested:** real mouse use of the editor and the inspector, Move page, typing text and the Unicode fallback, the tray icon, clicking the pairing dialog, multiple decks or desktops, `desktop-install`.
+**Not yet tested:** real mouse use of the editor and the inspector, Move page, typing text and the Unicode fallback, the tray menu clicked in the shell (its D-Bus calls are tested), Open and Settings folder, clicking the pairing dialog, multiple decks or desktops, `desktop-install`.
 
 ## Flatpak plan (one format for every distro)
 
@@ -116,7 +118,7 @@ Flatpak is the right single format for Linux: one build runs on every distro, an
 |---|---|
 | Server + mDNS | `--share=network` |
 | Window | AWT is X11-only today, so `--socket=x11` (XWayland) plus `--share=ipc`. JetBrains Runtime's Wayland toolkit could drop this later |
-| Tray | `--talk-name=org.kde.StatusNotifierWatcher`. AWT's tray is XEmbed, which GNOME's AppIndicator extension handles under XWayland; a real StatusNotifierItem (dbus) tray would be more robust and is a later change |
+| Tray | `--talk-name=org.kde.StatusNotifierWatcher` and an owned `org.kde.StatusNotifierItem-*` name (StatusNotifierItem over D-Bus; AWT XEmbed tray only as fallback) |
 | Audio | `--socket=pulseaudio`, and bundle `pactl` (pulseaudio-utils module) or switch to libpulse through JNA. Better than host spawning, because it doesn't depend on host tools |
 | Commands, adb | `--talk-name=org.freedesktop.Flatpak` (runs them on the host with `flatpak-spawn --host`). Flathub allows this with a justification (IDEs and terminals do it). Running the user's shell commands on the host is the feature itself |
 | Keystrokes (uinput) | `--device=all`, plus the host's udev rule for `/dev/uinput`. Sunshine on Flathub does exactly this and asks users to install the rule once |
@@ -142,6 +144,7 @@ desktop/src/main/kotlin/dev/ryly/deck/desktop/
   ui/Editor.kt       EditorState, deck canvas (pager, drag/carry, resize, page flips), page bar, PreviewEnv
   ui/Panels.kt       Add widget, page settings, widget inspector, key recorder, glyph picker, command dialog
   ui/WebPanels.kt    web widget and picture settings, plugin options, secrets, Plugins in Add widget
+  ui/HaPanels.kt     Home Assistant: connect dialog (browser sign-in on a local port, or a token), HA widget settings, entity picker
   ui/Screens.kt      Commands, Devices (+ activity log), Settings
   ui/Theme.kt        DeckTheme: the shared theme with the deck's system color
 app/src/main/java/dev/ryly/deck/link/
@@ -155,5 +158,5 @@ app/src/main/java/dev/ryly/deck/link/
 - A gamepad key picker on the deck. Desktop Choice controls should use the same connected ToggleButton groups as the deck. The editor should have multi-select and copy/paste between pages.
 - Windows backends (WASAPI, `SendInput`) and macOS (CoreAudio, `CGEvent`). Package with Conveyor or jpackage.
 - MPRIS media widget, OBS WebSocket, per-app volume, pages that follow the focused app.
-- Web widgets ([widgets.md](widgets.md)): a Home Assistant source, icons downloaded on demand, SVG pictures, and a deck-side way to edit endpoints.
+- Web widgets ([widgets.md](widgets.md)): icons downloaded on demand, HA entity search outside Add widget (an entity picker in the inspector), SVG pictures, and a deck-side way to edit endpoints.
 - The RP5's gamepad buttons as PC shortcuts. The deck already reserves them (`isPadKey`).

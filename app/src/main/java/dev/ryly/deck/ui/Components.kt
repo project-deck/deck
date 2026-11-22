@@ -112,7 +112,8 @@ import kotlin.math.roundToInt
  * mask) so the caller's clip shape becomes the icon shape, like console tiles.
  */
 @Composable
-fun AppIcon(icon: Drawable, modifier: Modifier = Modifier) {
+/** [fill]: draw a plain icon edge to edge (shortcut art) instead of inset on a tile. */
+fun AppIcon(icon: Drawable, modifier: Modifier = Modifier, fill: Boolean = false) {
     val fallbackBg = MaterialTheme.colorScheme.surfaceContainerHighest
     Canvas(modifier) {
         val s = size.minDimension
@@ -124,6 +125,9 @@ fun AppIcon(icon: Drawable, modifier: Modifier = Modifier) {
                 icon.background?.apply { setBounds(-ext, -ext, n + ext, n + ext); draw(c.nativeCanvas) }
                 icon.foreground?.apply { setBounds(-ext, -ext, n + ext, n + ext); draw(c.nativeCanvas) }
             }
+        } else if (fill) {
+            val n = s.roundToInt()
+            drawIntoCanvas { c -> icon.setBounds(0, 0, n, n); icon.draw(c.nativeCanvas) }
         } else {
             drawRect(fallbackBg)
             val inset = (s * 0.18f).roundToInt()
@@ -188,6 +192,7 @@ fun BoxScope.Overlay(
     onDismiss: () -> Unit,
     hidden: Boolean = false,
     bare: Boolean = false,
+    closeButton: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val spatial = MaterialTheme.motionScheme
@@ -221,10 +226,13 @@ fun BoxScope.Overlay(
             ) {
                 Column(horizontalAlignment = Alignment.End) {
                     // Touch-only; the gamepad closes with B.
-                    IconButton(onDismiss, Modifier.padding(top = 12.dp, end = 12.dp).noFocus()) {
+                    if (closeButton) IconButton(onDismiss, Modifier.padding(top = 12.dp, end = 12.dp).noFocus()) {
                         Ico(Res.drawable.ic_close, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    FocusLayer(blocked = !visible, Modifier.padding(start = 28.dp, end = 28.dp, bottom = 28.dp)) { content() }
+                    FocusLayer(
+                        blocked = !visible,
+                        Modifier.padding(start = 28.dp, end = 28.dp, bottom = 28.dp, top = if (closeButton) 0.dp else 28.dp),
+                    ) { content() }
                 }
             }
         }

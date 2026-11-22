@@ -35,6 +35,9 @@ dependencies {
 
     // Native calls (uinput ioctl on Linux).
     implementation("net.java.dev.jna:jna:5.19.1")
+    // Tray: a StatusNotifierItem + dbusmenu on the session bus (native GNOME/KDE menus).
+    implementation("com.github.hypfvieh:dbus-java-core:5.2.2")
+    implementation("com.github.hypfvieh:dbus-java-transport-native-unixsocket:5.2.2")
 }
 
 compose.desktop {
@@ -47,7 +50,7 @@ compose.desktop {
             packageName = "Deck"
             packageVersion = "0.1.0"
             description = "Desktop companion for the Deck macro pad"
-            modules("java.naming", "jdk.unsupported", "java.management")
+            modules("java.naming", "jdk.unsupported", "java.management", "jdk.security.auth")
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui
 
+import android.graphics.drawable.Drawable
 import dev.ryly.deck.res.*
 import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
@@ -116,7 +117,7 @@ fun LauncherScreen(vm: MainViewModel) {
     val context = LocalContext.current
     val recents = vm.recents
     val listState = rememberLazyListState()
-    var focusedLabel by remember { mutableStateOf<String?>(null) }
+    var focusedLabel by remember { mutableStateOf<Pair<String, Drawable?>?>(null) }
     var focusedKey by remember { mutableStateOf<String?>(null) }
     var labelX by remember { mutableFloatStateOf(0f) }
     var buttonLabel by remember { mutableStateOf<String?>(null) }
@@ -169,10 +170,11 @@ fun LauncherScreen(vm: MainViewModel) {
             label = "title",
         ) { label ->
             if (label != null) CenteredAt(
-                label,
+                label.first,
                 labelX,
                 MaterialTheme.colorScheme.primary,
                 (tile * 1.6f),
+                icon = label.second,
             )
         }
 
@@ -208,7 +210,7 @@ fun LauncherScreen(vm: MainViewModel) {
                         onClick = { touchedKey = null; vm.launch(app) },
                         onOptions = { vm.panel = Panel.AppOptions(app) },
                         onFocus = { x ->
-                            focusedKey = app.key; focusedLabel = app.label; labelX = x
+                            focusedKey = app.key; focusedLabel = app.label to app.hostIcon; labelX = x
                         },
                         onBlur = {
                             if (focusedKey == app.key) {
@@ -220,7 +222,7 @@ fun LauncherScreen(vm: MainViewModel) {
                             if (index == 0) Modifier.focusRequester(firstTile)
                                 .focusProperties { left = FocusRequester.Cancel } else Modifier,
                         ),
-                    ) { AppIcon(app.icon, Modifier.fillMaxSize()) }
+                    ) { AppIcon(app.icon, Modifier.fillMaxSize(), fill = app.fillIcon) }
                 }
                 item(key = "all") {
                     AppTile(
@@ -228,7 +230,7 @@ fun LauncherScreen(vm: MainViewModel) {
                         onClick = { touchedKey = null; vm.allApps = true },
                         onOptions = {},
                         onFocus = { x ->
-                            focusedKey = "all"; focusedLabel = "All apps"; labelX = x
+                            focusedKey = "all"; focusedLabel = "All apps" to null; labelX = x
                         },
                         onBlur = {
                             if (focusedKey == "all") {
@@ -268,14 +270,11 @@ private fun CenteredAt(
     color: Color,
     maxWidth: Dp,
     small: Boolean = false,
+    icon: Drawable? = null,
 ) {
-    Text(
-        text,
-        style = if (small) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Medium,
-        color = color,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.layout { m, c ->
             val p = m.measure(c.copy(minWidth = 0, maxWidth = maxWidth.roundToPx()))
             layout(c.maxWidth, p.height) {
@@ -283,7 +282,18 @@ private fun CenteredAt(
                 p.place(px, 0)
             }
         },
-    )
+    ) {
+        if (icon != null) Box(Modifier.size(if (small) 18.dp else 28.dp).clip(RoundedCornerShape(8.dp))) { AppIcon(icon, Modifier.fillMaxSize()) }
+        Text(
+            text,
+            style = if (small) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Medium,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

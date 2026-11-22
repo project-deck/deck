@@ -134,6 +134,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                 }
 
                 if (w.type.remote) RemoteFields(vm, w, ::set)
+                if (w.type.ha) Field("Entity") { HaEntityField(vm, w) }
                 if (w.type == WidgetType.TEXT) {
                     Field("Text") {
                         OutlinedTextField(
@@ -213,7 +214,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             OutlinedTextField(
                                 value = w.label,
                                 onValueChange = { set(w.copy(label = it.take(24))) },
-                                placeholder = { Text(if (w.type.web) "From the endpoint" else w.type.title) },
+                                placeholder = { Text(if (w.type.ha) "From Home Assistant" else if (w.type.web) "From the endpoint" else w.type.title) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(20.dp),
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -225,11 +226,11 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                 if (w.type.hasColor) Field("Color") {
                     // Web widgets can leave their colors to the endpoint.
                     if (w.type.web) {
-                        Choice(listOf(true to "Endpoint", false to "Own"), w.color == AUTO_COLOR) { set(w.copy(color = if (it) AUTO_COLOR else "primary")) }
+                        Choice(listOf(true to if (w.type.ha) "Auto" else "Endpoint", false to "Own"), w.color == AUTO_COLOR) { set(w.copy(color = if (it) AUTO_COLOR else "primary")) }
                         Spacer(Modifier.height(14.dp))
                     }
                     if (w.type.toned && w.type.web) {
-                        Choice(listOf(null to "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) { set(w.withOpt("tone", it)) }
+                        Choice(listOf(null to if (w.type.ha) "Auto" else "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) { set(w.withOpt("tone", it)) }
                         Spacer(Modifier.height(14.dp))
                     } else if (w.type.toned) {
                         Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) {

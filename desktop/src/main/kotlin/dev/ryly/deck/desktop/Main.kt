@@ -43,7 +43,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.window.Tray
+import dev.ryly.deck.desktop.link.Paths
+import dev.ryly.deck.desktop.sys.AppIcon
+import dev.ryly.deck.desktop.sys.SniTray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -92,15 +98,30 @@ fun main(args: Array<String>) {
         LaunchedEffect(hub.attention) { if (hub.attention > 0 && snapshot == null) visible = true }
 
         if (snapshot == null) {
-            Tray(
-                icon = painterResource(Res.drawable.ic_launcher_fg),
-                tooltip = "Deck",
-                onAction = { visible = true },
-                menu = {
-                    Item("Open Deck", onClick = { visible = true })
-                    Item("Quit", onClick = ::quit)
-                },
-            )
+            val connected = hub.decks.isNotEmpty()
+            fun openFolder() = runCatching { ProcessBuilder("xdg-open", Paths.dir.path).start() }
+            val items = remember {
+                listOf(
+                    SniTray.Item("Open") { visible = true },
+                    SniTray.Item("Reload") { hub.reload() },
+                    SniTray.Item("Settings folder") { openFolder() },
+                    SniTray.Item(null),
+                    SniTray.Item("Quit") { quit() },
+                )
+            }
+            // A native StatusNotifierItem (the shell draws the menu); AWT's tray only without one.
+            val sni = remember { SniTray.create(items) { visible = true } }
+            DisposableEffect(sni) { onDispose { sni?.close() } }
+            if (sni != null) {
+                LaunchedEffect(connected) { sni.isConnected = connected }
+            } else {
+                Tray(
+                    icon = remember(connected) { BitmapPainter(AppIcon.tray(64, connected).toComposeImageBitmap()) },
+                    tooltip = if (connected) "Deck: connected" else "Deck: not connected",
+                    onAction = { visible = true },
+                    menu = { items.forEach { if (it.label == null) Separator() else Item(it.label, onClick = it.onClick) } },
+                )
+            }
         }
 
         val state = rememberWindowState(size = DpSize(1360.dp, 860.dp))
@@ -110,7 +131,7 @@ fun main(args: Array<String>) {
             visible = visible && snapshot == null,
             state = state,
             title = "Deck",
-            icon = painterResource(Res.drawable.ic_launcher_fg),
+            icon = remember { BitmapPainter(AppIcon.app(256).toComposeImageBitmap()) },
         ) {
             window.minimumSize = java.awt.Dimension(960, 600)
             App(hub)
@@ -226,12 +247,17 @@ private fun renderSnapshot(hub: Hub, out: String, input: String?) {
         val ev = androidx.compose.ui.input.pointer.PointerEventType
         for (step in input?.split(' ')?.filter { it.isNotBlank() }.orEmpty()) {
             val xy = step.substringAfter(':', "").split(',').mapNotNull { it.trim().toFloatOrNull() }
-            val p = if (xy.size == 2) androidx.compose.ui.geometry.Offset(xy[0], xy[1]) else at
+            val p = if (xy.size >= 2) androidx.compose.ui.geometry.Offset(xy[0], xy[1]) else at
             when (step.first()) {
                 'c' -> { send(ev.Move, p, false); send(ev.Press, p, true); send(ev.Release, p, false); frame(500) }
                 'd' -> { send(ev.Move, p, false); send(ev.Press, p, true); down = true }
                 'm' -> for (i in 1..12) send(ev.Move, at + (p - at) * (i / 12f), down)
                 'w' -> repeat(60) { frame() }
+                // s:x,y,dy scrolls the wheel at x,y (dy in wheel steps, positive is down).
+                's' -> {
+                    scene.sendPointerEvent(ev.Scroll, p, scrollDelta = androidx.compose.ui.geometry.Offset(0f, xy.getOrElse(2) { 1f }), timeMillis = t / 1_000_000, type = androidx.compose.ui.input.pointer.PointerType.Mouse)
+                    repeat(30) { frame() }
+                }
             }
             at = p
         }

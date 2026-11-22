@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
@@ -25,9 +26,22 @@ data class AppEntry(
     val system: Boolean,
     /** Auto-detected: game category/flag, a home launcher, or a known emulator/streaming app. */
     val autoGame: Boolean,
+    /** Set for a pinned shortcut (e.g. a game added from a frontend); [component] is then its target activity. */
+    val shortcutId: String? = null,
+    /** For a shortcut: the icon of the app that pinned it (e.g. the frontend). */
+    val hostIcon: Drawable? = null,
+    val hostLabel: String? = null,
+    /** Name and icon before user overrides (see [AppCustom]). */
+    val originalLabel: String = label,
+    val customIcon: Boolean = false,
 ) {
-    val key: String get() = component.flattenToShortString()
+    /** Picture-like icons (shortcut art, custom images) fill the tile instead of sitting inset on it. */
+    val fillIcon: Boolean get() = isShortcut || customIcon
+    val isShortcut: Boolean get() = shortcutId != null
+    val key: String get() = component.flattenToShortString() + (shortcutId?.let { "#$it" } ?: "")
     val pkg: String get() = component.packageName
+    /** Key for hide/tab choices: the package for apps, so all its activities move together; per shortcut otherwise. */
+    val prefKey: String get() = if (isShortcut) key else pkg
 }
 
 /** Lists launchable apps, ordered by most recent use. */
@@ -36,13 +50,14 @@ class AppRepository(private val context: Context) {
     private val usage = context.getSystemService(UsageStatsManager::class.java)
     private val prefs = context.getSharedPreferences("launches", Context.MODE_PRIVATE)
     private val iconCache = HashMap<String, Drawable>()
+    val custom = AppCustom(context)
 
     suspend fun load(): List<AppEntry> = withContext(Dispatchers.IO) {
         val user = Process.myUserHandle()
         val stats = usageByPackage()
         val homes = homePackages()
         val density = context.resources.displayMetrics.densityDpi
-        launcherApps.getActivityList(null, user)
+        val list = launcherApps.getActivityList(null, user)
             .filter { it.componentName.packageName != context.packageName }
             .map { info ->
                 val cn = info.componentName
@@ -64,7 +79,58 @@ class AppRepository(private val context: Context) {
                     autoGame = isGameLike(ai, cn.packageName, label, homes),
                 )
             }
-            .sortedByDescending { it.lastUsed }
+        (list + pinnedShortcuts(homes, density)).map(custom::apply).sortedByDescending { it.lastUsed }
+    }
+
+    /** Shortcuts other apps pinned to this launcher; needs Deck to be the default home app. */
+    private fun pinnedShortcuts(homes: Set<String>, density: Int): List<AppEntry> {
+        val user = Process.myUserHandle()
+        val shortcuts = runCatching {
+            if (!launcherApps.hasShortcutHostPermission()) return emptyList()
+            val q = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+            launcherApps.getShortcuts(q, user).orEmpty()
+        }.getOrDefault(emptyList())
+        return shortcuts.filter { it.isEnabled }.mapNotNull { sc ->
+            val cn = sc.activity ?: context.packageManager.getLaunchIntentForPackage(sc.`package`)?.component
+                ?: return@mapNotNull null
+            val label = (sc.shortLabel ?: sc.longLabel)?.toString() ?: return@mapNotNull null
+            val ai = runCatching { context.packageManager.getApplicationInfo(sc.`package`, 0) }.getOrNull()
+            val key = cn.flattenToShortString() + "#" + sc.id
+            val icon = iconCache[key] ?: runCatching { launcherApps.getShortcutIconDrawable(sc, density * 2) }.getOrNull()
+                ?.also { iconCache[key] = it }
+                ?: runCatching { context.packageManager.getApplicationIcon(sc.`package`) }.getOrNull()
+                ?: return@mapNotNull null
+            AppEntry(
+                component = cn,
+                label = label,
+                icon = icon,
+                lastUsed = maxOf(prefs.getLong(key, 0L), sc.lastChangedTimestamp),
+                usageMs = 0L,
+                installed = sc.lastChangedTimestamp,
+                system = false,
+                autoGame = ai == null || isGameLike(ai, sc.`package`, label, homes),
+                shortcutId = sc.id,
+                hostIcon = hostIcon(sc.`package`, density),
+                hostLabel = ai?.let { context.packageManager.getApplicationLabel(it).toString() },
+            )
+        }
+    }
+
+    private fun hostIcon(pkg: String, density: Int): Drawable? = iconCache.getOrPut("$pkg/#host") {
+        runCatching { launcherApps.getActivityList(pkg, Process.myUserHandle()).firstOrNull()?.getIcon(density) }.getOrNull()
+            ?: runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
+            ?: return null
+    }
+
+    /** Unpins a shortcut (the "Remove" option); other shortcuts pinned by the same app stay. */
+    fun unpin(app: AppEntry) {
+        val id = app.shortcutId ?: return
+        runCatching {
+            val user = Process.myUserHandle()
+            val q = LauncherApps.ShortcutQuery().setPackage(app.pkg).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+            val keep = launcherApps.getShortcuts(q, user).orEmpty().map(ShortcutInfo::getId).filter { it != id }
+            launcherApps.pinShortcuts(app.pkg, keep, user)
+        }
     }
 
     fun invalidate(pkg: String) {
@@ -95,7 +161,11 @@ class AppRepository(private val context: Context) {
 
     fun launch(app: AppEntry) {
         prefs.edit { putLong(app.key, System.currentTimeMillis()) }
-        runCatching { launcherApps.startMainActivity(app.component, Process.myUserHandle(), null, null) }
+        runCatching {
+            val id = app.shortcutId
+            if (id != null) launcherApps.startShortcut(app.pkg, id, null, null, Process.myUserHandle())
+            else launcherApps.startMainActivity(app.component, Process.myUserHandle(), null, null)
+        }
     }
 
     fun launch(component: ComponentName) {
@@ -122,6 +192,7 @@ class AppRepository(private val context: Context) {
             override fun onPackageChanged(packageName: String, user: UserHandle) = onChange(packageName)
             override fun onPackagesAvailable(p: Array<out String>, user: UserHandle, r: Boolean) = onChange("")
             override fun onPackagesUnavailable(p: Array<out String>, user: UserHandle, r: Boolean) = onChange("")
+            override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) = onChange(packageName)
         }
         launcherApps.registerCallback(cb)
         return { launcherApps.unregisterCallback(cb) }

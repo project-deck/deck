@@ -169,6 +169,32 @@ A plugin is an HTTP server with a **manifest**. Add its URL in the desktop edito
 
 Writing one with an agent: give it this page and the example, and say which widgets you want.
 
+## Home Assistant
+
+Home Assistant is a widget source of its own, like a desktop: Add widget (on the deck or in the desktop editor) has a **Home Assistant** section with four types. Each widget stores only its entity (`opts["entity"]`); what the state looks like and what a tap or drag does follow from the entity's domain (`shared/core/.../web/HomeAssistant.kt`, the same code in both apps). The deck keeps the connection (`app/.../web/HaClient.kt`).
+
+| Type | Shows | Tap / drag | Entities offered |
+|---|---|---|---|
+| Button | Name, lit while on (on, open, playing, locked, heating…) | Toggle, press, activate, lock/unlock, play/pause | lights, switches, fans, covers, valves, locks, scenes, scripts, buttons, automations, media players, climate, vacuums… |
+| Slider | Brightness, fan speed, position, volume, target temperature or a number | Sets it (`light.turn_on` with `brightness_pct`; 0 turns a light off) | entities that support setting one |
+| Meter | The same values, or any numeric sensor (0–100 for %, battery and humidity; set Min/Max/Unit otherwise) | – | anything with a number |
+| Value | The state as text ("21.5 °C", "On") | – | everything |
+
+- **Connecting** (Settings → Home Assistant on the deck, or the Connect tile in either Add widget): pick a Home Assistant found on the network (mDNS `_home-assistant._tcp`) or type its address (`homeassistant.local:8123`, an IP, or `ha.example.com` for HTTPS), then sign in on HA's own login page: the deck shows it, a desktop opens it in the browser. The deck then keeps a refresh token (secret `homeassistant.refresh`) and gets short-lived access tokens with it; signing out revokes it. A long-lived token works too (desktop: Use a token; secret `homeassistant`).
+- **Picking an entity:** adding an HA widget opens the entity picker right away; later, the widget's settings have an Entity row that opens it. It lists the entities that suit the widget's type, by area, with their current state; hidden entities and config/diagnostic ones are left out.
+- **State** is pushed over one WebSocket (`subscribe_entities`, only the entities on the deck), kept open while HA is set up. A light's color shows while it's on (color Auto). `unavailable`, an entity HA doesn't have, or a lost connection dims the widget.
+- **Sliders and toggles** change at once on the deck. Commands go one at a time (at most every 0.7 s, the latest value wins: Cync lights fall behind and keep changing long after a drag when sent more often), and what you set is held until HA has reported nothing else for 3 s (at most 20 s): HA confirms a command immediately, but lights such as Cync report the values they passed through for seconds afterwards.
+- **Advanced** (desktop): `service` + `data` replace the default action (`{value}` and `{on}` templates; a string that is just a template keeps its type), and `template` is an HA template rendering state JSON, merged over the entity's (`render_template`, needs an admin user). For example, a button lit while Adaptive Lighting is paused, which resumes it:
+
+  ```
+  entity    switch.adaptive_lighting_x
+  service   adaptive_lighting.set_manual_control
+  data      {"entity_id": "switch.adaptive_lighting_x", "manual_control": false}
+  template  {{ {"on": (state_attr('switch.adaptive_lighting_x', 'manual_control') | default([], true) | count) > 0} | tojson }}
+  ```
+
+Signing in uses HA's IndieAuth flow: the client id is `http://127.0.0.1/deck` on the deck (the WebView catches the redirect to `/deck/signed-in`), and `http://127.0.0.1:<port>/` from a desktop, which listens on that port for the redirect and hands the code to the deck (`ha.login`); the deck exchanges it, so tokens never live on the desktop.
+
 ## Network and TLS
 
 Plain `http://` is allowed (`res/xml/network_security_config.xml`): home servers rarely have certificates. The desktop link is unaffected (TLS with a pinned certificate). For encrypted web widgets without running a certificate authority:

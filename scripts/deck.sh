@@ -74,7 +74,7 @@ Type=Application
 Name=Deck
 Comment=Desktop companion for the Deck macro pad
 Exec=$INSTALL_DIR/Deck/bin/Deck $1
-Icon=dev.ryly.deck
+Icon=$ICON_FILE
 Categories=Utility;
 StartupWMClass=dev-ryly-deck-desktop-MainKt
 EOF

@@ -2,6 +2,8 @@ package dev.ryly.deck.protocol
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import dev.ryly.deck.web.HaEntity
+import dev.ryly.deck.web.HaStatus
 import dev.ryly.deck.web.PluginDto
 import dev.ryly.deck.web.ViewState
 import kotlinx.serialization.json.Json
@@ -101,6 +103,14 @@ sealed interface DeckMsg {
     /** Names of the secrets stored on the deck (never their values). */
     @Serializable @SerialName("secrets")
     data class Secrets(val names: List<String> = emptyList()) : DeckMsg
+
+    /** The deck's Home Assistant connection. */
+    @Serializable @SerialName("ha")
+    data class Ha(val status: HaStatus = HaStatus()) : DeckMsg
+
+    /** Home Assistant's entities, answering [PcMsg.HaListEntities] ([error] if they couldn't be fetched). Hidden and config entities are left out. */
+    @Serializable @SerialName("ha.entities")
+    data class HaEntities(val entities: List<HaEntity> = emptyList(), val error: String? = null) : DeckMsg
 }
 
 @Serializable
@@ -176,6 +186,25 @@ sealed interface PcMsg {
     /** Fetches a web widget's state now. */
     @Serializable @SerialName("web.refresh")
     data class RefreshWidget(val id: Long) : PcMsg
+
+    /** Connects the deck to Home Assistant at [url] with a long-lived [token]. */
+    @Serializable @SerialName("ha.set")
+    data class SetHa(val url: String, val token: String? = null) : PcMsg
+
+    /**
+     * Finishes a sign-in done in the desktop's browser: the deck exchanges [code] (from HA's login
+     * page, for [clientId]) for its own tokens.
+     */
+    @Serializable @SerialName("ha.login")
+    data class HaLogin(val url: String, val clientId: String, val code: String) : PcMsg
+
+    /** Disconnects the deck from Home Assistant and forgets its credentials. */
+    @Serializable @SerialName("ha.signout")
+    data object HaSignOut : PcMsg
+
+    /** Asks for Home Assistant's entities; the deck answers with [DeckMsg.HaEntities]. */
+    @Serializable @SerialName("ha.list")
+    data object HaListEntities : PcMsg
 }
 
 @Serializable

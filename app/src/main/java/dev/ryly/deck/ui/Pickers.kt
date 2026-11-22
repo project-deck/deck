@@ -94,7 +94,7 @@ private val GLYPH_KEYWORDS = mapOf(
 )
 
 /** True if every word of [query] appears in [haystack]. */
-private fun matches(query: String, haystack: String): Boolean {
+internal fun matches(query: String, haystack: String): Boolean {
     val words = query.trim().lowercase().split(' ').filter { it.isNotEmpty() }
     val h = haystack.lowercase()
     return words.all { it in h }
@@ -104,7 +104,7 @@ private fun matches(query: String, haystack: String): Boolean {
 /** The app an App widget launches, if it's still installed. */
 fun widgetApp(vm: MainViewModel, w: Widget): AppEntry? {
     val cn = w.opt("app")?.let { ComponentName.unflattenFromString(it) } ?: return null
-    return vm.appList.find { it.component == cn }
+    return vm.appList.find { it.component == cn && !it.isShortcut }
 }
 
 @Composable
@@ -126,7 +126,7 @@ fun SearchField(query: String, onChange: (String) -> Unit, modifier: Modifier = 
 
 /** Search on top, results below; a fixed size so the panel doesn't jump while filtering. */
 @Composable
-private fun PickerFrame(
+internal fun PickerFrame(
     query: String,
     onQuery: (String) -> Unit,
     empty: Boolean,
@@ -218,7 +218,7 @@ fun IconPickerPanel(vm: MainViewModel, w: Widget, badge: Boolean = false) {
 fun AppPickerPanel(vm: MainViewModel, w: Widget) {
     var query by remember { mutableStateOf("") }
     val selected = w.opt("app")
-    val apps = remember(vm.appList) { vm.appList.sortedBy { it.label.lowercase() } }
+    val apps = remember(vm.appList) { vm.appList.filter { !it.isShortcut }.sortedBy { it.label.lowercase() } }
     val results = apps.filter { query.isBlank() || matches(query, "${it.label} ${it.pkg}") }
     val c = MaterialTheme.colorScheme
     PickerFrame(query, { query = it }, empty = results.isEmpty()) {

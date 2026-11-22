@@ -175,6 +175,10 @@ class EditorState {
     /** Page to show once the deck's next layout arrives (a page just added). */
     var nextPage: Int? = null
 
+    /** An HA widget was just added: once it shows up, select it and open its entity picker ([pickEntity]). */
+    var awaitHa = false
+    var pickEntity by mutableStateOf<Long?>(null)
+
     /** Applies the carry or resize being let go; set by the editor. */
     var release: () -> Unit = {}
 
@@ -250,6 +254,15 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
     val deckShows = layout.pageInfo.getOrNull(msg.page)?.id
     LaunchedEffect(deckShows) { if (deckShows != null) st.goTo(msg.page, layout.pages) }
     LaunchedEffect(layout.pages) { st.page = st.page.coerceIn(0, (layout.pages - 1).coerceAtLeast(0)) }
+    // A new HA widget asks for its entity right away.
+    val ids = layout.widgets.map { it.id }.toSet()
+    val seenIds = remember { arrayOfNulls<Set<Long>>(1) }
+    LaunchedEffect(ids) {
+        val before = seenIds[0]
+        seenIds[0] = ids
+        if (before == null || !st.awaitHa) return@LaunchedEffect
+        layout.widgets.firstOrNull { it.id !in before && it.type.ha }?.let { st.awaitHa = false; st.selected = it.id; st.side = Side.WIDGET; st.pickEntity = it.id }
+    }
     val selected = layout.widgets.find { it.id == st.selected }
     LaunchedEffect(selected == null) { if (selected == null && st.side == Side.WIDGET) st.side = Side.PAGE }
     val dryRun = LocalDryRun.current
@@ -347,6 +360,7 @@ private fun release(st: EditorState, current: DeckLayout, op: (EditOp) -> Unit) 
     val plan = current.place(t)
     // Show the deck's result right away; its layout echo replaces it.
     plan?.layout?.widgets?.forEach { st.pending[it.id] = it }
+    if (c?.source == Source.NEW) st.awaitHa = t.type.ha
     when (c?.source) {
         Source.NEW -> op(EditOp.Add(t.type.name, t.page, t.x, t.y, t.opts, w = t.w.takeIf { it != t.type.defW }, h = t.h.takeIf { it != t.type.defH }))
         else -> if (plan != null) op(EditOp.Place(t.toDto()))

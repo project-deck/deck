@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.AUTO_COLOR
 import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.web.pluginOpts
+import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.web.viewType
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Kind
@@ -144,7 +146,11 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
         val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote && !it.web }, "Web" to WEB_TYPES, hub.config.name to WidgetType.entries.filter { it.remote })
             .map { (title, types) -> title to types.filter { shown(it, it.title) } }
             .filter { it.second.isNotEmpty() }
-        if (parked.isEmpty() && groups.isEmpty()) {
+        // Home Assistant is a source of its own, like a desktop: its widget types, or Connect.
+        val haTypes = WidgetType.entries.filter { it.ha && shown(it, it.title) }
+        val haShown = haTypes.isNotEmpty() || q.isEmpty() || "home assistant".contains(q, ignoreCase = true)
+        var haSetup by remember { mutableStateOf(false) }
+        if (parked.isEmpty() && groups.isEmpty() && !haShown) {
             Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
                 Ico(Res.drawable.ic_search, Modifier.alpha(0.3f), size = 56.dp)
             }
@@ -213,7 +219,35 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
                 }
             }
         }
+        if (haShown) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionHeader("Home Assistant")
+                    Spacer(Modifier.weight(1f))
+                    if (deck.ha.configured) IconAction(Res.drawable.ic_settings, "Home Assistant") { haSetup = true }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!deck.ha.configured) {
+                        ShapeTile(Res.drawable.ic_home, "Connect", TILE_SHAPES[0].toShape(), c.tertiaryContainer, c.onTertiaryContainer, Modifier) { haSetup = true }
+                    } else haTypes.forEachIndexed { i, t ->
+                        ShapeTile(
+                            t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.tertiaryContainer, c.onTertiaryContainer,
+                            Modifier.dragToDeck(st) {
+                                newWidget(t, NEW_ID, st.page).let { n -> n.copy(w = n.w.coerceAtMost(layout.maxW(t)), h = n.h.coerceAtMost(layout.maxH(t))) } to Source.NEW
+                            },
+                        ) {
+                            val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
+                            val at = spot(t.defW, t.defH, probe)
+                            st.awaitHa = true
+                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, emptyMap()))
+                            st.cell = null
+                        }
+                    }
+                }
+            }
+        }
         if (q.isEmpty()) PluginsSection(hub, deck)
+        if (haSetup) HaSetupDialog(hub, deck) { haSetup = false }
     }
 }
 
@@ -271,15 +305,17 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
     PanelColumn(t.title, onClose = { st.selected = null; st.side = Side.PAGE }) {
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
             LocalText("Text", w.id, w.label, 40, placeholder = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
-            Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
-            Field("Align") { Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") { set(w.withOpt("align", if (it) "center" else null)) } }
         }
-        // Actions on this desktop.
+        // What it acts on: this desktop, an endpoint, Home Assistant.
         when (t) {
             WidgetType.PC_COMMAND -> CommandField(hub, w, ::set)
             WidgetType.PC_KEYS -> KeysFields(w, ::set)
             WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
-            else -> if (t.web) WebFields(hub, deck, w, ::set)
+            else -> if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
+        }
+        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE) {
+            Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
+            Field("Align") { Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") { set(w.withOpt("align", if (it) "center" else null)) } }
         }
         if (t.hasIcon) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -322,7 +358,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                 SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
                 if (w.showLabel) {
                     val fallback = if (t == WidgetType.PC_COMMAND) hub.config.commands.find { it.id == w.opt("cmd") }?.name else null
-                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
+                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
                 }
             }
         }
@@ -330,11 +366,11 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             Column {
                 // Web widgets can leave their colors to the endpoint.
                 if (t.web) {
-                    Choice(listOf(true to "Endpoint", false to "Own"), w.color == AUTO_COLOR) { set(w.copy(color = if (it) AUTO_COLOR else "primary")) }
+                    Choice(listOf(true to if (t.ha) "Auto" else "Endpoint", false to "Own"), w.color == AUTO_COLOR) { set(w.copy(color = if (it) AUTO_COLOR else "primary")) }
                     Spacer(Modifier.height(14.dp))
                 }
                 if (t.toned && t.web) {
-                    Choice(listOf(null to "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) { set(w.withOpt("tone", it)) }
+                    Choice(listOf(null to if (t.ha) "Auto" else "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) { set(w.withOpt("tone", it)) }
                     Spacer(Modifier.height(14.dp))
                 } else if (t.toned) {
                     Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) { set(w.withTone(it)) }

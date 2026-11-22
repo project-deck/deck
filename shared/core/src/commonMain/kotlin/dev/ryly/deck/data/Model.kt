@@ -58,6 +58,8 @@ enum class WidgetType(
      * and docs/widgets.md). Plugin widgets are these too, created from a plugin's manifest.
      */
     val web: Boolean = false,
+    /** Home Assistant widgets: web widgets whose state and actions come from an HA entity (opts "entity"). */
+    val ha: Boolean = false,
 ) {
     BRIGHTNESS("ic_brightness_high", "Brightness", Kind.SLIDER, 1, 2, 2, ANY, 1, 3),
     VOLUME("ic_volume_up", "Volume", Kind.SLIDER, 1, 2, 2, ANY, 1, 3),
@@ -104,12 +106,18 @@ enum class WidgetType(
     WEB_SLIDER("ic_tune", "Slider", Kind.SLIDER, 1, 1, ANY, ANY, 1, 3, web = true),
     WEB_PROGRESS("ic_g_hourglass_empty", "Progress", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, web = true),
     WEB_TEXT("ic_g_text_fields", "Text", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true),
+
+    // Home Assistant (web/HomeAssistant.kt): the deck knows what each entity's state means and how to act on it.
+    HA_BUTTON("ic_g_mode_off_on", "Button", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, web = true, ha = true),
+    HA_SLIDER("ic_brightness_6", "Slider", Kind.SLIDER, 1, 1, ANY, ANY, 1, 3, web = true, ha = true),
+    HA_METER("ic_g_thermostat", "Meter", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, web = true, ha = true),
+    HA_VALUE("ic_g_sensors", "Value", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true, ha = true),
     ;
 
     val isSlider get() = kind == Kind.SLIDER
     val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
     /** Sliders that run along their longer side (web sliders can be either way). */
-    fun horizontal(w: Int, h: Int) = isHorizontalSlider || (this == WEB_SLIDER && w > h)
+    fun horizontal(w: Int, h: Int) = isHorizontalSlider || ((this == WEB_SLIDER || this == HA_SLIDER) && w > h)
     val hasAbsoluteFormat get() = this == BRIGHTNESS || this == VOLUME
     val hasShape get() = kind == Kind.BUTTON || kind == Kind.TOGGLE
     val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || this == BATTERY || this == ICON

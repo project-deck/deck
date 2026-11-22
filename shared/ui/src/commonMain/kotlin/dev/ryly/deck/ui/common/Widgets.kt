@@ -150,6 +150,7 @@ val Widget.badgeGlyph: DrawableResource? get() = opts["badgeGlyph"]?.let { GLYPH
 /** Default badge icon based on the widget's source (paired desktop vs this device). */
 fun defaultBadgeGlyph(w: Widget): DrawableResource = when {
     w.type.remote -> Res.drawable.ic_g_computer
+    w.type.ha -> Res.drawable.ic_home
     w.type.web -> Res.drawable.ic_g_public
     else -> Res.drawable.ic_g_videogame_asset
 }
@@ -165,7 +166,8 @@ fun defaultGlyph(w: Widget): DrawableResource = when (w.type) {
         else -> Res.drawable.ic_power_settings_new
     }
     WidgetType.PC_KEYS -> if (w.opt("mode") == "text") Res.drawable.ic_g_text_fields else w.type.iconRes
-    else -> w.type.iconRes
+    // Web and HA widgets: their plugin's or entity's icon.
+    else -> w.opt("defIcon")?.takeIf { w.type.web }?.let { GLYPHS[it] } ?: w.type.iconRes
 }
 
 fun glyphName(key: String) = key.replace('_', ' ').replaceFirstChar { it.uppercase() }
@@ -243,7 +245,7 @@ fun WidgetContent(env: WidgetEnv, widget: Widget, enabled: Boolean) {
             Kind.PROGRESS -> ProgressWidget(env, live, w, colors, active, edit)
             Kind.PICTURE -> PictureWidget(live, w)
             Kind.DISPLAY -> if (w.type == WidgetType.CLOCK) ClockWidget(live, w, colors) else BatteryWidget(live, w, colors)
-            Kind.LABEL -> if (w.type == WidgetType.TEXT || w.type == WidgetType.WEB_TEXT) TextWidget(w, colors) else IconWidget(w, colors)
+            Kind.LABEL -> if (w.type == WidgetType.TEXT || w.type == WidgetType.WEB_TEXT || w.type == WidgetType.HA_VALUE) TextWidget(w, colors) else IconWidget(w, colors)
             Kind.BUTTON -> when (w.type) {
                 WidgetType.POWER -> PowerWidget(env, w, colors, active, edit)
                 WidgetType.APP -> AppWidget(env, live, w, colors, active, edit)

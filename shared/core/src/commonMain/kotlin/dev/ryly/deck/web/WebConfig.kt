@@ -81,6 +81,29 @@ fun Widget.configuredAction(prefix: String): HttpAction? {
     )
 }
 
+/**
+ * [body] (JSON) with templates expanded, keeping types: a string that is just one template
+ * (`"{value}"`) becomes a number or boolean when the value is one. Not JSON: expanded as text.
+ */
+fun expandJson(body: String, vars: (String) -> String?): String {
+    val root = runCatching { WebJson.parseToJsonElement(body) }.getOrNull() ?: return expand(body, encode = false, vars)
+    fun walk(e: JsonElement): JsonElement = when (e) {
+        is JsonObject -> JsonObject(e.mapValues { walk(it.value) })
+        is kotlinx.serialization.json.JsonArray -> kotlinx.serialization.json.JsonArray(e.map(::walk))
+        is JsonPrimitive -> if (!e.isString) e else {
+            val whole = TEMPLATE.matchEntire(e.content)?.let { vars(it.groupValues[1]) }
+            when {
+                whole == null -> JsonPrimitive(expand(e.content, encode = false, vars))
+                whole == "true" || whole == "false" -> JsonPrimitive(whole == "true")
+                whole.toDoubleOrNull() != null -> JsonPrimitive(whole.toLongOrNull() ?: whole.toDouble())
+                else -> JsonPrimitive(whole)
+            }
+        }
+        else -> e
+    }
+    return walk(root).toString()
+}
+
 /** "Name: value" lines. */
 fun parseHeaders(s: String?): Map<String, String> =
     s.orEmpty().lines().mapNotNull { line ->

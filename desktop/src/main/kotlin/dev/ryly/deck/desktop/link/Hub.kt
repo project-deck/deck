@@ -61,7 +61,11 @@ class DeckConn(val id: String, name: String, val address: String) {
     var plugins by mutableStateOf<List<dev.ryly.deck.web.PluginDto>>(emptyList())
     /** Names of the secrets stored on the deck. */
     var secrets by mutableStateOf<List<String>>(emptyList())
+    /** The deck's Home Assistant connection, and the entities it last listed. */
+    var ha by mutableStateOf(dev.ryly.deck.web.HaStatus())
+    var haEntities by mutableStateOf(DeckMsg.HaEntities())
     internal val out = Channel<PcMsg>(Channel.UNLIMITED)
+    internal var session: DefaultWebSocketServerSession? = null
     /** Combos held down by this deck (hold-to-press), released if it disconnects mid-hold. */
     internal val held = mutableSetOf<String>()
     val viaUsb get() = address == "127.0.0.1" || address == "::1" || address == "0:0:0:0:0:0:0:1"
@@ -115,6 +119,24 @@ class Hub(private val scope: CoroutineScope) {
         mdns.stop()
         keys.close()
         runCatching { server?.stop(200, 500) }
+    }
+
+    /**
+     * Troubleshooting (tray menu): reloads the config from disk, drops every deck connection (the
+     * decks reconnect), and restarts mDNS, adb reverse and uinput. The server is only started
+     * again if it failed: Ktor's Netty engine can't be restarted in the same process.
+     */
+    fun reload() = scope.launch(Dispatchers.IO) {
+        adb.stop()
+        mdns.stop()
+        keys.close()
+        withContext(Dispatchers.Main) { config = ConfigStore.load() }
+        decks.toList().forEach { d -> d.session?.let { s -> launch { runCatching { s.close(CloseReason(CloseReason.Codes.GOING_AWAY, "reload")) } } } }
+        keys.start()
+        if (server == null) withContext(Dispatchers.Main) { serverProblem = null; startServer() }
+        mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
+        if (config.adbReverse) adb.start(scope, config.port)
+        note("Reloaded")
     }
 
     fun updateConfig(f: (DesktopConfig) -> DesktopConfig) {
@@ -184,7 +206,7 @@ class Hub(private val scope: CoroutineScope) {
                 }
                 routing { webSocket(WS_PATH) { session(this, call.request.origin.remoteHost) } }
             }.also { it.start(wait = false) }
-        }.onFailure { serverProblem = "Can't listen on port ${config.port}: ${it.message}" }
+        }.onFailure { server = null; serverProblem = "Can't listen on port ${config.port}: ${it.message}" }
     }
 
     private suspend fun DefaultWebSocketServerSession.sendMsg(m: PcMsg) =
@@ -210,7 +232,7 @@ class Hub(private val scope: CoroutineScope) {
             }
             if (!pair(this, hello, deckNonce)) return@with
         }
-        val conn = DeckConn(hello.deviceId, hello.name, address)
+        val conn = DeckConn(hello.deviceId, hello.name, address).also { it.session = this }
         if (known != null && known.name != hello.name) {
             updateConfig { c -> c.copy(decks = c.decks.map { if (it.id == known.id) it.copy(name = hello.name) else it }) }
         }
@@ -285,6 +307,8 @@ class Hub(private val scope: CoroutineScope) {
             is DeckMsg.Image -> withContext(Dispatchers.Main) { conn.images = if (m.data == null) conn.images - m.id else conn.images + (m.id to m.data!!) }
             is DeckMsg.Plugins -> withContext(Dispatchers.Main) { conn.plugins = m.plugins }
             is DeckMsg.Secrets -> withContext(Dispatchers.Main) { conn.secrets = m.names }
+            is DeckMsg.Ha -> withContext(Dispatchers.Main) { conn.ha = m.status }
+            is DeckMsg.HaEntities -> withContext(Dispatchers.Main) { conn.haEntities = m }
             is DeckMsg.Hello -> {}
         }
     }

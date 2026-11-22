@@ -105,6 +105,7 @@ private val SECTIONS = listOf(
     Triple(SettingsSection.HOME, Res.drawable.ic_home, "Home"),
     Triple(SettingsSection.DECK, Res.drawable.ic_dashboard, "Deck"),
     Triple(SettingsSection.COMPUTERS, Res.drawable.ic_g_computer, "Computers"),
+    Triple(SettingsSection.HOME_ASSISTANT, Res.drawable.ic_g_lightbulb, "Home Assistant"),
     Triple(SettingsSection.SETUP, Res.drawable.ic_tune, "Setup"),
     Triple(SettingsSection.ABOUT, Res.drawable.ic_info, "About"),
 )
@@ -220,6 +221,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                 SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { vm.hiddenAppsOpen = true })
                                 SettingsSection.DECK -> DeckSection(vm)
                                 SettingsSection.COMPUTERS -> ComputersSection(vm)
+                                SettingsSection.HOME_ASSISTANT -> HomeAssistantSection(vm)
                                 SettingsSection.SETUP -> SetupSection()
                                 SettingsSection.ABOUT -> AboutSection()
                             }
@@ -250,11 +252,11 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
         vm = vm,
         includeHidden = true,
         twoTapTouch = false,
-        isDim = { it.pkg in hiddenPkgs },
+        isDim = { it.prefKey in hiddenPkgs },
         onAppClick = { vm.toggleHidden(it) },
         onBack = onBack,
         badge = { app ->
-            if (app.pkg in hiddenPkgs) {
+            if (app.prefKey in hiddenPkgs) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)

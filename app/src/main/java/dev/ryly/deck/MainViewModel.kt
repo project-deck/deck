@@ -58,7 +58,7 @@ enum class Screen { LAUNCHER, DECK }
 /** Light-out state of the deck: normal, dimmed backlight, or black. */
 enum class Idle { AWAKE, DIM, OFF }
 
-enum class SettingsSection { APPEARANCE, HOME, DECK, COMPUTERS, SETUP, ABOUT }
+enum class SettingsSection { APPEARANCE, HOME, DECK, COMPUTERS, HOME_ASSISTANT, SETUP, ABOUT }
 
 sealed interface Panel {
     data object Brightness : Panel
@@ -66,11 +66,16 @@ sealed interface Panel {
     data object Power : Panel
     data class AppOptions(val app: AppEntry) : Panel
     data class HideApp(val app: AppEntry) : Panel
+    data class EditApp(val app: AppEntry) : Panel
     /** [cell] is the empty grid cell that was tapped, if any. */
     data class AddWidget(val cell: Pair<Int, Int>? = null) : Panel
     /** Icon / app choosers for the widget editor. */
     data class PickIcon(val widget: Long, val badge: Boolean = false) : Panel
     data class PickApp(val widget: Long) : Panel
+    /** Home Assistant entity chooser for an HA widget. */
+    data class PickEntity(val widget: Long) : Panel
+    /** Connecting Home Assistant (the same steps as Settings → Home Assistant). */
+    data object HaSetup : Panel
     /** A new shell command on a command widget's desktop. */
     data class NewCommand(val widget: Long) : Panel
     /** Colors of one deck page. */
@@ -92,7 +97,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val secrets = SecretStore(app)
     private val images = ImageStore(app)
     /** Web widgets and pictures: fetching, push, actions (see web/WebSources.kt). */
-    val web = WebSources(viewModelScope, secrets, images)
+    val web = WebSources(app, viewModelScope, secrets, images)
     val plugins = PluginRegistry(app, viewModelScope, web.http)
     /** The activity is started (MainActivity sets it); web widgets only run while it is. */
     var foreground by mutableStateOf(false)
@@ -134,10 +139,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val recents by derivedStateOf {
         val p = appPrefs
-        appList.filter { it.pkg !in p.hideRecent && it.pkg !in p.hideAll }.take(settings.recentCount)
+        appList.filter { it.prefKey !in p.hideRecent && it.prefKey !in p.hideAll }.take(settings.recentCount)
     }
 
-    fun isGame(a: AppEntry) = when (a.pkg) {
+    fun isGame(a: AppEntry) = when (a.prefKey) {
         in appPrefs.forceGame -> true
         in appPrefs.forceSoftware -> false
         else -> a.autoGame
@@ -149,10 +154,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = settings
         val filtered = appList.filter { a ->
             isGame(a) == games && when (s.filter) {
-                AppFilter.ALL -> includeHidden || a.pkg !in p.hideAll
-                AppFilter.INSTALLED -> (includeHidden || a.pkg !in p.hideAll) && !a.system
-                AppFilter.SYSTEM -> (includeHidden || a.pkg !in p.hideAll) && a.system
-                AppFilter.HIDDEN -> a.pkg in p.hideAll || a.pkg in p.hideRecent
+                AppFilter.ALL -> includeHidden || a.prefKey !in p.hideAll
+                AppFilter.INSTALLED -> (includeHidden || a.prefKey !in p.hideAll) && !a.system
+                AppFilter.SYSTEM -> (includeHidden || a.prefKey !in p.hideAll) && a.system
+                AppFilter.HIDDEN -> a.prefKey in p.hideAll || a.prefKey in p.hideRecent
             }
         }
         return when (s.sort) {
@@ -201,7 +206,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val (components, apps) = appsPair
                     val looks = components.mapNotNull { comp ->
                         val cn = android.content.ComponentName.unflattenFromString(comp)
-                        val app = apps.find { it.component == cn } ?: return@mapNotNull null
+                        val app = apps.find { it.component == cn && !it.isShortcut } ?: return@mapNotNull null
                         comp to icons.getOrPut(comp) {
                             AppLook(app.label, withContext(Dispatchers.Default) { appIconPng(app.icon) })
                         }
@@ -234,6 +239,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshApps() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch { appList = apps.load() }
+    }
+
+    fun renameApp(app: AppEntry, name: String) {
+        apps.custom.setName(app.key, name.takeIf { it != app.originalLabel })
+        refreshApps()
+    }
+
+    fun setAppIcon(app: AppEntry, bytes: ByteArray?) {
+        viewModelScope.launch {
+            if (bytes != null && withContext(Dispatchers.IO) { apps.custom.setIcon(app.key, bytes) }) refreshApps()
+        }
+    }
+
+    fun resetApp(app: AppEntry) {
+        apps.custom.reset(app.key)
+        refreshApps()
     }
 
     fun launch(app: AppEntry) {
@@ -308,21 +329,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Moves an app to the other All-apps tab (or back to auto when that matches). */
     fun moveTab(a: AppEntry) {
         val toGame = !isGame(a)
-        val g = appPrefs.forceGame - a.pkg
-        val s = appPrefs.forceSoftware - a.pkg
+        val g = appPrefs.forceGame - a.prefKey
+        val s = appPrefs.forceSoftware - a.prefKey
         commitApps(
             when {
                 toGame == a.autoGame -> appPrefs.copy(forceGame = g, forceSoftware = s)
-                toGame -> appPrefs.copy(forceGame = g + a.pkg, forceSoftware = s)
-                else -> appPrefs.copy(forceGame = g, forceSoftware = s + a.pkg)
+                toGame -> appPrefs.copy(forceGame = g + a.prefKey, forceSoftware = s)
+                else -> appPrefs.copy(forceGame = g, forceSoftware = s + a.prefKey)
             },
         )
     }
 
-    fun hideRecent(a: AppEntry) = commitApps(appPrefs.copy(hideRecent = appPrefs.hideRecent + a.pkg))
-    fun hideEverywhere(a: AppEntry) = commitApps(appPrefs.copy(hideAll = appPrefs.hideAll + a.pkg))
-    fun unhide(a: AppEntry) = commitApps(appPrefs.copy(hideRecent = appPrefs.hideRecent - a.pkg, hideAll = appPrefs.hideAll - a.pkg))
-    fun toggleHidden(a: AppEntry) = if (a.pkg in appPrefs.hideAll || a.pkg in appPrefs.hideRecent) unhide(a) else hideEverywhere(a)
+    fun hideRecent(a: AppEntry) = commitApps(appPrefs.copy(hideRecent = appPrefs.hideRecent + a.prefKey))
+    fun hideEverywhere(a: AppEntry) = commitApps(appPrefs.copy(hideAll = appPrefs.hideAll + a.prefKey))
+    fun unhide(a: AppEntry) = commitApps(appPrefs.copy(hideRecent = appPrefs.hideRecent - a.prefKey, hideAll = appPrefs.hideAll - a.prefKey))
+    fun toggleHidden(a: AppEntry) = if (a.prefKey in appPrefs.hideAll || a.prefKey in appPrefs.hideRecent) unhide(a) else hideEverywhere(a)
 
     fun unhideAll() = commitApps(appPrefs.copy(hideRecent = emptySet(), hideAll = emptySet()))
 
@@ -630,6 +651,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Images no widget refers to any more (removed, or replaced) go at start, so undo keeps them for a session.
         images.gc((layout.widgets + layout.parked).mapNotNull { it.opt("src") }.filter { it.startsWith("file:") }.toSet())
         plugins.refresh()
+        web.ha.start()
         viewModelScope.launch { snapshotFlow { layout.widgets }.collect { web.sync(it) } }
         // Not while in the background or blanked: an OLED deck sits there all day.
         viewModelScope.launch { snapshotFlow { foreground && idle != Idle.OFF }.collect { web.setActive(it) } }
@@ -647,6 +669,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { snapshotFlow { plugins.plugins }.collect { link.retain("plugins", DeckMsg.Plugins(it)) } }
         viewModelScope.launch { snapshotFlow { secrets.names }.collect { link.retain("secrets", DeckMsg.Secrets(it)) } }
+        viewModelScope.launch { snapshotFlow { web.ha.status }.collect { link.retain("ha", DeckMsg.Ha(it)) } }
     }
 
     private fun onDesktopMessage(m: PcMsg) {
@@ -657,6 +680,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             PcMsg.RefreshPlugins -> plugins.refresh()
             is PcMsg.SetImage -> setPicture(m.id, runCatching { java.util.Base64.getDecoder().decode(m.data) }.getOrNull())
             is PcMsg.RefreshWidget -> web.refresh(m.id)
+            is PcMsg.SetHa -> {
+                val url = dev.ryly.deck.web.haBaseUrl(m.url)
+                val token = m.token
+                if (url != null && token != null) viewModelScope.launch { web.ha.useToken(url, token) }
+            }
+            is PcMsg.HaLogin -> dev.ryly.deck.web.haBaseUrl(m.url)?.let { url -> viewModelScope.launch { web.ha.signIn(url, m.clientId, m.code) } }
+            PcMsg.HaSignOut -> web.ha.signOut()
+            PcMsg.HaListEntities -> viewModelScope.launch {
+                val r = web.ha.entities()
+                link.retain("ha.entities", DeckMsg.HaEntities(r.getOrDefault(emptyList()), r.exceptionOrNull()?.message))
+            }
             else -> {}
         }
     }

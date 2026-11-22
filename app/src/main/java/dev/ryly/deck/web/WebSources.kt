@@ -1,5 +1,6 @@
 package dev.ryly.deck.web
 
+import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.ImageBitmap
@@ -37,7 +38,7 @@ import java.util.concurrent.TimeUnit
  * State lives in Compose maps written on the main thread. Nothing is written while constructing
  * (the view model may be created inside a composition).
  */
-class WebSources(private val scope: CoroutineScope, private val secrets: SecretStore, private val images: ImageStore) {
+class WebSources(context: Context, private val scope: CoroutineScope, private val secrets: SecretStore, private val images: ImageStore) {
     /** What each web widget's endpoint last said, times already absolute. */
     val views = mutableStateMapOf<Long, ViewState>()
     /** Web widgets whose source can't be reached right now. */
@@ -60,6 +61,9 @@ class WebSources(private val scope: CoroutineScope, private val secrets: SecretS
      */
     private val streaming = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).pingInterval(30, TimeUnit.SECONDS).build()
 
+    /** Home Assistant: widgets with an entity or template get their state from it instead of a URL. */
+    val ha = HaClient(context, scope, http, streaming, secrets, views, offline, failed)
+
     /** [kick] carries [FETCH] (fetch now) or [RESCHEDULE] (the state changed, work out the next fetch again). */
     private class Runner(val key: List<String?>, val job: Job, val kick: Channel<Boolean>)
 
@@ -79,6 +83,7 @@ class WebSources(private val scope: CoroutineScope, private val secrets: SecretS
         (runners.keys - widgets.keys).forEach { stop(it) }
         (views.keys - widgets.keys).forEach { forget(it) }
         (pictures.keys - widgets.keys).forEach { forget(it) }
+        ha.sync(mine.filter { it.isHa })
         if (active) mine.forEach(::ensure)
     }
 
@@ -112,6 +117,8 @@ class WebSources(private val scope: CoroutineScope, private val secrets: SecretS
         listOf(w.type.name, w.opt("url"), w.opt("src"), w.opt("poll"), w.opt("headers")) + w.opts.filterKeys { it.startsWith("o.") }.toSortedMap().map { "${it.key}=${it.value}" }
 
     private fun ensure(w: Widget) {
+        // Home Assistant widgets are HaClient's.
+        if (w.isHa) { stop(w.id); return }
         val key = keyOf(w)
         val r = runners[w.id]
         if (r != null && r.key == key && r.job.isActive) return
@@ -280,6 +287,7 @@ class WebSources(private val scope: CoroutineScope, private val secrets: SecretS
 
     /** Handles a tap, toggle or value change. False if the widget has nothing to do (not set up yet). */
     fun act(w: Widget, a: WidgetAction): Boolean {
+        if (w.isHa) return ha.act(w, a)
         val v = views[w.id]
         return when (a) {
             WidgetAction.Press -> run(w, action(w, "press"), emptyMap())

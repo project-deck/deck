@@ -283,4 +283,4 @@ fun PluginsSection(hub: Hub, deck: DeckConn) {
 }
 
 /** Widget types for the Web group of Add widget. */
-val WEB_TYPES = WidgetType.entries.filter { it.web }
+val WEB_TYPES = WidgetType.entries.filter { it.web && !it.ha }
