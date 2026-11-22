@@ -242,8 +242,13 @@ fun BigSlider(
     track: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     handle: Boolean = false,
     commitOnRelease: Boolean = false,
+    /** A tap on the icon calls this instead of setting the value there (e.g. mute). */
+    onIconTap: (() -> Unit)? = null,
+    /** An audio meter along the edge: [level, peak, hold] as 0..1 positions, read while drawing. */
+    meter: (() -> List<Float>?)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val iconTap by rememberUpdatedState(if (showIcon) onIconTap else null)
     val focused by interaction.collectIsFocusedAsState()
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf<Float?>(null) }
@@ -310,7 +315,9 @@ fun BigSlider(
                                 if (!ch.isConsumed) {
                                     if (!dragged) {
                                         val pos = if (vertical) size.height - ch.position.y else ch.position.x
-                                        onChange(((pos - minFill / 2) / span).coerceIn(0f, 1f))
+                                        val tap = iconTap
+                                        if (tap != null && pos < minFill) tap()
+                                        else onChange(((pos - minFill / 2) / span).coerceIn(0f, 1f))
                                     } else if (commitOnRelease) {
                                         onChange(v)
                                     }
@@ -367,6 +374,49 @@ fun BigSlider(
                 )
             }
         }
+        if (meter != null) {
+            val onTrack = MaterialTheme.colorScheme.onSurface
+            val clipColor = MaterialTheme.colorScheme.error
+            Canvas(Modifier.matchParentSize()) {
+                val m = meter() ?: return@Canvas
+                val thick = 4.dp.toPx()
+                val inset = 14.dp.toPx()
+                val edge = 9.dp.toPx()
+                val len = (if (vertical) size.height else size.width) - inset * 2
+                if (len <= 0f) return@Canvas
+                val fillPx = fillExtent.toPx()
+                // A bar from the start of the meter to position p (0..1) of its length.
+                fun bar(from: Float, to: Float, color: Color) {
+                    if (to <= from) return
+                    val a = inset + len * from
+                    val b = inset + len * to
+                    if (vertical) {
+                        drawRoundRect(color, Offset(size.width - edge - thick, size.height - b), Size(thick, b - a), CornerRadius(thick / 2))
+                    } else {
+                        drawRoundRect(color, Offset(a, size.height - edge - thick), Size(b - a, thick), CornerRadius(thick / 2))
+                    }
+                }
+                val level = m.getOrNull(0)?.coerceIn(0f, 1f) ?: 0f
+                val peak = (m.getOrNull(1) ?: level).coerceIn(level, 1f)
+                val hold = (m.getOrNull(2) ?: peak).coerceIn(0f, 1f)
+                // Drawn in the track's content color, and in the fill's where the fill is.
+                fun meterIn(c: Color) {
+                    bar(0f, level, c.copy(alpha = 0.9f))
+                    bar(level, peak, c.copy(alpha = 0.35f))
+                    if (hold > 0.005f) {
+                        val tick = 2.dp.toPx() / len
+                        bar((hold - tick).coerceAtLeast(0f), hold.coerceAtLeast(tick), if (hold >= 0.999f) clipColor else c)
+                    }
+                }
+                if (vertical) {
+                    clipRect(bottom = size.height - fillPx) { meterIn(onTrack) }
+                    clipRect(top = size.height - fillPx) { meterIn(colors.onFill) }
+                } else {
+                    clipRect(left = fillPx) { meterIn(onTrack) }
+                    clipRect(right = fillPx) { meterIn(colors.onFill) }
+                }
+            }
+        }
         val iconSize = (minFill * 0.36f).coerceIn(20.dp, 40.dp)
         if (showIcon) {
             Box(
@@ -384,12 +434,20 @@ fun BigSlider(
             }
             val text = buildAnnotatedString {
                 if (format != null) {
-                    append(format(value))
+                    // A trailing unit ("-6.2 dB") is drawn small, like the percent sign.
+                    val f = format(value)
+                    val unit = f.lastIndexOf(' ')
+                    if (unit > 0) {
+                        append(f.substring(0, unit))
+                        withStyle(SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Em))) { append(f.substring(unit + 1)) }
+                    } else {
+                        append(f)
+                    }
                 } else if (absolute != null) {
                     append("${absolute(value)}")
                 } else {
                     append("${(value * 100).roundToInt()}")
-                    withStyle(SpanStyle(fontSize = fontSize * 0.5f)) { append("%") }
+                    withStyle(SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Em))) { append("%") }
                 }
             }
             val fillPx = with(d) { fillExtent.toPx() }
@@ -399,7 +457,15 @@ fun BigSlider(
             fun ValueText(color: Color, clip: Modifier) = Box(
                 Modifier.matchParentSize().graphicsLayer { alpha = valueAlpha }.then(clip),
                 contentAlignment = Alignment.Center,
-            ) { Text(text, fontSize = fontSize, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1) }
+            ) {
+                // Shrinks to fit narrow sliders; both copies lay out the same way.
+                androidx.compose.foundation.text.BasicText(
+                    text, Modifier.padding(horizontal = 8.dp),
+                    style = androidx.compose.ui.text.TextStyle(fontSize = fontSize, fontWeight = FontWeight.SemiBold, color = color),
+                    maxLines = 1, softWrap = false,
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(maxFontSize = fontSize),
+                )
+            }
             ValueText(MaterialTheme.colorScheme.onSurface, Modifier)
             ValueText(
                 colors.onFill,

@@ -17,6 +17,8 @@ import dev.ryly.deck.protocol.DeckMsg
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.Event
 import dev.ryly.deck.protocol.MDNS_TYPE
+import dev.ryly.deck.protocol.ObsState
+import dev.ryly.deck.protocol.obsFaderToDb
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.protocol.WS_PATH
 import dev.ryly.deck.protocol.certFingerprint
@@ -61,6 +63,10 @@ class PcConn(pc: PairedPc) {
     /** StateKeys -> extra (e.g. media duration in ms). */
     val extras = mutableStateMapOf<String, Long?>()
     var viaUsb by mutableStateOf(false); internal set
+    /** The desktop's OBS (empty while it, or OBS, is offline). */
+    var obs by mutableStateOf(ObsState()); internal set
+    /** OBS meters: input -> [level, peak, hold]. Read while drawing only. */
+    var obsLevels by mutableStateOf<Map<String, List<Float>>>(emptyMap()); internal set
     internal var socket: WebSocket? = null
     internal var job: Job? = null
     internal val kick = Channel<Unit>(Channel.CONFLATED)
@@ -176,14 +182,29 @@ class DeckLink(
     fun value(pcId: String?, widget: Long, action: String, dev: String, v: Float, stateKey: String) {
         val c = pc(pcId) ?: return
         c.values[stateKey] = v to c.values[stateKey]?.second // optimistic, so the slider doesn't lag
-        pendingValues[Triple(pcId!!, action, dev)] = v
+        queueValue(pcId!!, widget, action, dev, v)
+    }
+
+    /** An OBS input's fader position (0..1), coalesced like [value]. */
+    fun obsVolume(pcId: String?, widget: Long, input: String, v: Float) {
+        val c = pc(pcId) ?: return
+        c.obs = c.obs.copy(inputs = c.obs.inputs.map { if (it.name == input) it.copy(db = obsFaderToDb(v)) else it })
+        queueValue(pcId!!, widget, Actions.OBS_VOLUME, input, v)
+    }
+
+    private fun queueValue(pcId: String, widget: Long, action: String, dev: String, v: Float) {
+        pendingValues[Triple(pcId, action, dev)] = v
         if (valueJob?.isActive == true) return
         valueJob = scope.launch {
             while (pendingValues.isNotEmpty()) {
                 val batch = pendingValues.toMap()
                 pendingValues.clear()
                 batch.forEach { (k, value) ->
-                    val params = if (k.third.isEmpty()) emptyMap() else mapOf("dev" to k.third)
+                    val params = when {
+                        k.third.isEmpty() -> emptyMap()
+                        k.second == Actions.OBS_VOLUME -> mapOf("input" to k.third)
+                        else -> mapOf("dev" to k.third)
+                    }
                     invoke(k.first, widget, k.second, params, Event.VALUE, value)
                 }
                 delay(33)
@@ -265,6 +286,8 @@ class DeckLink(
                 }
                 c.status = LinkStatus.OFFLINE
                 c.socket = null
+                c.obs = ObsState()
+                c.obsLevels = emptyMap()
                 if (connected) backoff = 1000L
                 // Wait, but wake early when discovery or the USB probe sees something new.
                 withTimeoutOrNull(backoff) { c.kick.receive() }
@@ -306,6 +329,8 @@ class DeckLink(
                             c.values[m.key] = m.value to m.on
                             if (m.extra != null) c.extras[m.key] = m.extra
                         }
+                        is PcMsg.Obs -> c.obs = m.state.received(System.currentTimeMillis())
+                        is PcMsg.ObsLevels -> c.obsLevels = m.levels
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
                         is PcMsg.Edit -> onEdit(m.op)
                         is PcMsg.Denied -> { if (online || m.reason.startsWith("Unpaired")) unpairedRemotely(c); break }

@@ -8,6 +8,7 @@ import dev.ryly.deck.desktop.sys.AudioDev
 import dev.ryly.deck.desktop.sys.AudioLevel
 import dev.ryly.deck.desktop.sys.HostExec
 import dev.ryly.deck.desktop.sys.Platform
+import dev.ryly.deck.data.nowMs
 import dev.ryly.deck.protocol.Actions
 import dev.ryly.deck.protocol.CommandDto
 import dev.ryly.deck.protocol.DeckInfo
@@ -88,6 +89,7 @@ class Hub(private val scope: CoroutineScope) {
     val audio = Platform.audio()
     val keys = Platform.keys()
     val media = Platform.media()
+    val obs = ObsLink(scope) { config.obs }
 
     val decks = mutableStateListOf<DeckConn>()
     val pairing = mutableStateListOf<PairRequest>()
@@ -109,12 +111,22 @@ class Hub(private val scope: CoroutineScope) {
         scope.launch {
             media.state.collect { m -> broadcast(PcMsg.State(StateKeys.MEDIA, m.progress, m.playing, m.durationMs)) }
         }
+        obs.start()
+        // OBS changes come in bursts (a fader dragged in OBS): at most 20 updates a second, the latest.
+        scope.launch {
+            obs.state.collect { s ->
+                broadcast(PcMsg.Obs(s.sent(nowMs())))
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        scope.launch { obs.levels.collect { broadcast(PcMsg.ObsLevels(it)) } }
         startServer()
         mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
         if (config.adbReverse) adb.start(scope, config.port)
     }
 
     fun stop() {
+        obs.stop()
         adb.stop()
         mdns.stop()
         keys.close()
@@ -133,6 +145,7 @@ class Hub(private val scope: CoroutineScope) {
         withContext(Dispatchers.Main) { config = ConfigStore.load() }
         decks.toList().forEach { d -> d.session?.let { s -> launch { runCatching { s.close(CloseReason(CloseReason.Codes.GOING_AWAY, "reload")) } } } }
         keys.start()
+        obs.restart()
         if (server == null) withContext(Dispatchers.Main) { serverProblem = null; startServer() }
         mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
         if (config.adbReverse) adb.start(scope, config.port)
@@ -174,6 +187,11 @@ class Hub(private val scope: CoroutineScope) {
     fun rename(name: String) {
         updateConfig { it.copy(name = name.ifBlank { it.name }) }
         mdns.restart(config.name)
+    }
+
+    fun setObs(c: ObsConfig) {
+        updateConfig { it.copy(obs = c) }
+        obs.restart()
     }
 
     fun setAdbReverse(on: Boolean) {
@@ -240,6 +258,7 @@ class Hub(private val scope: CoroutineScope) {
         audio.sink.value?.let { sendMsg(state(StateKeys.SINK, it)) }
         audio.source.value?.let { sendMsg(state(StateKeys.SOURCE, it)) }
         media.state.value.let { sendMsg(PcMsg.State(StateKeys.MEDIA, it.progress, it.playing, it.durationMs)) }
+        sendMsg(PcMsg.Obs(obs.state.value.sent(nowMs())))
         withContext(Dispatchers.Main) {
             decks.removeAll { it.id == conn.id }
             decks.add(conn)
@@ -259,7 +278,7 @@ class Hub(private val scope: CoroutineScope) {
         } finally {
             writer.cancel()
             synchronized(conn.held) { conn.held.forEach(keys::release); conn.held.clear() }
-            withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) { decks.remove(conn) }
+            withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) { decks.remove(conn); updateMeters() }
             note("${conn.name} disconnected")
         }
     }
@@ -298,7 +317,7 @@ class Hub(private val scope: CoroutineScope) {
     private suspend fun handle(conn: DeckConn, m: DeckMsg) {
         when (m) {
             is DeckMsg.Info -> withContext(Dispatchers.Main) { conn.info = m.info }
-            is DeckMsg.Layout -> withContext(Dispatchers.Main) { conn.layout = m }
+            is DeckMsg.Layout -> withContext(Dispatchers.Main) { conn.layout = m; updateMeters() }
             is DeckMsg.Live -> withContext(Dispatchers.Main) { conn.live = m.live }
             is DeckMsg.Invoke -> invoke(conn, m)
             is DeckMsg.SaveCommand -> withContext(Dispatchers.Main) { saveCommand(m.command) }
@@ -341,6 +360,28 @@ class Hub(private val scope: CoroutineScope) {
             Actions.MEDIA_NEXT -> if (m.event == Event.PRESS) media.next()
             Actions.MEDIA_PREVIOUS -> if (m.event == Event.PRESS) media.previous()
             Actions.MEDIA_SEEK -> m.value?.let { media.seek(it) }
+            Actions.OBS_VOLUME -> {
+                val input = m.params["input"]
+                val v = m.value
+                if (input != null && v != null) obs.setVolume(input, v)
+            }
+            Actions.OBS_SCENE, Actions.OBS_SOURCE, Actions.OBS_MUTE, Actions.OBS_STREAM, Actions.OBS_RECORD, Actions.OBS_VCAM ->
+                if (m.event == Event.PRESS) scope.launch {
+                    val p = m.params
+                    // Each returns an error message, or null when OBS took it.
+                    val scene = p["scene"]
+                    val source = p["source"]
+                    val input = p["input"]
+                    val error = when (m.action) {
+                        Actions.OBS_SCENE -> if (scene != null) obs.setScene(scene) else "No scene"
+                        Actions.OBS_SOURCE -> if (scene != null && source != null) obs.toggleSource(scene, source) else "No source"
+                        Actions.OBS_MUTE -> if (input != null) obs.toggleMute(input) else "No input"
+                        Actions.OBS_STREAM -> obs.toggleStream()
+                        Actions.OBS_RECORD -> obs.toggleRecord()
+                        else -> obs.toggleVirtualCam()
+                    }
+                    if (error != null) { reply(conn, m.id, false, error); note("OBS: $error", false) }
+                }
             else -> reply(conn, m.id, false, "Unknown action ${m.action}")
         }
     }
@@ -362,6 +403,15 @@ class Hub(private val scope: CoroutineScope) {
     }
 
     private fun state(key: String, l: AudioLevel) = PcMsg.State(key, l.volume, l.muted)
+
+    /** Mixer widgets with a meter, on any connected deck: only their levels are sent. */
+    private fun updateMeters() {
+        val inputs = decks.toList().flatMap { it.layout?.layout?.widgets.orEmpty() }
+            .filter { it.type == dev.ryly.deck.data.WidgetType.OBS_VOLUME.name && it.opts["src"] == config.pcId && it.opts["meter"] == "1" }
+            .mapNotNull { it.opts["input"] }
+            .toSet()
+        obs.setMeterInputs(inputs)
+    }
 
     private fun broadcast(m: PcMsg) { decks.toList().forEach { it.out.trySend(m) } }
 

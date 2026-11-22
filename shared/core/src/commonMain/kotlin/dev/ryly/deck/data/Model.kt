@@ -97,6 +97,15 @@ enum class WidgetType(
     PC_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
     PC_SCRUBBER("ic_play_arrow", "Playback", Kind.SLIDER, 2, 1, ANY, 2, 3, 1, remote = true),
 
+    // OBS on a desktop (protocol/Obs.kt). opts: scene, source, input, meter, of.
+    OBS_SCENE("ic_g_slideshow", "Scene", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
+    OBS_SOURCE("ic_visibility", "Source", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
+    OBS_VOLUME("ic_g_graphic_eq", "Mixer", Kind.SLIDER, 1, 2, 2, ANY, 1, 3, remote = true),
+    OBS_STREAM("ic_g_sensors", "Stream", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
+    OBS_RECORD("ic_g_radio_button_checked", "Record", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
+    OBS_TIMER("ic_g_timer", "Duration", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, remote = true),
+    OBS_VCAM("ic_g_videocam", "Virtual camera", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
+
     /** An image (uploaded, picked on the deck, or a URL such as a camera snapshot). opts: src, fit, poll. */
     PICTURE("ic_g_image", "Picture", Kind.PICTURE, 1, 1, ANY, ANY, 2, 2),
 
@@ -114,6 +123,7 @@ enum class WidgetType(
     HA_VALUE("ic_g_sensors", "Value", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true, ha = true),
     ;
 
+    val obs get() = name.startsWith("OBS_")
     val isSlider get() = kind == Kind.SLIDER
     val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
     /** Sliders that run along their longer side (web sliders can be either way). */
@@ -168,10 +178,11 @@ fun newWidget(type: WidgetType, id: Long, page: Int) = Widget(
     color = when {
         type.web -> AUTO_COLOR
         type.kind == Kind.LABEL -> "white"
+        type == WidgetType.OBS_RECORD -> "error"
         else -> "primary"
     },
-    // Web widgets show the endpoint's label when it sends one.
-    showLabel = type.web && type.kind != Kind.LABEL,
+    // Web widgets show the endpoint's label when it sends one; scenes and sources their name.
+    showLabel = (type.web && type.kind != Kind.LABEL) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE,
     opts = if (type.kind == Kind.LABEL && !type.web) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
 )
 

@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +81,8 @@ import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.ui.common.obsName
+import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.data.newWidget
 import dev.ryly.deck.data.src
 import dev.ryly.deck.desktop.link.DeckConn
@@ -143,7 +146,7 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
             singleLine = true, shape = CircleShape,
         )
         val parked = layout.pruned().parked.filter { shown(it.type, parkedName(it)) }
-        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote && !it.web }, "Web" to WEB_TYPES, hub.config.name to WidgetType.entries.filter { it.remote })
+        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote && !it.web }, "Web" to WEB_TYPES, hub.config.name to WidgetType.entries.filter { it.remote && !it.obs }, "OBS" to WidgetType.entries.filter { it.obs })
             .map { (title, types) -> title to types.filter { shown(it, it.title) } }
             .filter { it.second.isNotEmpty() }
         // Home Assistant is a source of its own, like a desktop: its widget types, or Connect.
@@ -311,7 +314,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             WidgetType.PC_COMMAND -> CommandField(hub, w, ::set)
             WidgetType.PC_KEYS -> KeysFields(w, ::set)
             WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
-            else -> if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
+            else -> if (t.obs) ObsFields(hub, w, ::set) else if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
         }
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE) {
             Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
@@ -358,7 +361,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                 SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
                 if (w.showLabel) {
                     val fallback = if (t == WidgetType.PC_COMMAND) hub.config.commands.find { it.id == w.opt("cmd") }?.name else null
-                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
+                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
                 }
             }
         }
@@ -423,6 +426,69 @@ internal fun LocalText(title: String?, key: Long, initial: String, max: Int, pla
         )
     }
     if (title != null) Field(title) { field() } else field()
+}
+
+/** What an OBS widget acts on, picked from this desktop's OBS. */
+@Composable
+private fun ObsFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
+    val obs by hub.obs.state.collectAsState()
+    val problem by hub.obs.problem.collectAsState()
+    val scene = w.opt("scene")
+    when (w.type) {
+        WidgetType.OBS_SCENE -> Field("Scene") {
+            PickMenu(Res.drawable.ic_g_slideshow, scene, obs.scenes.map { it.name }) { set(w.withOpt("scene", it)) }
+        }
+        WidgetType.OBS_SOURCE -> {
+            Field("Scene") {
+                PickMenu(Res.drawable.ic_g_slideshow, scene, obs.scenes.map { it.name }) { n ->
+                    val keep = obs.source(n, w.opt("source")) != null
+                    set(w.withOpt("scene", n).withOpt("source", if (keep) w.opt("source") else null))
+                }
+            }
+            if (scene != null) Field("Source") {
+                PickMenu(Res.drawable.ic_g_layers, w.opt("source"), obs.scenes.find { it.name == scene }?.sources?.map { it.name }.orEmpty()) {
+                    set(w.withOpt("source", it))
+                }
+            }
+        }
+        WidgetType.OBS_VOLUME -> {
+            Field("Input") {
+                PickMenu(Res.drawable.ic_g_graphic_eq, w.opt("input"), obs.inputs.map { it.name }) { set(w.withOpt("input", it)) }
+            }
+            SwitchLine("Levels", w.opt("meter") == "1") { set(w.withOpt("meter", if (it) "1" else null)) }
+        }
+        WidgetType.OBS_TIMER -> Field("Shows") {
+            Choice(dev.ryly.deck.protocol.ObsTimer.entries.map { it to it.title }, dev.ryly.deck.protocol.ObsTimer.of(w.opt("of"))) { set(w.withOpt("of", it.key)) }
+        }
+        else -> {}
+    }
+    if (!obs.connected) Text(if (!hub.config.obs.enabled) "OBS is off in Settings" else problem ?: "Connecting to OBS", color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A row showing [current] that opens a menu of [options]. */
+@Composable
+private fun PickMenu(icon: DrawableResource, current: String?, options: List<String>, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(enabled = options.isNotEmpty()) { open = true }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Ico(icon)
+            Spacer(Modifier.width(12.dp))
+            Text(current ?: "Choose", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Ico(Res.drawable.ic_g_expand_more)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp)) {
+            options.forEach { o ->
+                DropdownMenuItem(
+                    { Text(o, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { onPick(o); open = false },
+                    leadingIcon = { Ico(if (o == current) Res.drawable.ic_check else icon) },
+                )
+            }
+        }
+    }
 }
 
 @Composable

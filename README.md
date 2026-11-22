@@ -3,7 +3,7 @@
 Turns a rooted Retroid Pocket 5 into a docked stream deck / macro pad, which you can still pick up and game on.
 
 - **Deck**: a home app (`dev.ryly.deck`). A console-style launcher on one side and a customizable grid of controls on the other. It switches to the grid when docked.
-- **Desktop companion** (`desktop/`, Linux first): pair it with the deck to get PC controls (volume, mic, commands, shortcuts, typing) as deck widgets, and to edit the deck's layout from the PC.
+- **Desktop companion** (`desktop/`, Linux first): pair it with the deck to get PC controls (volume, mic, commands, shortcuts, typing, media, OBS Studio) as deck widgets, and to edit the deck's layout from the PC.
 - **Charge limiter**: a Magisk boot script that keeps the battery at about 80%. While docked, it powers the device straight from USB (bypass charging).
 
 Status: the launcher and deck work on the device. The desktop companion works on Linux (early). Home-automation control isn't built yet.

@@ -74,6 +74,10 @@ import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
 import dev.ryly.deck.protocol.KeyNames
+import dev.ryly.deck.protocol.ObsState
+import dev.ryly.deck.protocol.ObsTimer
+import dev.ryly.deck.ui.common.obsName
+import org.jetbrains.compose.resources.DrawableResource
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -214,7 +218,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             OutlinedTextField(
                                 value = w.label,
                                 onValueChange = { set(w.copy(label = it.take(24))) },
-                                placeholder = { Text(if (w.type.ha) "From Home Assistant" else if (w.type.web) "From the endpoint" else w.type.title) },
+                                placeholder = { Text(if (w.type.ha) "From Home Assistant" else if (w.type.web) "From the endpoint" else obsName(w) ?: w.type.title) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(20.dp),
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -386,6 +390,43 @@ private fun RemoteFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
                 )
                 SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
             }
+        }
+        else -> if (w.type.obs && conn != null) ObsFields(conn.obs, w, set)
+    }
+}
+
+/** What an OBS widget acts on, from its desktop's OBS. */
+@Composable
+private fun ObsFields(obs: ObsState, w: Widget, set: (Widget) -> Unit) {
+    val scene = w.opt("scene")
+    @Composable
+    fun Pick(title: String, icon: DrawableResource, options: List<String>, current: String?, onPick: (String) -> Unit) = Field(title) {
+        Column {
+            // Keep a choice that OBS doesn't have (right now) visible.
+            (if (current != null && current !in options) listOf(current) + options else options).forEach { o ->
+                MenuItem(icon, o, selected = o == current) { onPick(o) }
+            }
+        }
+    }
+    if (!obs.connected) Text("OBS isn't connected", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    when (w.type) {
+        WidgetType.OBS_SCENE -> Pick("Scene", Res.drawable.ic_g_slideshow, obs.scenes.map { it.name }, scene) { set(w.withOpt("scene", it)) }
+        WidgetType.OBS_SOURCE -> {
+            Pick("Scene", Res.drawable.ic_g_slideshow, obs.scenes.map { it.name }, scene) { n ->
+                set(w.withOpt("scene", n).withOpt("source", w.opt("source")?.takeIf { obs.source(n, it) != null }))
+            }
+            if (scene != null) {
+                Pick("Source", Res.drawable.ic_g_layers, obs.scenes.find { it.name == scene }?.sources?.map { it.name }.orEmpty(), w.opt("source")) {
+                    set(w.withOpt("source", it))
+                }
+            }
+        }
+        WidgetType.OBS_VOLUME -> {
+            Pick("Input", Res.drawable.ic_g_graphic_eq, obs.inputs.map { it.name }, w.opt("input")) { set(w.withOpt("input", it)) }
+            SwitchLine("Levels", w.opt("meter") == "1") { set(w.withOpt("meter", if (it) "1" else null)) }
+        }
+        WidgetType.OBS_TIMER -> Field("Shows") {
+            Choice(ObsTimer.entries.map { it to it.title }, ObsTimer.of(w.opt("of"))) { set(w.withOpt("of", it.key)) }
         }
         else -> {}
     }

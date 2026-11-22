@@ -55,6 +55,13 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
     override fun live(w: Widget): WidgetLive = when {
         w.type.web -> webLive(w, vm.web.views[w.id], online = vm.web.offline[w.id] != true, failedAt = vm.web.failed[w.id])
         w.type == WidgetType.PICTURE -> WidgetLive(image = vm.web.pictures[w.id])
+        w.type.obs -> {
+            val conn = vm.link.pc(w.src)
+            dev.ryly.deck.ui.common.obsLive(
+                w, conn?.obs, { name -> conn?.obsLevels?.get(name) },
+                online = conn?.status == LinkStatus.ONLINE, failedAt = vm.link.failed[w.id],
+            )
+        }
         else -> deviceLive(w)
     }
 
@@ -136,13 +143,13 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             WidgetAction.ClearFailed -> { vm.link.failed.remove(w.id); vm.web.failed.remove(w.id) }
             // Web widgets: a tap that isn't set up yet opens the widget's editor.
             // A tap on a widget with nothing to do yet (no endpoint or entity) opens its settings.
-            else -> if (w.type.web) { if (!vm.web.act(w, a) && (a == WidgetAction.Press || (a == WidgetAction.Toggle && w.type.ha))) editWidget(w) } else deviceAct(w, a)
+            else -> if (w.type.obs) obsAct(w, a) else if (w.type.web) { if (!vm.web.act(w, a) && (a == WidgetAction.Press || (a == WidgetAction.Toggle && w.type.ha))) editWidget(w) } else deviceAct(w, a)
         }
     }
 
     private fun deviceAct(w: Widget, a: WidgetAction) {
         when (a) {
-            WidgetAction.Edit, WidgetAction.ClearFailed -> {}
+            WidgetAction.Edit, WidgetAction.ClearFailed, WidgetAction.IconTap -> {}
             is WidgetAction.Level -> when (w.type) {
                 WidgetType.BRIGHTNESS -> vm.setDeckBrightness(a.value)
                 WidgetType.VOLUME -> vm.device.setVolume(a.value)
@@ -215,6 +222,29 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
                     w.opt("mode") == "text" -> w.opt("text")?.let { vm.link.invoke(w.src, w.id, Actions.TEXT, mapOf("text" to it)) } ?: editWidget(w)
                     keys != null -> vm.link.invoke(w.src, w.id, Actions.KEYS, mapOf("keys" to keys))
                     else -> editWidget(w)
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun obsAct(w: Widget, a: WidgetAction) {
+        fun inv(action: String, vararg params: Pair<String, String?>) {
+            if (params.any { it.second == null }) return editWidget(w) // not set up yet
+            vm.link.invoke(w.src, w.id, action, params.associate { it.first to it.second!! })
+        }
+        when (w.type) {
+            WidgetType.OBS_SCENE -> if (a == WidgetAction.Toggle) inv(Actions.OBS_SCENE, "scene" to w.opt("scene"))
+            WidgetType.OBS_SOURCE -> if (a == WidgetAction.Toggle) inv(Actions.OBS_SOURCE, "scene" to w.opt("scene"), "source" to w.opt("source"))
+            WidgetType.OBS_STREAM -> if (a == WidgetAction.Toggle) inv(Actions.OBS_STREAM)
+            WidgetType.OBS_RECORD -> if (a == WidgetAction.Toggle) inv(Actions.OBS_RECORD)
+            WidgetType.OBS_VCAM -> if (a == WidgetAction.Toggle) inv(Actions.OBS_VCAM)
+            WidgetType.OBS_VOLUME -> {
+                val input = w.opt("input") ?: return editWidget(w)
+                when (a) {
+                    is WidgetAction.Level -> vm.link.obsVolume(w.src, w.id, input, a.value)
+                    WidgetAction.IconTap -> inv(Actions.OBS_MUTE, "input" to input)
+                    else -> {}
                 }
             }
             else -> {}

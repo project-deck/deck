@@ -168,6 +168,47 @@ fun SettingsScreen(hub: Hub) {
                 Row2(Res.drawable.ic_volume_up, "Audio", if (sink == null) "No output device found" else "Ready")
                 Row2(Res.drawable.ic_lan, "Port ${hub.config.port}", "Certificate ${hub.tls.fingerprint.take(16).chunked(4).joinToString(" ")}")
             }
+            ObsCard(hub)
+        }
+    }
+}
+
+/** OBS: on or off, and where it is (from OBS's own obs-websocket settings by default). */
+@Composable
+private fun ObsCard(hub: Hub) {
+    val cfg = hub.config.obs
+    val obs by hub.obs.state.collectAsState()
+    val problem by hub.obs.problem.collectAsState()
+    var host by remember { mutableStateOf(cfg.host) }
+    var port by remember { mutableStateOf(cfg.port.toString()) }
+    var password by remember { mutableStateOf(cfg.password) }
+    val status = when {
+        !cfg.enabled -> "Off"
+        obs.connected -> "Connected"
+        else -> problem ?: "Connecting"
+    }
+    Card {
+        Row2(
+            Res.drawable.ic_g_videocam, "OBS", status,
+            iconBg = if (cfg.enabled && !obs.connected && problem != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+        ) { androidx.compose.material3.Switch(cfg.enabled, { hub.setObs(cfg.copy(enabled = it)) }) }
+        if (cfg.enabled) {
+            SwitchLine("Settings from OBS", cfg.auto) { hub.setObs(cfg.copy(auto = it)) }
+            if (!cfg.auto) {
+                val changed = host != cfg.host || port != cfg.port.toString() || password != cfg.password
+                val portOk = port.toIntOrNull()?.let { it in 1..65535 } == true
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(host, { host = it.trim().take(253) }, Modifier.weight(2f), singleLine = true, label = { Text("Host") }, shape = RoundedCornerShape(20.dp))
+                    OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, Modifier.weight(1f), singleLine = true, isError = !portOk, label = { Text("Port") }, shape = RoundedCornerShape(20.dp))
+                }
+                OutlinedTextField(
+                    password, { password = it.take(128) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Password") }, shape = RoundedCornerShape(20.dp),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    trailingIcon = if (changed && portOk && host.isNotBlank()) {
+                        { IconAction(Res.drawable.ic_check, "Save") { hub.setObs(cfg.copy(host = host, port = port.toInt(), password = password)) } }
+                    } else null,
+                )
+            }
         }
     }
 }

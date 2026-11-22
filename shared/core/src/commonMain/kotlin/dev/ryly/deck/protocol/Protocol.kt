@@ -205,6 +205,17 @@ sealed interface PcMsg {
     /** Asks for Home Assistant's entities; the deck answers with [DeckMsg.HaEntities]. */
     @Serializable @SerialName("ha.list")
     data object HaListEntities : PcMsg
+
+    /** This desktop's OBS (see Obs.kt), sent on connect and on change. */
+    @Serializable @SerialName("obs")
+    data class Obs(val state: ObsState = ObsState()) : PcMsg
+
+    /**
+     * Audio levels of OBS inputs that a Mixer widget shows a meter for, about 20 times a second
+     * while they change: input name -> [level, peak, peak hold] as fader positions (0..1).
+     */
+    @Serializable @SerialName("obs.levels")
+    data class ObsLevels(val levels: Map<String, List<Float>> = emptyMap()) : PcMsg
 }
 
 @Serializable
@@ -377,6 +388,18 @@ object Actions {
     const val MEDIA_PREVIOUS = "media.previous"
     /** event VALUE with value 0..1. */
     const val MEDIA_SEEK = "media.seek"
+    /** OBS (obs-websocket). params: scene. */
+    const val OBS_SCENE = "obs.scene"
+    /** params: scene, source; PRESS toggles its visibility. */
+    const val OBS_SOURCE = "obs.source"
+    /** params: input; event VALUE with a fader position 0..1 (see obsFaderToDb). */
+    const val OBS_VOLUME = "obs.volume"
+    /** params: input; PRESS toggles mute. */
+    const val OBS_MUTE = "obs.mute"
+    /** PRESS starts or stops. */
+    const val OBS_STREAM = "obs.stream"
+    const val OBS_RECORD = "obs.record"
+    const val OBS_VCAM = "obs.vcam"
 }
 
 object StateKeys {

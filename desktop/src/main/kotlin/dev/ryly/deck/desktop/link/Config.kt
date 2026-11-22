@@ -27,6 +27,8 @@ data class DesktopConfig(
     val allowCommands: Boolean = true,
     /** Keep `adb reverse` set up for decks plugged in over USB. */
     val adbReverse: Boolean = true,
+    /** OBS Studio (obs-websocket), for OBS widgets. */
+    val obs: ObsConfig = ObsConfig(),
 )
 
 private fun defaultName(): String =

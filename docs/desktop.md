@@ -2,7 +2,7 @@
 
 `desktop/` is **Deck for desktop**: a Compose Multiplatform app that runs on the PC and does two things:
 
-1. **Runs PC actions** for deck widgets: output volume and mute, mic volume and mute, shell commands, shortcuts (tapped or held down), and typing text.
+1. **Runs PC actions** for deck widgets: output volume and mute, mic volume and mute, shell commands, shortcuts (tapped or held down), typing text, media playback, and OBS Studio.
 2. **Edits the deck remotely.** It shows the deck's pages as the deck draws them. You can add, move, resize, restyle and remove widgets, manage pages, page colors and grid size, and undo or redo.
 3. **Sets up web widgets, pictures, plugins and Home Assistant** (they run on the deck): endpoints, actions, headers, plugin options, secrets, image uploads, HA entities and service calls. See [widgets.md](widgets.md).
 
@@ -71,6 +71,7 @@ All in [`shared/core/.../protocol/Protocol.kt`](../shared/core/src/commonMain/ko
 |---|---|
 | `hello` (device id, name, token or pairing nonce) | `pair.pending` (nonce, desktop id, name), `pair.ok` (token), `denied` |
 | `info` (DeckInfo), `live` (DeckLive) | `welcome` (desktop id, name, OS, commands) |
+| | `obs` (the whole OBS state, on connect and on change), `obs.levels` (meters) |
 | `layout` (pages, widgets, Recently removed, Home look, current page, undo/redo) | `edit` (place, add, update, remove, page add/remove/move/look/show, grid, undo, redo) |
 | `invoke` (action, params, press / release / value) | `state` (key, value, on), `result` (failed actions flash the widget), `commands` |
 | `cmd.save`, `cmd.delete` | |
@@ -83,7 +84,7 @@ All in [`shared/core/.../protocol/Protocol.kt`](../shared/core/src/commonMain/ko
 
 `Add` also takes an optional size (`w`, `h`), for plugin widgets. The deck sends `web`, `image`, `plugins`, `secrets` and `ha` when a desktop connects and whenever they change. Older builds skip message types they don't know.
 
-Actions: `audio.volume` / `audio.mute` (`dev` = sink or source), `command.run` (`id`), `keys.combo` (`keys` such as `ctrl+shift+m`; `hold=1` sends press and release separately), `keys.text` (`text`). Key names are listed in `KeyNames`.
+Actions: `audio.volume` / `audio.mute` (`dev` = sink or source), `command.run` (`id`), `keys.combo` (`keys` such as `ctrl+shift+m`; `hold=1` sends press and release separately), `keys.text` (`text`), `media.*`, and `obs.scene` (`scene`), `obs.source` (`scene`, `source`), `obs.volume` (`input`, value = fader position), `obs.mute` (`input`), `obs.stream`, `obs.record`, `obs.vcam`. Key names are listed in `KeyNames`.
 
 ## Deck widgets
 
@@ -94,19 +95,29 @@ Actions: `audio.volume` / `audio.mute` (`dev` = sink or source), `command.run` (
 | `PC_COMMAND` | Button | Runs a stored command with `sh -c`. Label defaults to the command's name |
 | `PC_KEYS` | Button | Shortcut (tap, or "Hold while pressed": down on touch, up on release) or text |
 
-They dim while their desktop is offline. In the editor, shortcuts are recorded by pressing them. On the deck they're typed as `ctrl+shift+m`, which is clumsy with a gamepad; a gamepad-friendly key picker is still to do. A held key is released if the deck disconnects mid-hold. A hold widget doesn't open edit mode on long press, so long-press the deck somewhere else.
+| `OBS_SCENE` | Toggle | Switches OBS's program scene (`opts["scene"]`); on = it's the program scene. Labeled with the scene's name |
+| `OBS_SOURCE` | Toggle | Shows or hides a source in a scene (`scene`, `source`, by name; the first if a scene has it twice) |
+| `OBS_VOLUME` | Slider | An audio input's volume (`input`) on OBS's own fader curve, value in dB. Tapping the icon toggles mute (a muted input keeps its level, drawn faint). `meter` = "1" adds a thin level meter: level, peak and a 1.5 s peak hold (red when clipping) |
+| `OBS_STREAM`, `OBS_RECORD` | Toggle | Start or stop; while running, the duration shows under the icon (a paused recording shows a pause icon) |
+| `OBS_TIMER` | Text | Streaming or recording duration: `of` = auto (streaming, else recording), `record` or `stream` |
+| `OBS_VCAM` | Toggle | Virtual camera |
+
+They dim while their desktop is offline (OBS widgets also while OBS is). In the editor, shortcuts are recorded by pressing them. On the deck they're typed as `ctrl+shift+m`, which is clumsy with a gamepad; a gamepad-friendly key picker is still to do. A held key is released if the deck disconnects mid-hold. A hold widget doesn't open edit mode on long press, so long-press the deck somewhere else.
 
 ## Linux backends (`desktop/.../sys/`)
 
 - **Audio:** `pactl` (PipeWire's pulse server). It reads `@DEFAULT_SINK@` / `@DEFAULT_SOURCE@` and watches `pactl subscribe`. Writes are coalesced: one pactl runs at a time and the latest value wins.
 - **Keystrokes:** a uinput virtual keyboard (`Deck virtual keyboard`) through JNA. It works on Wayland, X11 and in games. It needs write access to `/dev/uinput`: here that comes from the `input` group, elsewhere from a udev rule (`KERNEL=="uinput", GROUP="input", MODE="0660"`). Text uses a US layout map. Anything else falls back to Ctrl+Shift+U Unicode entry (works in GTK and IBus apps, not everywhere). `printscreen` sends KEY_SYSRQ and `menu` sends KEY_COMPOSE, like real keys do.
 - **Commands:** `sh -c` with the user's environment. It waits 3 s for an exit code. Anything still running after that counts as started and isn't killed. Turn off **Allow commands** in Settings to block them all.
+- **OBS:** `link/Obs.kt`, an obs-websocket v5 client on the JDK's WebSocket. Settings → OBS: by default it reads port and password from the local OBS's own obs-websocket settings (`~/.config/obs-studio/plugin_config/obs-websocket/config.json`, or the Flatpak's), so there's nothing to set up; or set host, port and password (stored in `config.json`; they never go to decks). It retries every 3 s while OBS isn't running. It keeps the state from OBS's events and sends it whole (at most 20 times a second); durations are sent as elapsed time and tick on each side's own clock. Meter events (20 a second) are only subscribed to while some deck has a Mixer widget with levels on, and only those inputs' levels are sent (not at all while they're silent). Scenes and sources are in OBS's order (top first); inputs are those GetInputVolume works for.
 - **USB:** `adb reverse` for USB-attached devices (not adb over Wi-Fi), checked every 5 s, if `adb` is on PATH or in the Android SDK.
 - Everything that runs a host process goes through `HostExec`, which adds `flatpak-spawn --host` inside a Flatpak.
 
 ## Tested (Nov 21, 2026)
 
 On the RP5 and this PC (GNOME, Wayland): mDNS and USB discovery, pairing (confirmed by a temporary auto-accept hook), USB preference and reconnecting, remote edits (pages, add, update, show), live volume/mute both ways, mic mute, a shortcut and hold-to-press via uinput (F24, read back), a command. The editor's drag, drag from Add widget, edge page flip, resize, selection and search were checked offscreen with scripted input.
+
+OBS (Nov 22, 2026, OBS 32.2.2, read-only apart from a mute toggled and restored): auto-detected password, scene/source/vcam/stream/record state, input volumes in dB matching OBS, icon tap toggling mute, meters (drawing checked with fake levels: OBS reported no audio), durations ticking (with a faked recording), the deck sidebar and desktop inspector lists, and the editor preview. **Not tested:** switching scenes, toggling sources, dragging a volume, starting or stopping streaming, recording or the virtual camera (all on the user's live OBS), real audio levels, pause/resume, manual host/password, the Flatpak OBS.
 
 **Not yet tested:** real mouse use of the editor and the inspector, Move page, typing text and the Unicode fallback, the tray menu clicked in the shell (its D-Bus calls are tested), Open and Settings folder, clicking the pairing dialog, multiple decks or desktops, `desktop-install`.
 
@@ -131,6 +142,8 @@ Flatpak is the right single format for Linux: one build runs on every distro, an
 
 ```
 shared/core/.../protocol/Protocol.kt   messages, DTOs, action ids, key names, pairing code (Mapping.kt: model <-> DTO)
+shared/core/.../protocol/Obs.kt        OBS state, OBS's fader curve (position <-> dB)
+shared/ui/.../ui/common/ObsWidgets.kt  what OBS widgets show (both apps)
 shared/core/.../data/Model.kt          the deck model and layout rules
 shared/ui/.../ui/common/               theme, widget drawing, grid, icons/font (see launcher.md's code map)
 desktop/src/main/kotlin/dev/ryly/deck/desktop/
@@ -140,6 +153,7 @@ desktop/src/main/kotlin/dev/ryly/deck/desktop/
   link/Tls.kt        self-signed identity (tls.p12)
   link/Mdns.kt       JmDNS advertising on LAN IPv4 addresses
   link/AdbReverse.kt adb reverse for USB-attached decks
+  link/Obs.kt        OBS (obs-websocket v5): state, meters, actions
   sys/               Backends.kt interfaces; PulseAudio, UinputKeyboard + KeyMap, HostExec, Platform
   ui/Editor.kt       EditorState, deck canvas (pager, drag/carry, resize, page flips), page bar, PreviewEnv
   ui/Panels.kt       Add widget, page settings, widget inspector, key recorder, glyph picker, command dialog
@@ -157,6 +171,6 @@ app/src/main/java/dev/ryly/deck/link/
 
 - A gamepad key picker on the deck. Desktop Choice controls should use the same connected ToggleButton groups as the deck. The editor should have multi-select and copy/paste between pages.
 - Windows backends (WASAPI, `SendInput`) and macOS (CoreAudio, `CGEvent`). Package with Conveyor or jpackage.
-- MPRIS media widget, OBS WebSocket, per-app volume, pages that follow the focused app.
+- Per-app volume, pages that follow the focused app. OBS: a confirm step for Stream (it starts a public broadcast), studio mode (preview vs program), the input's name on Mixer sliders, and controller A on a Mixer slider to mute.
 - Web widgets ([widgets.md](widgets.md)): icons downloaded on demand, HA entity search outside Add widget (an entity picker in the inspector), SVG pictures, and a deck-side way to edit endpoints.
 - The RP5's gamepad buttons as PC shortcuts. The deck already reserves them (`isPadKey`).

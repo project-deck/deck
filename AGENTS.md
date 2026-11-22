@@ -18,6 +18,7 @@ Device and firmware facts: [docs/device.md](docs/device.md). Read the relevant d
 - **The deck is the user's live setup.** Back up `/data/data/dev.ryly.deck/shared_prefs/deck.xml` before anything that could change the layout, and diff against it afterwards. Keep on-device tests read-only where possible.
 - **The desktop runs in the user's live GNOME session.** Never send real keystrokes, text or mouse input (F24 only, read back from the uinput event device). Restore any audio volume/mute you change.
 - **Web widgets (and Home Assistant) run on the deck** and are set up from the desktop. Testing HA widgets changes real devices in the user's home: keep it brief and put things back. Secrets stay in the deck's secret store and are only expanded in what the user configured, never in what an endpoint sends; don't put them in the layout or send their values to desktops.
+- **OBS is the user's live OBS.** Read its state freely, but never start or stop streaming, recording or the virtual camera, and ask before switching scenes or changing sources. Put back any mute or volume you change.
 - Don't flash partitions without approval. Don't delete `/data/local/tmp/kimg/boot_b.img` (stock boot backup).
 - Charger controls: record the original values, restore them, and leave the limiter as you found it.
 - Root calls (`sys/Root.kt`) are best effort: never crash or block when `su` is denied.

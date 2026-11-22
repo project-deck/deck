@@ -50,7 +50,7 @@ compose.desktop {
             packageName = "Deck"
             packageVersion = "0.1.0"
             description = "Desktop companion for the Deck macro pad"
-            modules("java.naming", "jdk.unsupported", "java.management", "jdk.security.auth")
+            modules("java.naming", "jdk.unsupported", "java.management", "jdk.security.auth", "java.net.http")
         }
     }
 }

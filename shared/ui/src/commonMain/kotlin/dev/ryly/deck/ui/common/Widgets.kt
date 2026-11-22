@@ -107,6 +107,12 @@ data class WidgetLive(
     val view: dev.ryly.deck.web.ViewState? = null,
     /** Pictures: the image, once loaded. */
     val image: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** Replaces the type's default icon (a custom glyph still wins), e.g. a mic input's icon. */
+    val icon: DrawableResource? = null,
+    /** Toggles: shown under the icon whatever the label setting, e.g. a running duration. */
+    val caption: String? = null,
+    /** Sliders: an audio meter, read while drawing ([level, peak, hold] as 0..1 positions). */
+    val meter: (() -> List<Float>?)? = null,
 )
 
 enum class MediaKey { PREVIOUS, PLAY_PAUSE, NEXT }
@@ -116,6 +122,8 @@ sealed interface WidgetAction {
     data object Press : WidgetAction
     data object Toggle : WidgetAction
     data class Level(val value: Float) : WidgetAction
+    /** Sliders: the icon was tapped (OBS mixer: mute). */
+    data object IconTap : WidgetAction
     /** Hold-to-press widgets: finger down / up. */
     data class Hold(val down: Boolean) : WidgetAction
     data class Media(val key: MediaKey) : WidgetAction
@@ -181,11 +189,14 @@ private fun toggleIcons(t: WidgetType): Pair<DrawableResource, DrawableResource>
     WidgetType.PC_MUTE -> Res.drawable.ic_volume_off to Res.drawable.ic_volume_up
     WidgetType.PC_MIC_MUTE -> Res.drawable.ic_g_mic_off to Res.drawable.ic_g_mic
     WidgetType.PLAY_PAUSE, WidgetType.PC_PLAY_PAUSE -> Res.drawable.ic_pause to Res.drawable.ic_play_arrow
+    WidgetType.OBS_SOURCE -> Res.drawable.ic_visibility to Res.drawable.ic_visibility_off
+    WidgetType.OBS_VCAM -> Res.drawable.ic_g_videocam to Res.drawable.ic_g_videocam_off
     else -> t.iconRes to t.iconRes
 }
 
 private fun sliderIcon(w: Widget, live: WidgetLive): DrawableResource {
     w.glyph?.let { return it }
+    live.icon?.let { return it }
     val off = live.muted || live.level <= 0f
     return when (w.type) {
         WidgetType.VOLUME, WidgetType.PC_VOLUME -> if (off) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up
@@ -230,22 +241,33 @@ fun WidgetContent(env: WidgetEnv, widget: Widget, enabled: Boolean) {
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
         when (w.type.kind) {
             Kind.SLIDER -> BigSlider(
-                live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live), colors, Modifier.fillMaxSize(),
+                live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live),
+                // A muted OBS input keeps its level, faintly.
+                if (live.muted && w.type == WidgetType.OBS_VOLUME) colors.copy(fill = colors.fill.copy(alpha = 0.3f), onFill = c.onSurface) else colors,
+                Modifier.fillMaxSize(),
                 vertical = !w.type.horizontal(w.w, w.h),
                 enabled = active, corner = 32.dp, showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
                 commitOnRelease = w.type.isHorizontalSlider,
                 absolute = if (w.absoluteValue && w.type.hasAbsoluteFormat) live.absolute else null,
                 format = live.format,
+                onIconTap = if (w.type == WidgetType.OBS_VOLUME) { { env.act(w, WidgetAction.IconTap) } } else null,
+                meter = live.meter,
             )
             Kind.TOGGLE -> {
                 val (onIcon, offIcon) = toggleIcons(w.type)
-                ToggleWidget(w, colors, live.on, onIcon, offIcon, active, edit) { env.act(w, WidgetAction.Toggle) }
+                var shown = if (live.label != null) w.copy(label = w.label.ifBlank { live.label }) else w
+                if (live.caption != null) shown = shown.copy(label = live.caption, showLabel = true)
+                ToggleWidget(shown, colors, live.on, live.icon ?: onIcon, live.icon ?: offIcon, active, edit) { env.act(w, WidgetAction.Toggle) }
             }
             Kind.MEDIA -> MediaWidget(env, live, w, colors, active)
             Kind.PROGRESS -> ProgressWidget(env, live, w, colors, active, edit)
             Kind.PICTURE -> PictureWidget(live, w)
             Kind.DISPLAY -> if (w.type == WidgetType.CLOCK) ClockWidget(live, w, colors) else BatteryWidget(live, w, colors)
-            Kind.LABEL -> if (w.type == WidgetType.TEXT || w.type == WidgetType.WEB_TEXT || w.type == WidgetType.HA_VALUE) TextWidget(w, colors) else IconWidget(w, colors)
+            Kind.LABEL -> when (w.type) {
+                WidgetType.TEXT, WidgetType.WEB_TEXT, WidgetType.HA_VALUE -> TextWidget(w, colors)
+                WidgetType.OBS_TIMER -> TextWidget(w.copy(label = live.label.orEmpty()), colors, live.icon)
+                else -> IconWidget(w, colors)
+            }
             Kind.BUTTON -> when (w.type) {
                 WidgetType.POWER -> PowerWidget(env, w, colors, active, edit)
                 WidgetType.APP -> AppWidget(env, live, w, colors, active, edit)
@@ -330,7 +352,7 @@ fun toneColors(w: Widget, base: AccentColors): AccentColors = if (!w.type.toned)
 
 /** Text options: "align" = "center" (default start), "size" = "s" / "l" (default medium). */
 @Composable
-private fun TextWidget(w: Widget, colors: AccentColors) {
+private fun TextWidget(w: Widget, colors: AccentColors, icon: DrawableResource? = null) {
     val center = w.opt("align") == "center"
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container)) {
         BoxWithConstraints(
@@ -346,7 +368,7 @@ private fun TextWidget(w: Widget, colors: AccentColors) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Web text shows an icon only when it has one (its own or the endpoint's).
                 if (w.showIcon && (w.type != WidgetType.WEB_TEXT || w.glyph != null)) {
-                    Ico(w.iconOr(w.type.iconRes), tint = colors.onContainer, size = with(d) { actual.toDp() } * 1.15f)
+                    Ico(w.iconOr(icon ?: w.type.iconRes), tint = colors.onContainer, size = with(d) { actual.toDp() } * 1.15f)
                     Spacer(Modifier.width(with(d) { actual.toDp() } * 0.4f))
                 }
                 BasicText(

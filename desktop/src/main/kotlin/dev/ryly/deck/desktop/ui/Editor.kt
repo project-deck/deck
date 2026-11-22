@@ -418,11 +418,15 @@ private fun rememberPreviewEnv(hub: Hub, deck: DeckConn, info: DeckInfo): Widget
     val sink by hub.audio.sink.collectAsState()
     val source by hub.audio.source.collectAsState()
     val media by hub.media.state.collectAsState()
+    val obs by hub.obs.state.collectAsState()
+    // Read only while drawing meters, so levels don't recompose the editor.
+    val obsLevels = hub.obs.levels.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     return PreviewEnv(
         hub.config.pcId, deck.live ?: DeckLive(), sink?.let { it.volume to it.muted }, source?.let { it.volume to it.muted },
         media, hub.config.commands.associate { it.id to it.name }, info.clock24, now, deck.web, deck.images,
+        obs, obsLevels,
     )
 }
 
@@ -441,6 +445,8 @@ private class PreviewEnv(
     val now: Long,
     val web: dev.ryly.deck.protocol.DeckMsg.Web,
     val images: Map<Long, String>,
+    val obs: dev.ryly.deck.protocol.ObsState,
+    val obsLevels: androidx.compose.runtime.State<Map<String, List<Float>>>,
 ) : WidgetEnv {
     override val editing = false
 
@@ -448,6 +454,8 @@ private class PreviewEnv(
     override fun live(w: Widget): WidgetLive {
         val mine = w.src == pcId
         if (w.type.web) return dev.ryly.deck.ui.common.webLive(w, web.states[w.id], online = w.id !in web.offline)
+        // This desktop's OBS (another desktop's widgets show as idle).
+        if (w.type.obs) return dev.ryly.deck.ui.common.obsLive(w, if (mine) obs else null, { obsLevels.value[it] }, online = true, failedAt = null)
         return when (w.type) {
             WidgetType.PICTURE -> {
                 val data = images[w.id]
