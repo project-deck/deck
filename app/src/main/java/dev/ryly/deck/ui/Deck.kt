@@ -400,7 +400,7 @@ fun DeckScreen(vm: MainViewModel) {
             ) {
                 val motion = MaterialTheme.motionScheme
                 AnimatedVisibility(!vm.editing, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
-                    EmptyState("The deck is empty") { vm.goHome() }
+                    EmptyState("This is the deck — it's empty right now", "Swipe down three times to return home")
                 }
             }
         } else {
@@ -797,7 +797,12 @@ private fun DeckPage(
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(motion.defaultEffectsSpec()),
             exit = fadeOut(motion.fastEffectsSpec()),
-        ) { EmptyState("This page is empty") { vm.goHome() } }
+        ) {
+            EmptyState(
+                if (vm.layout.pages <= 1) "This is the deck — it's empty right now" else "This page is empty",
+                "Swipe down three times to return home",
+            )
+        }
 
         Box(Modifier.offset { grid.origin.round() }.size(spanDp(grid.cols), spanDp(grid.rows))) {
             // Empty cells while editing: tap one to add a widget there.

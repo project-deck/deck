@@ -253,9 +253,143 @@ data class DeckLayout(
      */
     fun place(moved: Widget): Plan? {
         if (!moved.inGrid() || !moved.sizeOk()) return null
+        rearrange(moved)?.let { return Plan(it, emptyList()) }
         push(moved)?.let { return Plan(it, emptyList()) }
         swap(moved)?.let { return Plan(it, emptyList()) }
         return squeeze(moved)
+    }
+
+    /**
+     * Finds a minimum-displacement full-size rearrangement on [moved]'s page using bounded A*
+     * over conflicting widgets. Handles cascading pushes and swaps (e.g. a 1x1 swapping with a
+     * 1x2 and its neighbor) without shrinking or teleporting unrelated widgets.
+     */
+    private fun rearrange(moved: Widget): DeckLayout? {
+        if (cols * rows > 64) return null
+        val page = moved.page
+        val onPage = widgets.filter { it.page == page && it.id != moved.id }
+        val movedMask = rectMask(moved.x, moved.y, moved.w, moved.h)
+        val n = onPage.size
+        val origMasks = LongArray(n) { i -> rectMask(onPage[i].x, onPage[i].y, onPage[i].w, onPage[i].h) }
+        if ((0 until n).none { (origMasks[it] and movedMask) != 0L }) {
+            return rebuilt(listOf(moved), moved)
+        }
+
+        val origin = widgets.find { it.id == moved.id }
+        val originMask = if (origin != null && origin.page == page) rectMask(origin.x, origin.y, origin.w, origin.h) else 0L
+
+        class State(
+            val lockedWidgets: Long,
+            val lockedMask: Long,
+            val pos: IntArray, // y * cols + x for locked widgets; -1 if unmoved
+            val g: Int,
+            val f: Int,
+        )
+
+        // Binary min-heap ordered by f (tie-break by g).
+        val heap = ArrayList<State>(64)
+        fun pushHeap(s: State) {
+            heap.add(s)
+            var i = heap.size - 1
+            while (i > 0) {
+                val p = (i - 1) ushr 1
+                val cur = heap[i]
+                val par = heap[p]
+                if (cur.f < par.f || (cur.f == par.f && cur.g < par.g)) {
+                    heap[i] = par; heap[p] = cur; i = p
+                } else break
+            }
+        }
+        fun popHeap(): State {
+            val top = heap[0]
+            val last = heap.removeAt(heap.size - 1)
+            if (heap.isNotEmpty()) {
+                heap[0] = last
+                var i = 0
+                val sz = heap.size
+                while (true) {
+                    val l = (i shl 1) + 1
+                    if (l >= sz) break
+                    val r = l + 1
+                    val c = if (r < sz && (heap[r].f < heap[l].f || (heap[r].f == heap[l].f && heap[r].g < heap[l].g))) r else l
+                    if (heap[c].f < heap[i].f || (heap[c].f == heap[i].f && heap[c].g < heap[i].g)) {
+                        val tmp = heap[i]; heap[i] = heap[c]; heap[c] = tmp; i = c
+                    } else break
+                }
+            }
+            return top
+        }
+
+        fun countConflicts(lockedWidgets: Long, lockedMask: Long): Int {
+            var c = 0
+            for (i in 0 until n) {
+                if ((lockedWidgets and (1L shl i)) == 0L && (lockedMask and origMasks[i]) != 0L) c++
+            }
+            return c
+        }
+
+        val initConflicts = countConflicts(0L, movedMask)
+        pushHeap(State(0L, movedMask, IntArray(n) { -1 }, 0, initConflicts * 12))
+        val bestG = HashMap<Pair<Long, Long>, Int>(128)
+        bestG[0L to movedMask] = 0
+
+        var expanded = 0
+        val maxStates = 500
+        while (heap.isNotEmpty() && expanded < maxStates) {
+            val cur = popHeap()
+            val key = cur.lockedWidgets to cur.lockedMask
+            if ((bestG[key] ?: Int.MAX_VALUE) < cur.g) continue
+            expanded++
+
+            // Pick the largest conflicting unlocked widget to place next.
+            var pick = -1
+            var pickArea = -1
+            for (i in 0 until n) {
+                if ((cur.lockedWidgets and (1L shl i)) == 0L && (cur.lockedMask and origMasks[i]) != 0L) {
+                    val area = onPage[i].w * onPage[i].h
+                    if (area > pickArea) { pick = i; pickArea = area }
+                }
+            }
+            if (pick == -1) {
+                val placed = buildList(n + 1) {
+                    add(moved)
+                    for (i in 0 until n) {
+                        val p = cur.pos[i]
+                        if (p >= 0) add(onPage[i].copy(x = p % cols, y = p / cols))
+                    }
+                }
+                return rebuilt(placed, moved)
+            }
+
+            val o = onPage[pick]
+            val nextLockedWidgets = cur.lockedWidgets or (1L shl pick)
+            for (y in 0..rows - o.h) {
+                for (x in 0..cols - o.w) {
+                    val candMask = rectMask(x, y, o.w, o.h)
+                    if ((cur.lockedMask and candMask) != 0L) continue
+                    val d2 = dist2(x - o.x, y - o.y)
+                    val originOverlap = (candMask and originMask).countOneBits().coerceAtMost(4)
+                    val stepCost = d2 * 16 - originOverlap
+                    val ng = cur.g + stepCost
+                    val nextLockedMask = cur.lockedMask or candMask
+                    val nKey = nextLockedWidgets to nextLockedMask
+                    if (ng >= (bestG[nKey] ?: Int.MAX_VALUE)) continue
+                    bestG[nKey] = ng
+                    val nPos = cur.pos.copyOf()
+                    nPos[pick] = y * cols + x
+                    val nf = ng + countConflicts(nextLockedWidgets, nextLockedMask) * 12
+                    pushHeap(State(nextLockedWidgets, nextLockedMask, nPos, ng, nf))
+                }
+            }
+        }
+        return null
+    }
+
+    private fun rectMask(x: Int, y: Int, w: Int, h: Int): Long {
+        val rowBits = if (w == 64) -1L else (1L shl w) - 1L
+        var m = 0L
+        for (ry in y until y + h) m = m or (rowBits shl (ry * cols + x))
+        return m
     }
 
     /** Pushes covered widgets to the nearest free cells on their page, at full size. */

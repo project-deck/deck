@@ -98,23 +98,37 @@ data class DeckGrid(val cols: Int, val rows: Int, val cell: Int, val gap: Int, v
     }
 }
 
-/** "The deck is empty" / "This page is empty", with a way home. */
+/** Empty deck or page prompt, with an optional hint line. */
 @Composable
-fun EmptyState(title: String, onHome: (() -> Unit)?) {
+fun EmptyState(title: String, hint: String? = null) {
     val c = MaterialTheme.colorScheme
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Ico(Res.drawable.ic_widgets, tint = c.onSurfaceVariant, size = 56.dp)
+        androidx.compose.foundation.Canvas(Modifier.size(56.dp)) {
+            val stroke = 4.dp.toPx()
+            val eyeR = 3.2.dp.toPx()
+            val eyeY = size.height * 0.36f
+            drawCircle(c.onSurfaceVariant, eyeR, androidx.compose.ui.geometry.Offset(size.width * 0.34f, eyeY))
+            drawCircle(c.onSurfaceVariant, eyeR, androidx.compose.ui.geometry.Offset(size.width * 0.66f, eyeY))
+            drawArc(
+                color = c.onSurfaceVariant,
+                startAngle = 20f,
+                sweepAngle = 140f,
+                useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.24f, size.height * 0.34f),
+                size = androidx.compose.ui.geometry.Size(size.width * 0.52f, size.height * 0.42f),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = stroke,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                ),
+            )
+        }
         Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.headlineSmall, color = c.onSurface)
         Spacer(Modifier.height(6.dp))
         Text("Long press to add widgets", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
-        if (onHome != null) {
-            Spacer(Modifier.height(24.dp))
-            FilledTonalButton(onHome, ButtonDefaults.shapes()) {
-                Ico(Res.drawable.ic_home, size = 20.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("Home")
-            }
+        if (hint != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(hint, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
         }
     }
 }

@@ -635,7 +635,7 @@ private fun DeckScreen(env: WidgetEnv, info: DeckInfo, layout: DeckLayout, curre
             },
     ) {
         if (layout.pages == 0) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("The deck is empty", null) }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("The deck is empty") }
         } else {
             HorizontalPager(
                 state = pager,
@@ -673,7 +673,7 @@ private fun PageArea(
     val onPage = shown.widgets.filter { it.page == page && it.id != carriedId }
 
     if (onPage.isEmpty() && proposal?.page != page) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("This page is empty", null) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("This page is empty") }
     }
     // The empty cell new widgets go to, while Add widget is open.
     st.cell?.takeIf { st.side == Side.ADD && page == st.page && st.carry == null }?.let { (x, y) ->
