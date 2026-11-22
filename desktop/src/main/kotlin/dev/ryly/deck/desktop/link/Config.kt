@@ -29,6 +29,8 @@ data class DesktopConfig(
     val adbReverse: Boolean = true,
     /** OBS Studio (obs-websocket), for OBS widgets. */
     val obs: ObsConfig = ObsConfig(),
+    /** AI usage from a CLIProxyAPI hub, for AI usage widgets. */
+    val ai: AiConfig = AiConfig(),
 )
 
 private fun defaultName(): String =

@@ -67,6 +67,8 @@ class PcConn(pc: PairedPc) {
     var obs by mutableStateOf(ObsState()); internal set
     /** OBS meters: input -> [level, peak, hold]. Read while drawing only. */
     var obsLevels by mutableStateOf<Map<String, List<Float>>>(emptyMap()); internal set
+    /** AI usage the desktop reads from its CLIProxyAPI hub (empty while it's offline). */
+    var ai by mutableStateOf(dev.ryly.deck.protocol.AiState()); internal set
     internal var socket: WebSocket? = null
     internal var job: Job? = null
     internal val kick = Channel<Unit>(Channel.CONFLATED)
@@ -288,6 +290,7 @@ class DeckLink(
                 c.socket = null
                 c.obs = ObsState()
                 c.obsLevels = emptyMap()
+                c.ai = dev.ryly.deck.protocol.AiState()
                 if (connected) backoff = 1000L
                 // Wait, but wake early when discovery or the USB probe sees something new.
                 withTimeoutOrNull(backoff) { c.kick.receive() }
@@ -331,6 +334,7 @@ class DeckLink(
                         }
                         is PcMsg.Obs -> c.obs = m.state.received(System.currentTimeMillis())
                         is PcMsg.ObsLevels -> c.obsLevels = m.levels
+                        is PcMsg.Ai -> c.ai = m.state
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
                         is PcMsg.Edit -> onEdit(m.op)
                         is PcMsg.Denied -> { if (online || m.reason.startsWith("Unpaired")) unpairedRemotely(c); break }

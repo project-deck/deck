@@ -169,6 +169,7 @@ fun SettingsScreen(hub: Hub) {
                 Row2(Res.drawable.ic_lan, "Port ${hub.config.port}", "Certificate ${hub.tls.fingerprint.take(16).chunked(4).joinToString(" ")}")
             }
             ObsCard(hub)
+            AiCard(hub)
         }
     }
 }
@@ -206,6 +207,45 @@ private fun ObsCard(hub: Hub) {
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     trailingIcon = if (changed && portOk && host.isNotBlank()) {
                         { IconAction(Res.drawable.ic_check, "Save") { hub.setObs(cfg.copy(host = host, port = port.toInt(), password = password)) } }
+                    } else null,
+                )
+            }
+        }
+    }
+}
+
+/** AI usage: on or off, and which CLIProxyAPI hub (T3 Code's usage source by default). */
+@Composable
+private fun AiCard(hub: Hub) {
+    val cfg = hub.config.ai
+    val ai by hub.ai.state.collectAsState()
+    var url by remember { mutableStateOf(cfg.url) }
+    var key by remember { mutableStateOf(cfg.key) }
+    val failed = ai.error != null || ai.accounts.any { it.error != null }
+    val status = when {
+        !cfg.enabled -> "Off"
+        ai.error != null -> ai.error!!
+        !ai.configured -> "Reading"
+        else -> ai.accounts.joinToString { a -> dev.ryly.deck.protocol.aiProviderName(a.provider) + if (a.error != null) " (${a.error})" else "" }.ifEmpty { "No accounts" }
+    }
+    Card {
+        Row2(
+            Res.drawable.ic_g_auto_awesome, "AI usage", status,
+            iconBg = if (cfg.enabled && failed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+        ) {
+            if (cfg.enabled) IconAction(Res.drawable.ic_g_refresh, "Refresh") { hub.ai.refresh() }
+            androidx.compose.material3.Switch(cfg.enabled, { hub.setAi(cfg.copy(enabled = it)) })
+        }
+        if (cfg.enabled) {
+            SwitchLine("Hub from T3 Code", cfg.auto) { hub.setAi(cfg.copy(auto = it)) }
+            if (!cfg.auto) {
+                val changed = url != cfg.url || key != cfg.key
+                OutlinedTextField(url, { url = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("CLIProxyAPI address") }, shape = RoundedCornerShape(20.dp))
+                OutlinedTextField(
+                    key, { key = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Management key") }, shape = RoundedCornerShape(20.dp),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    trailingIcon = if (changed && url.isNotBlank() && key.isNotBlank()) {
+                        { IconAction(Res.drawable.ic_check, "Save") { hub.setAi(cfg.copy(url = url, key = key)) } }
                     } else null,
                 )
             }

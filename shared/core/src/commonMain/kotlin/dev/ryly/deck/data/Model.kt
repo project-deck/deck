@@ -106,6 +106,9 @@ enum class WidgetType(
     OBS_TIMER("ic_g_timer", "Duration", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, remote = true),
     OBS_VCAM("ic_g_videocam", "Virtual camera", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
 
+    /** AI subscription usage from a desktop's CLIProxyAPI hub (protocol/Ai.kt). opts: ai, win, acct, look. */
+    AI_USAGE("ic_g_auto_awesome", "AI usage", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, remote = true),
+
     /** An image (uploaded, picked on the deck, or a URL such as a camera snapshot). opts: src, fit, poll. */
     PICTURE("ic_g_image", "Picture", Kind.PICTURE, 1, 1, ANY, ANY, 2, 2),
 
@@ -124,6 +127,9 @@ enum class WidgetType(
     ;
 
     val obs get() = name.startsWith("OBS_")
+    val ai get() = this == AI_USAGE
+    /** Progress widgets that can be drawn as a graph of their value over time (opts "look" = "graph"). */
+    val hasGraph get() = this == AI_USAGE
     val isSlider get() = kind == Kind.SLIDER
     val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
     /** Sliders that run along their longer side (web sliders can be either way). */
@@ -182,7 +188,7 @@ fun newWidget(type: WidgetType, id: Long, page: Int) = Widget(
         else -> "primary"
     },
     // Web widgets show the endpoint's label when it sends one; scenes and sources their name.
-    showLabel = (type.web && type.kind != Kind.LABEL) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE,
+    showLabel = (type.web && type.kind != Kind.LABEL) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE || type == WidgetType.AI_USAGE,
     opts = if (type.kind == Kind.LABEL && !type.web) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
 )
 

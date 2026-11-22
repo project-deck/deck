@@ -146,7 +146,7 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
             singleLine = true, shape = CircleShape,
         )
         val parked = layout.pruned().parked.filter { shown(it.type, parkedName(it)) }
-        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote && !it.web }, "Web" to WEB_TYPES, hub.config.name to WidgetType.entries.filter { it.remote && !it.obs }, "OBS" to WidgetType.entries.filter { it.obs })
+        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote && !it.web }, "Web" to WEB_TYPES, hub.config.name to WidgetType.entries.filter { it.remote && !it.obs && !it.ai }, "OBS" to WidgetType.entries.filter { it.obs })
             .map { (title, types) -> title to types.filter { shown(it, it.title) } }
             .filter { it.second.isNotEmpty() }
         // Home Assistant is a source of its own, like a desktop: its widget types, or Connect.
@@ -193,6 +193,30 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
                             op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts))
                             st.cell = null
                         }
+                    }
+                }
+            }
+        }
+        // AI usage: one tile per limit the hub reports (or the plain widget until it has read some).
+        val ai by hub.ai.state.collectAsState()
+        val aiType = WidgetType.AI_USAGE
+        val aiItems = ai.accounts.flatMap { a -> a.windows.map { win -> win.title to mapOf("src" to hub.config.pcId, "ai" to a.provider, "win" to win.id) + (if (ai.accounts.count { it.provider == a.provider } > 1) mapOf("acct" to a.email.orEmpty()) else emptyMap()) } }
+            .ifEmpty { listOf(aiType.title to mapOf("src" to hub.config.pcId)) }
+            .filter { (title, _) -> shown(aiType, title) }
+        if (aiItems.isNotEmpty()) Column {
+            SectionHeader("AI usage")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                aiItems.forEachIndexed { i, (title, opts) ->
+                    ShapeTile(
+                        aiType.iconRes, title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer,
+                        Modifier.dragToDeck(st) {
+                            newWidget(aiType, NEW_ID, st.page).let { n -> n.copy(w = n.w.coerceAtMost(layout.maxW(aiType)), h = n.h.coerceAtMost(layout.maxH(aiType)), opts = n.opts + opts) } to Source.NEW
+                        },
+                    ) {
+                        val probe = Widget(0, aiType, st.page, 0, 0, aiType.defW, aiType.defH)
+                        val at = spot(aiType.defW, aiType.defH, probe)
+                        op(EditOp.Add(aiType.name, st.page, at?.first, at?.second, opts))
+                        st.cell = null
                     }
                 }
             }
@@ -314,7 +338,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             WidgetType.PC_COMMAND -> CommandField(hub, w, ::set)
             WidgetType.PC_KEYS -> KeysFields(w, ::set)
             WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
-            else -> if (t.obs) ObsFields(hub, w, ::set) else if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
+            else -> if (t.obs) ObsFields(hub, w, ::set) else if (t.ai) AiFields(hub, w, ::set) else if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
         }
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE) {
             Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
@@ -360,10 +384,20 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
                 if (w.showLabel) {
-                    val fallback = if (t == WidgetType.PC_COMMAND) hub.config.commands.find { it.id == w.opt("cmd") }?.name else null
+                    val fallback = when {
+                        t == WidgetType.PC_COMMAND -> hub.config.commands.find { it.id == w.opt("cmd") }?.name
+                        t.ai -> hub.ai.state.value.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
+                        else -> null
+                    }
                     LocalText(null, w.id, w.label, 24, placeholder = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
                 }
             }
+        }
+        if (t.ai) Field("Shows") {
+            Choice(listOf(true to "Left", false to "Used"), w.opt("show") != "used") { set(w.withOpt("show", if (it) null else "used")) }
+        }
+        if (t.hasGraph) Field("Look") {
+            Choice(listOf(false to "Bar", true to "Graph"), w.opt("look") == "graph") { set(w.withOpt("look", if (it) "graph" else null)) }
         }
         if (t.hasColor) Field("Color") {
             Column {
@@ -463,6 +497,30 @@ private fun ObsFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
         else -> {}
     }
     if (!obs.connected) Text(if (!hub.config.obs.enabled) "OBS is off in Settings" else problem ?: "Connecting to OBS", color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Which limit an AI usage widget shows, from this desktop's hub. */
+@Composable
+private fun AiFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
+    val ai by hub.ai.state.collectAsState()
+    // "Claude 5h" (or "Claude 5h · email" with several accounts of a provider) -> opts.
+    val choices = ai.accounts.flatMap { a ->
+        val multi = ai.accounts.count { it.provider == a.provider } > 1
+        a.windows.map { win -> (if (multi) "${win.title} · ${a.email}" else win.title) to Triple(a.provider, win.id, if (multi) a.email else null) }
+    }
+    val current = choices.find { (_, k) -> k.first == w.opt("ai") && k.second == w.opt("win") && (w.opt("acct") == null || k.third == w.opt("acct")) }?.first
+        ?: w.opt("win")?.let { "${w.opt("ai")} $it" }
+    Field("Limit") {
+        PickMenu(Res.drawable.ic_g_auto_awesome, current, choices.map { it.first }) { title ->
+            val k = choices.first { it.first == title }.second
+            set(w.withOpt("ai", k.first).withOpt("win", k.second).withOpt("acct", k.third))
+        }
+    }
+    val problem = when {
+        !hub.config.ai.enabled -> "AI usage is off in Settings"
+        else -> ai.error ?: ai.accounts.firstNotNullOfOrNull { a -> a.error?.let { "${dev.ryly.deck.protocol.aiProviderName(a.provider)}: $it" } }
+    }
+    if (problem != null) Text(problem, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** A row showing [current] that opens a menu of [options]. */

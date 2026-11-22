@@ -90,6 +90,7 @@ class Hub(private val scope: CoroutineScope) {
     val keys = Platform.keys()
     val media = Platform.media()
     val obs = ObsLink(scope) { config.obs }
+    val ai = AiUsage(scope) { config.ai }
 
     val decks = mutableStateListOf<DeckConn>()
     val pairing = mutableStateListOf<PairRequest>()
@@ -120,6 +121,8 @@ class Hub(private val scope: CoroutineScope) {
             }
         }
         scope.launch { obs.levels.collect { broadcast(PcMsg.ObsLevels(it)) } }
+        ai.start()
+        scope.launch { ai.state.collect { broadcast(PcMsg.Ai(it)) } }
         startServer()
         mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
         if (config.adbReverse) adb.start(scope, config.port)
@@ -127,6 +130,7 @@ class Hub(private val scope: CoroutineScope) {
 
     fun stop() {
         obs.stop()
+        ai.stop()
         adb.stop()
         mdns.stop()
         keys.close()
@@ -146,6 +150,7 @@ class Hub(private val scope: CoroutineScope) {
         decks.toList().forEach { d -> d.session?.let { s -> launch { runCatching { s.close(CloseReason(CloseReason.Codes.GOING_AWAY, "reload")) } } } }
         keys.start()
         obs.restart()
+        ai.restart()
         if (server == null) withContext(Dispatchers.Main) { serverProblem = null; startServer() }
         mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
         if (config.adbReverse) adb.start(scope, config.port)
@@ -192,6 +197,11 @@ class Hub(private val scope: CoroutineScope) {
     fun setObs(c: ObsConfig) {
         updateConfig { it.copy(obs = c) }
         obs.restart()
+    }
+
+    fun setAi(c: AiConfig) {
+        updateConfig { it.copy(ai = c) }
+        ai.restart()
     }
 
     fun setAdbReverse(on: Boolean) {
@@ -259,6 +269,7 @@ class Hub(private val scope: CoroutineScope) {
         audio.source.value?.let { sendMsg(state(StateKeys.SOURCE, it)) }
         media.state.value.let { sendMsg(PcMsg.State(StateKeys.MEDIA, it.progress, it.playing, it.durationMs)) }
         sendMsg(PcMsg.Obs(obs.state.value.sent(nowMs())))
+        sendMsg(PcMsg.Ai(ai.state.value))
         withContext(Dispatchers.Main) {
             decks.removeAll { it.id == conn.id }
             decks.add(conn)

@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -183,12 +184,31 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
         Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(c.surfaceContainerHigh).then(if (seek || press) tap else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) { drawBatteryFill(level, dir, false, colors.fill) }
+        // The graph look draws the value over time instead of the fill.
+        val graph = live.graph?.takeIf { w.opt("look") == "graph" }
+        val paceColor = c.onSurface.copy(alpha = 0.3f)
+        Canvas(Modifier.fillMaxSize()) {
+            if (graph != null) drawGraph(graph, colors.fill, paceColor) else {
+                drawBatteryFill(level, dir, false, colors.fill)
+                // Where the value should be by now (a usage limit's even pace), on sideways bars.
+                live.graph?.paceNow?.takeIf { dir == "right" || dir == "left" }?.let { f ->
+                    val x = (if (dir == "left") 1f - f else f) * size.width
+                    val covered = if (dir == "left") f > 1f - level else f < level
+                    drawLine(
+                        (if (covered) colors.onFill else c.onSurface).copy(alpha = 0.7f),
+                        Offset(x, size.height * 0.25f), Offset(x, size.height * 0.75f), strokeWidth = 2.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    )
+                }
+            }
+        }
         val d = LocalDensity.current
-        val extras = (if (w.showIcon) 1 else 0) + (if (w.showLabel && w.label.isNotBlank()) 1 else 0)
-        val textSize = with(d) { min(maxHeight.toPx() * (0.36f - 0.07f * extras), maxWidth.toPx() * 0.22f).toSp() }
-        // The center is covered once the fill passes halfway, whichever way it runs.
-        val fg = if (level > 0.5f) colors.onFill else c.onSurface
+        val label = w.label.ifBlank { live.label.orEmpty() }.takeIf { w.showLabel && it.isNotBlank() }
+        val caption = live.caption
+        val extras = (if (w.showIcon) 1 else 0) + (if (label != null) 1 else 0) + (if (caption != null) 1 else 0)
+        val textSize = with(d) { min(maxHeight.toPx() * (0.36f - 0.07f * extras).coerceAtLeast(0.18f), maxWidth.toPx() * 0.22f).toSp() }
+        // The center is covered once the fill passes halfway, whichever way it runs (a graph stays faint).
+        val fg = if (graph == null && level > 0.5f) colors.onFill else c.onSurface
         val iconSize = (min(maxWidth.value, maxHeight.value) * 0.22f).dp.coerceIn(20.dp, 48.dp)
         val unit = v?.unit ?: w.opt("unit").orEmpty()
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -200,11 +220,20 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
                 },
                 fontSize = textSize, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1,
             )
-            if (w.showLabel && w.label.isNotBlank()) {
+            if (label != null) {
                 Text(
-                    w.label, style = MaterialTheme.typography.labelLarge, color = fg,
+                    label, style = MaterialTheme.typography.labelLarge, color = fg,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
                 )
+            }
+            if (caption != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
+                    live.captionIcon?.let { Ico(it, tint = fg.copy(alpha = 0.7f), size = 14.dp) }
+                    Text(
+                        caption, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.7f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 3.dp),
+                    )
+                }
             }
         }
     }

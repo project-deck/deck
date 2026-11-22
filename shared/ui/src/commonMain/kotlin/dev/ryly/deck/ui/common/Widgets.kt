@@ -109,10 +109,14 @@ data class WidgetLive(
     val image: androidx.compose.ui.graphics.ImageBitmap? = null,
     /** Replaces the type's default icon (a custom glyph still wins), e.g. a mic input's icon. */
     val icon: DrawableResource? = null,
-    /** Toggles: shown under the icon whatever the label setting, e.g. a running duration. */
+    /** Toggles: shown under the icon whatever the label setting, e.g. a running duration. Progress: a small line under the label. */
     val caption: String? = null,
+    /** Progress: a small icon before [caption]. */
+    val captionIcon: DrawableResource? = null,
     /** Sliders: an audio meter, read while drawing ([level, peak, hold] as 0..1 positions). */
     val meter: (() -> List<Float>?)? = null,
+    /** Progress: the value over time, drawn instead of the fill bar with the graph look (opts "look"). */
+    val graph: GraphData? = null,
 )
 
 enum class MediaKey { PREVIOUS, PLAY_PAUSE, NEXT }

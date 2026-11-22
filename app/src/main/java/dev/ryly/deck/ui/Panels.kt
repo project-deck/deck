@@ -456,7 +456,11 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         Triple(key, title, types.filter { shown(it, it.title, key) })
     }.filter { it.third.isNotEmpty() }
     val haReady = vm.web.ha.status.configured
-    fun make(t: WidgetType, src: String) = vm.newWidget(t).let { if (src.isEmpty() || t.ha) it else it.withOpt("src", src) }
+    fun make(t: WidgetType, src: String) = vm.newWidget(t).let { if (src.isEmpty() || t.ha) it else it.withOpt("src", src) }.let { w ->
+        // AI usage starts on the desktop's first limit (the sidebar picks another).
+        val a = if (t.ai) vm.link.pc(src)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() } else null
+        if (a == null) w else w.withOpt("ai", a.provider).withOpt("win", a.windows.first().id)
+    }
     /** Close the panel; if the page was full, overflow mode has taken over. An HA widget asks for its entity next. */
     fun added(w: Widget?) {
         vm.panel = if (w != null && w.type.ha) Panel.PickEntity(w.id) else null

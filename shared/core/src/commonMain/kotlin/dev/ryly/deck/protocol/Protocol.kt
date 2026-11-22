@@ -216,6 +216,10 @@ sealed interface PcMsg {
      */
     @Serializable @SerialName("obs.levels")
     data class ObsLevels(val levels: Map<String, List<Float>> = emptyMap()) : PcMsg
+
+    /** AI usage read from a CLIProxyAPI hub (see Ai.kt), sent on connect and after each read. */
+    @Serializable @SerialName("ai")
+    data class Ai(val state: AiState = AiState()) : PcMsg
 }
 
 @Serializable

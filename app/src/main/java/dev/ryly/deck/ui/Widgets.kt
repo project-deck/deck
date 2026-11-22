@@ -62,6 +62,10 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
                 online = conn?.status == LinkStatus.ONLINE, failedAt = vm.link.failed[w.id],
             )
         }
+        w.type.ai -> {
+            val conn = vm.link.pc(w.src)
+            dev.ryly.deck.ui.common.aiLive(w, conn?.ai, online = conn?.status == LinkStatus.ONLINE)
+        }
         else -> deviceLive(w)
     }
 

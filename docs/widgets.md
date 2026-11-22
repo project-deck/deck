@@ -195,6 +195,16 @@ Home Assistant is a widget source of its own, like a desktop: Add widget (on the
 
 Signing in uses HA's IndieAuth flow: the client id is `http://127.0.0.1/deck` on the deck (the WebView catches the redirect to `/deck/signed-in`), and `http://127.0.0.1:<port>/` from a desktop, which listens on that port for the redirect and hands the code to the deck (`ha.login`); the deck exchanges it, so tokens never live on the desktop.
 
+## Graphs
+
+Progress widgets can have a **graph look** (`opts["look"] = "graph"`): the value over time, filled underneath, instead of the fill bar (`shared/ui/.../Graphs.kt`, `GraphData` in `WidgetLive`). The value text stays on top. Whoever produces a value keeps its history and sends it with the value (`data/Series.kt`: timestamps and values; a run of equal values keeps only its ends), so the deck and the editor draw the same graph and nothing animates on its own. A graph spans a fixed window (`from`..`to`) or its samples; `pace` adds a dashed diagonal for limits that reset.
+
+Built so far: **AI usage** (the desktop records it, see [desktop.md](desktop.md#linux-backends-desktopsys)). The plan for the rest:
+
+- **Recorded on the deck:** a small history store in the app, sampling every graph-look widget's value (web and HA progress, battery) when it changes, with a span setting (`span` = `1h`, `24h`, `7d`), persisted so it survives restarts. Gaps where the deck was blanked stay gaps.
+- **Supplied by the source:** a `history` field in the state JSON (`[[time, value], …]`, the same time formats), and Home Assistant's own recorder (`history/history_during_period` over the WebSocket) for sensors, so a new widget starts with a full graph.
+- Sliders can't take the look (they're controls), only progress widgets.
+
 ## Network and TLS
 
 Plain `http://` is allowed (`res/xml/network_security_config.xml`): home servers rarely have certificates. The desktop link is unaffected (TLS with a pinned certificate). For encrypted web widgets without running a certificate authority:
