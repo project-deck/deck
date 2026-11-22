@@ -1,5 +1,8 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.*
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,14 +59,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.R
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.COLOR_PRESETS
-import dev.ryly.deck.data.GLYPHS
 import dev.ryly.deck.data.ROLE_COLORS
 import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.src
+import dev.ryly.deck.protocol.KeyNames
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * Side panel for customizing one widget; edits apply live to the widget on the grid.
@@ -114,12 +120,13 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     Box(
                         Modifier.size(44.dp).clip(CircleShape).background(c.secondaryContainer),
                         contentAlignment = Alignment.Center,
-                    ) { Ico(w.type.icon, tint = c.onSecondaryContainer) }
+                    ) { Ico(w.type.iconRes, tint = c.onSecondaryContainer) }
                     Spacer(Modifier.width(14.dp))
                     Text(w.type.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    IconButton({ vm.editingWidget = null }, IconButtonDefaults.shapes()) { Ico(R.drawable.ic_close) }
+                    IconButton({ vm.editingWidget = null }, IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_close) }
                 }
 
+                if (w.type.remote) RemoteFields(vm, w, ::set)
                 if (w.type == WidgetType.TEXT) {
                     Field("Text") {
                         OutlinedTextField(
@@ -254,7 +261,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             onClick = { vm.panel = Panel.PickApp(w.id) },
                         ) {
                             if (app != null) Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
-                            else Ico(R.drawable.ic_add, tint = c.onSurface)
+                            else Ico(Res.drawable.ic_add, tint = c.onSurface)
                         }
                     }
                     else -> {}
@@ -266,12 +273,63 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer),
                 ) {
-                    Ico(R.drawable.ic_delete, size = 20.dp)
+                    Ico(Res.drawable.ic_delete, size = 20.dp)
                     Spacer(Modifier.width(8.dp))
                     Text("Remove")
                 }
             }
         }
+    }
+}
+
+/** Which desktop a remote widget acts on, and what it does there. */
+@Composable
+private fun RemoteFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
+    val pcs = vm.link.pcs
+    val conn = vm.link.pc(w.src)
+    if (pcs.size > 1 || conn == null) {
+        Field("Computer") {
+            if (pcs.isEmpty()) Text("Pair a computer in Settings", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else Choice(pcs.map { it.pc.id to it.pc.name }, w.src.orEmpty()) { set(w.withOpt("src", it)) }
+        }
+    }
+    when (w.type) {
+        WidgetType.PC_COMMAND -> Field("Command") {
+            Column {
+                conn?.commands?.forEach { cmd ->
+                    MenuItem(Res.drawable.ic_g_terminal, cmd.name, selected = cmd.id == w.opt("cmd")) { set(w.withOpt("cmd", cmd.id)) }
+                }
+                if (conn != null) MenuItem(Res.drawable.ic_add, "New command") { vm.panel = Panel.NewCommand(w.id) }
+            }
+        }
+        WidgetType.PC_KEYS -> {
+            val text = w.opt("mode") == "text"
+            Field("Sends") { Choice(listOf(false to "Shortcut", true to "Text"), text) { set(w.withOpt("mode", if (it) "text" else null)) } }
+            if (text) {
+                var value by remember(w.id) { mutableStateOf(w.opt("text").orEmpty()) }
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it.take(2000); set(w.withOpt("text", value.ifEmpty { null })) },
+                    placeholder = { Text("Text") },
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                var value by remember(w.id) { mutableStateOf(w.opt("keys").orEmpty()) }
+                val valid = value.isBlank() || KeyNames.normalize(value) != null
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it.take(60); KeyNames.normalize(value)?.let { k -> set(w.withOpt("keys", k)) } },
+                    placeholder = { Text("ctrl+shift+m") },
+                    isError = !valid,
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
+            }
+        }
+        else -> {}
     }
 }
 

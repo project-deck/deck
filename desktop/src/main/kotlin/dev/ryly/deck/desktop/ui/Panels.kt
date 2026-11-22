@@ -1,0 +1,467 @@
+package dev.ryly.deck.desktop.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.ryly.deck.data.COLOR_PRESETS
+import dev.ryly.deck.data.DeckLayout
+import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.Look
+import dev.ryly.deck.data.PALETTE_STYLES
+import dev.ryly.deck.data.ROLE_COLORS
+import dev.ryly.deck.data.SEED_SYSTEM
+import dev.ryly.deck.data.SEED_WHITE
+import dev.ryly.deck.data.SHAPE_COUNT
+import dev.ryly.deck.data.ThemeMode
+import dev.ryly.deck.data.Tone
+import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.src
+import dev.ryly.deck.desktop.link.DeckConn
+import dev.ryly.deck.desktop.link.Hub
+import dev.ryly.deck.protocol.CommandDto
+import dev.ryly.deck.protocol.DeckInfo
+import dev.ryly.deck.protocol.EditOp
+import dev.ryly.deck.protocol.LookDto
+import dev.ryly.deck.protocol.toDto
+import dev.ryly.deck.protocol.toLook
+import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.GLYPHS
+import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.defaultGlyph
+import dev.ryly.deck.ui.common.glyphName
+import dev.ryly.deck.ui.common.hex
+import dev.ryly.deck.ui.common.iconOr
+import dev.ryly.deck.ui.common.iconRes
+import dev.ryly.deck.ui.common.widgetColors
+import dev.ryly.deck.ui.common.widgetShape
+import java.awt.event.KeyEvent
+import java.util.UUID
+
+private val TILE_SHAPES = listOf(
+    MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.SoftBurst,
+    MaterialShapes.Cookie6Sided, MaterialShapes.Pill, MaterialShapes.Sunny,
+)
+
+@Composable
+private fun PanelColumn(title: String, onClose: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (onClose != null) IconAction(Res.drawable.ic_close, "Close", onClick = onClose)
+        }
+        content()
+    }
+}
+
+// --- Add widget ----------------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState, op: (EditOp) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    fun spot(w: Int, h: Int, probe: Widget) = st.cell ?: layout.firstFree(st.page, w, h, probe)
+    PanelColumn("Add widget", onClose = { st.side = Side.PAGE }) {
+        val parked = layout.pruned().parked
+        if (parked.isNotEmpty()) {
+            Column {
+                SectionHeader("Recently removed")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    parked.forEach { w ->
+                        ShapeTile(w.iconOr(defaultGlyph(w)), w.displayLabel, widgetShape(2, preview = true), c.tertiaryContainer, c.onTertiaryContainer) {
+                            val (x, y) = spot(w.w, w.h, w) ?: (0 to 0)
+                            op(EditOp.Place(w.copy(page = st.page, x = x.coerceAtMost(layout.cols - w.w), y = y.coerceAtMost(layout.rows - w.h)).toDto()))
+                            st.cell = null
+                        }
+                    }
+                }
+            }
+        }
+        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote }, hub.config.name to WidgetType.entries.filter { it.remote })
+        for ((title, types) in groups) {
+            Column {
+                SectionHeader(title)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    types.forEachIndexed { i, t ->
+                        ShapeTile(t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer) {
+                            val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
+                            val at = spot(t.defW, t.defH, probe)
+                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, if (t.remote) mapOf("src" to hub.config.pcId) else emptyMap()))
+                            st.cell = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Page settings -------------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PagePanel(info: DeckInfo, layout: DeckLayout, home: LookDto, st: EditorState, op: (EditOp) -> Unit) {
+    val page = st.page.coerceIn(0, (layout.pages - 1).coerceAtLeast(0))
+    val own = layout.pageInfo.getOrNull(page)?.look
+    val homeLook = home.toLook()
+    PanelColumn("Page ${page + 1}") {
+        if (layout.pages > 0) {
+            Field("Colors") {
+                Choice(listOf(false to "Inherit Home", true to "Own"), own != null) { op(EditOp.PageLook(page, if (it) (own ?: homeLook).toDto() else null)) }
+            }
+        }
+        if (own != null) {
+            fun set(l: Look) = op(EditOp.PageLook(page, l.toDto()))
+            Field("Color") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (listOf(SEED_SYSTEM, SEED_WHITE) + COLOR_PRESETS).forEach { seed ->
+                        val color = androidx.compose.ui.graphics.Color(if (seed == SEED_SYSTEM) info.systemSeed else seed)
+                        Swatch(color, own.seed == seed, size = 36.dp) { set(own.copy(seed = seed)) }
+                    }
+                }
+            }
+            if (own.seed != SEED_WHITE) {
+                Field("Style") { Choice(PALETTE_STYLES.map { it to it.replace("TonalSpot", "Tonal") }, own.style) { set(own.copy(style = it)) } }
+            }
+            Field("Theme") { Choice(listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to "Light", ThemeMode.AUTO to "Auto"), own.theme) { set(own.copy(theme = it)) } }
+            SwitchLine("Pure black", own.pureBlack, enabled = own.theme != ThemeMode.LIGHT) { set(own.copy(pureBlack = it)) }
+        }
+        Field("Grid") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Stepper("Columns", layout.cols, 3, 8) { op(EditOp.Grid(it, layout.rows)) }
+                Stepper("Rows", layout.rows, 2, 5) { op(EditOp.Grid(layout.cols, it)) }
+            }
+        }
+    }
+}
+
+// --- Widget inspector ----------------------------------------------------------------------------
+
+/** The deck's widget sidebar, for the desktop. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Inspector(hub: Hub, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
+    val t = w.type
+    val c = MaterialTheme.colorScheme
+    fun set(n: Widget) = op(EditOp.Update(n.toDto()))
+    var picking by remember(w.id) { mutableStateOf(false) }
+
+    PanelColumn(t.title, onClose = { st.selected = null; st.side = Side.PAGE }) {
+        if (t == WidgetType.TEXT) {
+            LocalText("Text", w.id, w.label, 40) { set(w.copy(label = it)) }
+            Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
+            Field("Align") { Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") { set(w.withOpt("align", if (it) "center" else null)) } }
+        }
+        // Actions on this desktop.
+        when (t) {
+            WidgetType.PC_COMMAND -> CommandField(hub, w, ::set)
+            WidgetType.PC_KEYS -> KeysFields(w, ::set)
+            else -> {}
+        }
+        if (t.hasIcon) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (t != WidgetType.ICON) SwitchLine("Icon", w.showIcon) { set(w.withShowIcon(it)) }
+                if (w.showIcon || t == WidgetType.ICON) {
+                    val glyph = w.opt("glyph")?.takeIf { it in GLYPHS }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { picking = true }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Ico(w.iconOr(defaultGlyph(w)), tint = c.onSurface)
+                        Spacer(Modifier.width(12.dp))
+                        Text(glyph?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
+                        if (glyph != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("glyph", null)) }
+                    }
+                }
+            }
+        }
+        if (t.isSlider) {
+            SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
+            if (!t.remote) Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) { set(w.withOpt("fmt", if (it) "abs" else null)) } }
+        }
+        if (t.hasLabel) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
+                if (w.showLabel) {
+                    val fallback = if (t == WidgetType.PC_COMMAND) hub.config.commands.find { it.id == w.opt("cmd") }?.name else null
+                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: t.title) { set(w.copy(label = it)) }
+                }
+            }
+        }
+        Field("Color") {
+            Column {
+                if (t.toned) {
+                    Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) { set(w.withOpt("tone", it.key)) }
+                    Spacer(Modifier.height(14.dp))
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
+                        val ac = widgetColors(key)
+                        val dim = t.toned && w.tone == Tone.DIM
+                        Swatch(if (dim) ac.container else ac.fill, key == w.color, if (dim) ac.onContainer else ac.onFill, dot = dim) { set(w.copy(color = key)) }
+                    }
+                }
+            }
+        }
+        if (t.hasShape) {
+            val toggle = t.kind == Kind.TOGGLE
+            Field(if (toggle) "Shape when off" else "Shape") { ShapePicker(SHAPE_COUNT, w.shape, widgetColors(w.color).container) { set(w.copy(shape = it)) } }
+            if (toggle) Field("Shape when on") {
+                ShapePicker(SHAPE_COUNT, w.shapeOn, widgetColors(w.color).fill) { set(w.withOpt("shapeOn", if (it == w.shape) null else "$it")) }
+            }
+        }
+        when (t) {
+            WidgetType.POWER -> Field("Action") { Choice(listOf("off" to "Power off", "restart" to "Restart", "sleep" to "Sleep"), w.opt("action") ?: "off") { set(w.withOpt("action", it)) } }
+            WidgetType.CLOCK -> SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
+            WidgetType.BATTERY -> {
+                Field("Fill direction") { Choice(listOf("up" to "Up", "down" to "Down", "right" to "Right", "left" to "Left"), w.opt("dir") ?: "up") { set(w.withOpt("dir", if (it == "up") null else it)) } }
+                Field("Fill edge") { Choice(listOf(false to "Flat", true to "Wave"), w.opt("wave") == "1") { set(w.withOpt("wave", if (it) "1" else null)) } }
+            }
+            WidgetType.APP -> Field("App") { Text(w.opt("app")?.substringBefore('/') ?: "Pick on the deck", color = c.onSurfaceVariant) }
+            else -> {}
+        }
+        FilledTonalButton(
+            { op(EditOp.Remove(w.id)); st.selected = null; st.side = Side.PAGE },
+            shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer),
+        ) { Ico(Res.drawable.ic_delete, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Remove") }
+    }
+    if (picking) GlyphPicker(onDismiss = { picking = false }) { set(w.withOpt("glyph", it)); picking = false }
+}
+
+/** A text field that keeps its own value while typing (the deck's echo would otherwise move the cursor). */
+@Composable
+private fun LocalText(title: String?, key: Long, initial: String, max: Int, placeholder: String? = null, singleLine: Boolean = true, onChange: (String) -> Unit) {
+    var text by remember(key) { mutableStateOf(initial) }
+    val field = @Composable {
+        OutlinedTextField(
+            text, { text = it.take(max); onChange(text) }, Modifier.fillMaxWidth(), singleLine = singleLine,
+            placeholder = placeholder?.let { { Text(it) } }, shape = RoundedCornerShape(20.dp),
+        )
+    }
+    if (title != null) Field(title) { field() } else field()
+}
+
+@Composable
+private fun CommandField(hub: Hub, w: Widget, set: (Widget) -> Unit) {
+    val commands = hub.config.commands
+    val current = commands.find { it.id == w.opt("cmd") }
+    var open by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<CommandDto?>(null) }
+    Field("Command") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { open = true }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Ico(Res.drawable.ic_g_terminal)
+                    Spacer(Modifier.width(12.dp))
+                    Text(current?.name ?: "Choose", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Ico(Res.drawable.ic_g_expand_more)
+                }
+                androidx.compose.material3.DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp)) {
+                    commands.forEach { cmd ->
+                        DropdownMenuItem({ Text(cmd.name) }, { set(w.withOpt("cmd", cmd.id)); open = false }, leadingIcon = { Ico(Res.drawable.ic_g_terminal) })
+                    }
+                    DropdownMenuItem({ Text("New command") }, { editing = CommandDto(UUID.randomUUID().toString(), "", ""); open = false }, leadingIcon = { Ico(Res.drawable.ic_add) })
+                }
+            }
+            if (current != null) {
+                Text(current.command, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconAction(Res.drawable.ic_play_arrow, "Run now", tonal = true) { hub.testCommand(current) }
+                    IconAction(Res.drawable.ic_g_edit, "Edit", tonal = true) { editing = current }
+                }
+            }
+        }
+    }
+    editing?.let { e ->
+        CommandDialog(e, onDismiss = { editing = null }) { saved ->
+            hub.saveCommand(saved)
+            set(w.withOpt("cmd", saved.id))
+            editing = null
+        }
+    }
+}
+
+@Composable
+fun CommandDialog(initial: CommandDto, onDismiss: () -> Unit, onSave: (CommandDto) -> Unit) {
+    var name by remember { mutableStateOf(initial.name) }
+    var command by remember { mutableStateOf(initial.command) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Ico(Res.drawable.ic_g_terminal) },
+        title = { Text(if (initial.command.isEmpty()) "New command" else "Edit command") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(16.dp))
+                OutlinedTextField(
+                    command, { command = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Command") },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    shape = RoundedCornerShape(16.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton({ onSave(initial.copy(name = name.ifBlank { command.take(24) }, command = command)) }, enabled = command.isNotBlank()) { Text("Save") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun KeysFields(w: Widget, set: (Widget) -> Unit) {
+    val text = w.opt("mode") == "text"
+    Field("Sends") { Choice(listOf(false to "Shortcut", true to "Text"), text) { set(w.withOpt("mode", if (it) "text" else null)) } }
+    if (text) {
+        LocalText("Text", w.id, w.opt("text").orEmpty(), 2000, singleLine = false) { set(w.withOpt("text", it.ifEmpty { null })) }
+    } else {
+        Field("Shortcut") { KeyRecorder(w.opt("keys")) { set(w.withOpt("keys", it)) } }
+        SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
+    }
+}
+
+/** Click, then press the shortcut. Modifiers alone don't finish it; Esc on its own cancels. */
+@Composable
+fun KeyRecorder(combo: String?, onSet: (String) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val c = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (focused) c.primaryContainer else c.surfaceContainerHigh)
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var live by remember { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
+    Box(
+        Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(20.dp)).background(bg)
+            .then(if (focused) Modifier.border(2.dp, c.primary, RoundedCornerShape(20.dp)) else Modifier)
+            .focusRequester(focus)
+            .onPreviewKeyEvent { e ->
+                if (!focused) return@onPreviewKeyEvent false
+                val mods = buildList { if (e.isCtrlPressed) add("ctrl"); if (e.isShiftPressed) add("shift"); if (e.isAltPressed) add("alt"); if (e.isMetaPressed) add("super") }
+                val name = keyName((e.nativeKeyEvent as KeyEvent).keyCode)
+                if (e.type == KeyEventType.KeyDown) {
+                    if (name == null) { live = mods.joinToString("+").ifEmpty { null }; return@onPreviewKeyEvent true }
+                    if (name == "esc" && mods.isEmpty()) { live = null; focusManager.clearFocus(); return@onPreviewKeyEvent true }
+                    onSet((mods + name).joinToString("+"))
+                    live = null
+                    focusManager.clearFocus()
+                }
+                true
+            }
+            .focusable(interactionSource = interaction)
+            .clickable(interaction, null) { focus.requestFocus() },
+        contentAlignment = Alignment.Center,
+    ) {
+        val shown = if (focused) live ?: "" else combo.orEmpty()
+        if (shown.isEmpty()) {
+            Ico(Res.drawable.ic_g_keyboard, tint = if (focused) c.onPrimaryContainer else c.onSurfaceVariant)
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                shown.split('+').forEach { k ->
+                    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(c.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(k.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** AWT key code -> protocol KeyNames name; null for modifiers and keys the deck can't send. */
+private fun keyName(vk: Int): String? = when (vk) {
+    in KeyEvent.VK_A..KeyEvent.VK_Z -> ('a' + (vk - KeyEvent.VK_A)).toString()
+    in KeyEvent.VK_0..KeyEvent.VK_9 -> ('0' + (vk - KeyEvent.VK_0)).toString()
+    in KeyEvent.VK_NUMPAD0..KeyEvent.VK_NUMPAD9 -> ('0' + (vk - KeyEvent.VK_NUMPAD0)).toString()
+    in KeyEvent.VK_F1..KeyEvent.VK_F12 -> "f${vk - KeyEvent.VK_F1 + 1}"
+    in KeyEvent.VK_F13..KeyEvent.VK_F24 -> "f${vk - KeyEvent.VK_F13 + 13}"
+    KeyEvent.VK_ENTER -> "enter"; KeyEvent.VK_ESCAPE -> "esc"; KeyEvent.VK_TAB -> "tab"; KeyEvent.VK_SPACE -> "space"
+    KeyEvent.VK_BACK_SPACE -> "backspace"; KeyEvent.VK_DELETE -> "delete"; KeyEvent.VK_INSERT -> "insert"
+    KeyEvent.VK_HOME -> "home"; KeyEvent.VK_END -> "end"; KeyEvent.VK_PAGE_UP -> "pageup"; KeyEvent.VK_PAGE_DOWN -> "pagedown"
+    KeyEvent.VK_UP -> "up"; KeyEvent.VK_DOWN -> "down"; KeyEvent.VK_LEFT -> "left"; KeyEvent.VK_RIGHT -> "right"
+    KeyEvent.VK_MINUS -> "minus"; KeyEvent.VK_EQUALS -> "equal"; KeyEvent.VK_OPEN_BRACKET -> "leftbrace"; KeyEvent.VK_CLOSE_BRACKET -> "rightbrace"
+    KeyEvent.VK_BACK_SLASH -> "backslash"; KeyEvent.VK_SEMICOLON -> "semicolon"; KeyEvent.VK_QUOTE -> "apostrophe"
+    KeyEvent.VK_BACK_QUOTE -> "grave"; KeyEvent.VK_COMMA -> "comma"; KeyEvent.VK_PERIOD -> "dot"; KeyEvent.VK_SLASH -> "slash"
+    KeyEvent.VK_CAPS_LOCK -> "capslock"; KeyEvent.VK_PRINTSCREEN -> "printscreen"; KeyEvent.VK_PAUSE -> "pause"; KeyEvent.VK_CONTEXT_MENU -> "menu"
+    else -> null
+}
+
+/** Searchable grid of the deck's glyphs (the same list the deck's picker shows). */
+@Composable
+fun GlyphPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val c = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            OutlinedTextField(q, { q = it.take(32) }, Modifier.fillMaxWidth(), placeholder = { Text("Search") }, leadingIcon = { Ico(Res.drawable.ic_search) }, singleLine = true, shape = CircleShape)
+        },
+        text = {
+            val list = GLYPHS.entries.filter { q.isBlank() || glyphName(it.key).contains(q.trim(), ignoreCase = true) }
+            LazyVerticalGrid(GridCells.Adaptive(56.dp), Modifier.width(520.dp).height(380.dp)) {
+                items(list, key = { it.key }) { (name, drawable) ->
+                    Box(
+                        Modifier.padding(4.dp).size(52.dp).clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh).clickable { onPick(name) },
+                        contentAlignment = Alignment.Center,
+                    ) { Ico(drawable, tint = c.onSurface) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+    )
+}

@@ -68,4 +68,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("com.materialkolor:material-kolor:5.0.1")
+
+    // Shared with desktop/: model, protocol, theme and widget drawing (shared/).
+    implementation(project(":shared:ui"))
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
 }

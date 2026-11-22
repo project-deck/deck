@@ -4,44 +4,10 @@ import android.content.Context
 import androidx.core.content.edit
 import org.json.JSONObject
 
-enum class ThemeMode { DARK, LIGHT, AUTO }
 enum class ClockFormat { AUTO, H12, H24 }
 enum class AppSort { RECENT, MOST_USED, LEAST_USED, NAME, NEWEST }
 enum class AppFilter { ALL, INSTALLED, SYSTEM, HIDDEN }
 enum class ScreenOffMethod { BLANK, LOCK }
-
-/** Palette styles offered for preset colors (names match com.materialkolor.PaletteStyle). */
-val PALETTE_STYLES = listOf("TonalSpot", "Vibrant", "Expressive", "Neutral")
-
-/** Seed 0 follows the system (Material You); [SEED_WHITE] is the monochrome palette. */
-const val SEED_SYSTEM = 0
-const val SEED_WHITE = -1 // 0xFFFFFFFF
-
-/** Seed colors used for both the app theme presets and widget colors. */
-val COLOR_PRESETS: List<Int> = listOf(
-    0xFFE53935, 0xFFFB8C00, 0xFFFDD835, 0xFF7CB342, 0xFF43A047, 0xFF00897B, 0xFF00ACC1,
-    0xFF1E88E5, 0xFF3949AB, 0xFF8E24AA, 0xFFD81B60, 0xFF6D4C41, 0xFF78909C,
-).map { it.toInt() }
-
-/** Colors of Home, or of a deck page that overrides them. */
-data class Look(
-    val seed: Int = SEED_SYSTEM,
-    val style: String = "TonalSpot",
-    val theme: ThemeMode = ThemeMode.DARK,
-    val pureBlack: Boolean = true,
-) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("seed", seed).put("style", style).put("theme", theme.name).put("pureBlack", pureBlack)
-
-    companion object {
-        fun fromJson(o: JSONObject, d: Look = Look()) = Look(
-            seed = o.optInt("seed", d.seed),
-            style = o.optString("style", d.style).takeIf { it in PALETTE_STYLES } ?: d.style,
-            theme = ThemeMode.entries.firstOrNull { it.name == o.optString("theme") } ?: d.theme,
-            pureBlack = o.optBoolean("pureBlack", d.pureBlack),
-        )
-    }
-}
 
 val UI_SCALES = listOf(0.8f, 0.9f, 1f, 1.1f, 1.25f)
 
@@ -100,7 +66,7 @@ class SettingsStore(context: Context) {
         return Settings(
             uiScale = o.optDouble("uiScale", d.uiScale.toDouble()).toFloat().coerceIn(0.5f, 2f),
             roundedText = o.optBoolean("roundedText", d.roundedText),
-            home = o.optJSONObject("home")?.let { Look.fromJson(it) } ?: legacy("launcherTheme"),
+            home = o.optJSONObject("home")?.let { lookFromJson(it) } ?: legacy("launcherTheme"),
             recentCount = o.optInt("recentCount", d.recentCount),
             colorfulButtons = o.optBoolean("colorfulButtons", d.colorfulButtons),
             clock = e("clock", d.clock, ClockFormat.entries.toTypedArray()),
@@ -127,7 +93,7 @@ class SettingsStore(context: Context) {
      * settings drops them, so this only returns something until the first save.
      */
     fun legacyDeckLook(): Look? = runCatching {
-        JSONObject(prefs.getString("v1", null) ?: return null).optJSONObject("deck")?.let { Look.fromJson(it) }
+        JSONObject(prefs.getString("v1", null) ?: return null).optJSONObject("deck")?.let { lookFromJson(it) }
     }.getOrNull()
 
     fun save(s: Settings) {

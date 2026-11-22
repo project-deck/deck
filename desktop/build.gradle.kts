@@ -1,0 +1,53 @@
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.jetbrains.compose")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        optIn.addAll(
+            "androidx.compose.material3.ExperimentalMaterial3Api",
+            "androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
+        )
+    }
+}
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+dependencies {
+    implementation(project(":shared:ui"))
+    implementation(compose.desktop.currentOs)
+    implementation("org.jetbrains.compose.material3:material3:1.13.0-rc01")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
+    implementation("com.materialkolor:material-kolor:5.0.1")
+
+    // Server side of the deck link: TLS WebSocket + mDNS advertising.
+    implementation("io.ktor:ktor-server-netty:3.6.1")
+    implementation("io.ktor:ktor-server-websockets:3.6.1")
+    implementation("io.ktor:ktor-network-tls-certificates:3.6.1")
+    implementation("org.jmdns:jmdns:3.6.5")
+    implementation("org.slf4j:slf4j-simple:2.0.17")
+
+    // Native calls (uinput ioctl on Linux).
+    implementation("net.java.dev.jna:jna:5.19.1")
+}
+
+compose.desktop {
+    application {
+        mainClass = "dev.ryly.deck.desktop.MainKt"
+        jvmArgs += listOf("-Dorg.slf4j.simpleLogger.defaultLogLevel=warn")
+        nativeDistributions {
+            // Linux: `createDistributable` makes a plain app folder (bin/Deck) for now; see
+            // docs/desktop.md for the Flatpak plan. No installer formats on purpose.
+            packageName = "Deck"
+            packageVersion = "0.1.0"
+            description = "Desktop companion for the Deck macro pad"
+            modules("java.naming", "jdk.unsupported", "java.management")
+        }
+    }
+}

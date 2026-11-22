@@ -1,5 +1,9 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import org.jetbrains.compose.resources.DrawableResource
+import dev.ryly.deck.ui.common.*
+
 import android.text.format.DateUtils
 import android.media.AudioManager
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -14,7 +18,6 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.sign
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -80,7 +83,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
-import dev.ryly.deck.R
 import dev.ryly.deck.sys.Notif
 import dev.ryly.deck.sys.NotificationService
 import kotlinx.coroutines.launch
@@ -111,7 +113,7 @@ fun NotificationsButton(vm: MainViewModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AnimatedContent(dnd, transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) }, label = "bell") { on ->
-            Ico(if (on) R.drawable.ic_do_not_disturb_on else R.drawable.ic_g_notifications, tint = fg, size = 24.dp)
+            Ico(if (on) Res.drawable.ic_do_not_disturb_on else Res.drawable.ic_g_notifications, tint = fg, size = 24.dp)
         }
         if (count > 0) {
             Text("$count", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = fg)
@@ -185,23 +187,23 @@ fun NotificationsPanel(vm: MainViewModel, progress: Animatable<Float, AnimationV
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Pill(
-                        if (dnd) R.drawable.ic_do_not_disturb_on else R.drawable.ic_do_not_disturb_off,
+                        if (dnd) Res.drawable.ic_do_not_disturb_on else Res.drawable.ic_do_not_disturb_off,
                         "Do not disturb", selected = dnd,
                         modifier = if (items.isEmpty()) Modifier.focusRequester(first) else Modifier,
                     ) { scope.launch { vm.device.setDnd(!dnd) } }
-                    Pill(if (soundOn) R.drawable.ic_volume_up else R.drawable.ic_volume_off, "Sound", selected = soundOn, enabled = !dnd) {
+                    Pill(if (soundOn) Res.drawable.ic_volume_up else Res.drawable.ic_volume_off, "Sound", selected = soundOn, enabled = !dnd) {
                         vm.device.setSound(!soundOn)
                     }
-                    Pill(R.drawable.ic_vibration, "Vibration", selected = vibrateOn, enabled = !dnd) {
+                    Pill(Res.drawable.ic_vibration, "Vibration", selected = vibrateOn, enabled = !dnd) {
                         scope.launch { vm.device.setVibration(!vibrateOn) }
                     }
                     Spacer(Modifier.weight(1f))
-                    Pill(R.drawable.ic_close, "Clear all", enabled = items.any { it.clearable }) { NotificationService.dismissAll() }
+                    Pill(Res.drawable.ic_close, "Clear all", enabled = items.any { it.clearable }) { NotificationService.dismissAll() }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (items.isEmpty()) {
                     Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
-                        Ico(R.drawable.ic_g_notifications, Modifier.alpha(0.28f), size = 56.dp)
+                        Ico(Res.drawable.ic_g_notifications, Modifier.alpha(0.28f), size = 56.dp)
                     }
                 } else {
                     val cardFocus = remember { HashMap<String, FocusRequester>() }
@@ -413,7 +415,7 @@ private fun ActionChip(label: String, focusable: Boolean, modifier: Modifier = M
 
 @Composable
 private fun Pill(
-    @DrawableRes icon: Int,
+    icon: DrawableResource,
     label: String,
     modifier: Modifier = Modifier,
     selected: Boolean = false,

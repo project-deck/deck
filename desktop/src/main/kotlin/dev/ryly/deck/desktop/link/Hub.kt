@@ -1,0 +1,325 @@
+package dev.ryly.deck.desktop.link
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.ryly.deck.desktop.sys.AudioDev
+import dev.ryly.deck.desktop.sys.AudioLevel
+import dev.ryly.deck.desktop.sys.HostExec
+import dev.ryly.deck.desktop.sys.Platform
+import dev.ryly.deck.protocol.Actions
+import dev.ryly.deck.protocol.CommandDto
+import dev.ryly.deck.protocol.DeckInfo
+import dev.ryly.deck.protocol.DeckJson
+import dev.ryly.deck.protocol.DeckMsg
+import dev.ryly.deck.protocol.EditOp
+import dev.ryly.deck.protocol.Event
+import dev.ryly.deck.protocol.KeyNames
+import dev.ryly.deck.protocol.PcMsg
+import dev.ryly.deck.protocol.StateKeys
+import dev.ryly.deck.protocol.WS_PATH
+import dev.ryly.deck.protocol.pairingCode
+import io.ktor.server.application.install
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.engine.sslConnector
+import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.origin
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.security.SecureRandom
+import java.util.Base64
+import kotlin.time.Duration.Companion.seconds
+
+/** A deck connected right now. Compose state, updated on the UI thread. */
+class DeckConn(val id: String, name: String, val address: String) {
+    var name by mutableStateOf(name)
+    var info by mutableStateOf<DeckInfo?>(null)
+    var layout by mutableStateOf<DeckMsg.Layout?>(null)
+    var live by mutableStateOf<dev.ryly.deck.protocol.DeckLive?>(null)
+    internal val out = Channel<PcMsg>(Channel.UNLIMITED)
+    /** Combos held down by this deck (hold-to-press), released if it disconnects mid-hold. */
+    internal val held = mutableSetOf<String>()
+    val viaUsb get() = address == "127.0.0.1" || address == "::1" || address == "0:0:0:0:0:0:0:1"
+}
+
+class PairRequest(val deckName: String, val code: String) {
+    internal val decision = CompletableDeferred<Boolean>()
+    fun answer(ok: Boolean) { decision.complete(ok) }
+}
+
+data class LogEntry(val time: Long, val text: String, val ok: Boolean = true)
+
+/**
+ * The desktop side of the deck link: TLS WebSocket server, pairing, action dispatch and the state
+ * the UI shows. One per process.
+ */
+class Hub(private val scope: CoroutineScope) {
+    var config by mutableStateOf(ConfigStore.load()); private set
+    val tls = TlsIdentity.loadOrCreate()
+    val audio = Platform.audio()
+    val keys = Platform.keys()
+
+    val decks = mutableStateListOf<DeckConn>()
+    val pairing = mutableStateListOf<PairRequest>()
+    val log = mutableStateListOf<LogEntry>()
+    var serverProblem by mutableStateOf<String?>(null); private set
+    /** Bumped when the window should come to the front (a deck wants to pair). */
+    var attention by mutableStateOf(0); private set
+
+    private val mdns = Mdns()
+    private val adb = AdbReverse()
+    private var server: io.ktor.server.engine.EmbeddedServer<*, *>? = null
+
+    fun start() {
+        audio.start(scope)
+        keys.start()
+        forward(audio.sink, StateKeys.SINK)
+        forward(audio.source, StateKeys.SOURCE)
+        startServer()
+        mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
+        if (config.adbReverse) adb.start(scope, config.port)
+    }
+
+    fun stop() {
+        adb.stop()
+        mdns.stop()
+        keys.close()
+        runCatching { server?.stop(200, 500) }
+    }
+
+    fun updateConfig(f: (DesktopConfig) -> DesktopConfig) {
+        val c = f(config)
+        if (c == config) return
+        config = c
+        ConfigStore.save(c)
+    }
+
+    // --- UI actions -------------------------------------------------------------------------
+
+    fun edit(deck: DeckConn, op: EditOp) { deck.out.trySend(PcMsg.Edit(op)) }
+
+    fun saveCommand(cmd: CommandDto) {
+        updateConfig { c -> c.copy(commands = if (c.commands.any { it.id == cmd.id }) c.commands.map { if (it.id == cmd.id) cmd else it } else c.commands + cmd) }
+        broadcast(PcMsg.Commands(config.commands))
+    }
+
+    fun deleteCommand(id: String) {
+        updateConfig { c -> c.copy(commands = c.commands.filter { it.id != id }) }
+        broadcast(PcMsg.Commands(config.commands))
+    }
+
+    /** Runs a command now, as if pressed on the deck (the Commands screen's play button). */
+    fun testCommand(cmd: CommandDto) = scope.launch { runCommand(cmd) }
+
+    fun unpair(id: String) {
+        updateConfig { c -> c.copy(decks = c.decks.filter { it.id != id }) }
+        decks.filter { it.id == id }.forEach { it.out.trySend(PcMsg.Denied("Unpaired on ${config.name}")) }
+    }
+
+    fun rename(name: String) {
+        updateConfig { it.copy(name = name.ifBlank { it.name }) }
+        mdns.restart(config.name)
+    }
+
+    fun setAdbReverse(on: Boolean) {
+        updateConfig { it.copy(adbReverse = on) }
+        if (on) adb.start(scope, config.port) else adb.stop()
+    }
+
+    private fun note(text: String, ok: Boolean = true) = scope.launch(Dispatchers.Main) {
+        log.add(0, LogEntry(System.currentTimeMillis(), text, ok))
+        while (log.size > 200) log.removeAt(log.lastIndex)
+    }
+
+    // --- server -----------------------------------------------------------------------------
+
+    private fun startServer() {
+        runCatching {
+            server = embeddedServer(
+                Netty,
+                configure = {
+                    sslConnector(tls.keyStore, TlsIdentity.ALIAS, { TlsIdentity.PASSWORD }, { TlsIdentity.PASSWORD }) {
+                        host = "0.0.0.0"
+                        port = config.port
+                    }
+                },
+            ) {
+                install(WebSockets) {
+                    pingPeriod = 10.seconds
+                    timeout = 25.seconds
+                    maxFrameSize = 4L * 1024 * 1024
+                }
+                routing { webSocket(WS_PATH) { session(this, call.request.origin.remoteHost) } }
+            }.also { it.start(wait = false) }
+        }.onFailure { serverProblem = "Can't listen on port ${config.port}: ${it.message}" }
+    }
+
+    private suspend fun DefaultWebSocketServerSession.sendMsg(m: PcMsg) =
+        send(Frame.Text(DeckJson.encodeToString(PcMsg.serializer(), m)))
+
+    private suspend fun DefaultWebSocketServerSession.receiveMsg(): DeckMsg? {
+        while (true) {
+            val f = incoming.receiveCatching().getOrNull() ?: return null
+            if (f !is Frame.Text) continue
+            return runCatching { DeckJson.decodeFromString(DeckMsg.serializer(), f.readText()) }.getOrNull() ?: continue
+        }
+    }
+
+    private suspend fun session(ws: DefaultWebSocketServerSession, address: String) = with(ws) {
+        val hello = withTimeoutOrNull(10.seconds) { receiveMsg() } as? DeckMsg.Hello ?: return@with close()
+        val known = config.decks.find { it.id == hello.deviceId }
+        val trusted = known != null && hello.token != null && known.tokenHash == sha256Hex(hello.token!!)
+        if (!trusted) {
+            val deckNonce = hello.nonce
+            if (deckNonce == null) {
+                sendMsg(PcMsg.Denied("Not paired with ${config.name}"))
+                return@with close(CloseReason(CloseReason.Codes.NORMAL, "not paired"))
+            }
+            if (!pair(this, hello, deckNonce)) return@with
+        }
+        val conn = DeckConn(hello.deviceId, hello.name, address)
+        if (known != null && known.name != hello.name) {
+            updateConfig { c -> c.copy(decks = c.decks.map { if (it.id == known.id) it.copy(name = hello.name) else it }) }
+        }
+        sendMsg(PcMsg.Welcome(config.pcId, config.name, Platform.os, commands = config.commands))
+        audio.sink.value?.let { sendMsg(state(StateKeys.SINK, it)) }
+        audio.source.value?.let { sendMsg(state(StateKeys.SOURCE, it)) }
+        withContext(Dispatchers.Main) {
+            decks.removeAll { it.id == conn.id }
+            decks.add(conn)
+        }
+        note("${conn.name} connected${if (conn.viaUsb) " over USB" else ""}")
+        val writer = launch {
+            for (m in conn.out) {
+                sendMsg(m)
+                if (m is PcMsg.Denied) { close(CloseReason(CloseReason.Codes.NORMAL, m.reason)); break }
+            }
+        }
+        try {
+            while (true) {
+                val m = receiveMsg() ?: break
+                handle(conn, m)
+            }
+        } finally {
+            writer.cancel()
+            synchronized(conn.held) { conn.held.forEach(keys::release); conn.held.clear() }
+            withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) { decks.remove(conn) }
+            note("${conn.name} disconnected")
+        }
+    }
+
+    /** Shows the code on both screens and waits (2 min max) for the user's answer here. */
+    private suspend fun pair(ws: DefaultWebSocketServerSession, hello: DeckMsg.Hello, deckNonce: String): Boolean = with(ws) {
+        val pcNonce = randomToken(12)
+        sendMsg(PcMsg.PairPending(pcNonce, config.pcId, config.name))
+        val req = PairRequest(hello.name, pairingCode(tls.fingerprint, deckNonce, pcNonce))
+        withContext(Dispatchers.Main) { pairing.add(req); attention++ }
+        val ok = try {
+            withTimeoutOrNull(120.seconds) {
+                select {
+                    req.decision.onAwait { it }
+                    // The deck gave up (left the screen, cancelled): stop asking.
+                    incoming.onReceiveCatching { false }
+                }
+            } ?: false
+        } finally {
+            withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) { pairing.remove(req) }
+        }
+        if (!ok) {
+            runCatching { sendMsg(PcMsg.Denied("Pairing declined on ${config.name}")) }
+            close(CloseReason(CloseReason.Codes.NORMAL, "declined"))
+            return@with false
+        }
+        val token = randomToken(32)
+        updateConfig { c ->
+            c.copy(decks = c.decks.filter { it.id != hello.deviceId } + PairedDeck(hello.deviceId, hello.name, sha256Hex(token), System.currentTimeMillis()))
+        }
+        sendMsg(PcMsg.Paired(token))
+        note("Paired ${hello.name}")
+        true
+    }
+
+    private suspend fun handle(conn: DeckConn, m: DeckMsg) {
+        when (m) {
+            is DeckMsg.Info -> withContext(Dispatchers.Main) { conn.info = m.info }
+            is DeckMsg.Layout -> withContext(Dispatchers.Main) { conn.layout = m }
+            is DeckMsg.Live -> withContext(Dispatchers.Main) { conn.live = m.live }
+            is DeckMsg.Invoke -> invoke(conn, m)
+            is DeckMsg.SaveCommand -> withContext(Dispatchers.Main) { saveCommand(m.command) }
+            is DeckMsg.DeleteCommand -> withContext(Dispatchers.Main) { deleteCommand(m.id) }
+            is DeckMsg.Hello -> {}
+        }
+    }
+
+    // --- actions ----------------------------------------------------------------------------
+
+    private fun invoke(conn: DeckConn, m: DeckMsg.Invoke) {
+        val dev = if (m.params["dev"] == "source") AudioDev.SOURCE else AudioDev.SINK
+        when (m.action) {
+            Actions.VOLUME -> m.value?.let { audio.setVolume(dev, it) }
+            Actions.MUTE -> if (m.event == Event.PRESS) audio.toggleMute(dev)
+            Actions.COMMAND -> if (m.event == Event.PRESS) {
+                val cmd = config.commands.find { it.id == m.params["id"] }
+                if (cmd == null) reply(conn, m.id, false, "Unknown command") else scope.launch { reply(conn, m.id, runCommand(cmd)) }
+            }
+            Actions.KEYS -> {
+                val combo = KeyNames.normalize(m.params["keys"].orEmpty()) ?: return reply(conn, m.id, false, "Unknown keys")
+                if (m.params["hold"] == "1") {
+                    when (m.event) {
+                        Event.PRESS -> { synchronized(conn.held) { conn.held += combo }; keys.press(combo) }
+                        Event.RELEASE -> { synchronized(conn.held) { conn.held -= combo }; keys.release(combo) }
+                        Event.VALUE -> {}
+                    }
+                } else if (m.event == Event.PRESS) {
+                    keys.tap(combo)
+                }
+            }
+            Actions.TEXT -> if (m.event == Event.PRESS) m.params["text"]?.let { scope.launch { keys.type(it) } }
+            else -> reply(conn, m.id, false, "Unknown action ${m.action}")
+        }
+    }
+
+    private fun reply(conn: DeckConn, id: Long, r: Pair<Boolean, String?>) = reply(conn, id, r.first, r.second)
+    private fun reply(conn: DeckConn, id: Long, ok: Boolean, message: String?) { conn.out.trySend(PcMsg.Result(id, ok, message)) }
+
+    /** Runs through `sh -c`; waits up to 3 s for the exit code, longer-running commands count as started. */
+    private suspend fun runCommand(cmd: CommandDto): Pair<Boolean, String?> {
+        if (!config.allowCommands) return (false to "Commands are turned off").also { note("Blocked: ${cmd.name}", false) }
+        val r = HostExec.launch("sh", "-c", cmd.command, waitMs = 3000)
+        val ok = r.code == null || r.code == 0
+        note(if (ok) "Ran ${cmd.name}" else "${cmd.name} failed (${r.code}): ${r.stderr.take(120)}", ok)
+        return ok to (if (ok) null else r.stderr.lineSequence().firstOrNull { it.isNotBlank() } ?: "Exit ${r.code}")
+    }
+
+    private fun forward(flow: StateFlow<AudioLevel?>, key: String) = scope.launch {
+        flow.collect { lvl -> if (lvl != null) broadcast(state(key, lvl)) }
+    }
+
+    private fun state(key: String, l: AudioLevel) = PcMsg.State(key, l.volume, l.muted)
+
+    private fun broadcast(m: PcMsg) { decks.toList().forEach { it.out.trySend(m) } }
+
+    private companion object {
+        val random = SecureRandom()
+        fun randomToken(bytes: Int): String =
+            Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(bytes).also(random::nextBytes))
+    }
+}

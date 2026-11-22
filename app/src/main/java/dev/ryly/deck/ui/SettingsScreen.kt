@@ -1,7 +1,10 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import org.jetbrains.compose.resources.DrawableResource
+import dev.ryly.deck.ui.common.*
+
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -81,7 +84,6 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
-import dev.ryly.deck.R
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.COLOR_PRESETS
@@ -93,15 +95,17 @@ import dev.ryly.deck.data.SEED_WHITE
 import dev.ryly.deck.data.ScreenOffMethod
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.UI_SCALES
+import dev.ryly.deck.link.LinkStatus
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val SECTIONS = listOf(
-    Triple(SettingsSection.APPEARANCE, R.drawable.ic_palette, "Appearance"),
-    Triple(SettingsSection.HOME, R.drawable.ic_home, "Home"),
-    Triple(SettingsSection.DECK, R.drawable.ic_dashboard, "Deck"),
-    Triple(SettingsSection.SETUP, R.drawable.ic_tune, "Setup"),
-    Triple(SettingsSection.ABOUT, R.drawable.ic_info, "About"),
+    Triple(SettingsSection.APPEARANCE, Res.drawable.ic_palette, "Appearance"),
+    Triple(SettingsSection.HOME, Res.drawable.ic_home, "Home"),
+    Triple(SettingsSection.DECK, Res.drawable.ic_dashboard, "Deck"),
+    Triple(SettingsSection.COMPUTERS, Res.drawable.ic_g_computer, "Computers"),
+    Triple(SettingsSection.SETUP, Res.drawable.ic_tune, "Setup"),
+    Triple(SettingsSection.ABOUT, Res.drawable.ic_info, "About"),
 )
 
 /** Lets the first [SettingRow] in a section claim focus when moving Right from the sidebar. */
@@ -145,7 +149,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             { vm.settingsOpen = false }, IconButtonDefaults.shapes(),
                             Modifier.focusRing(backFocused, CircleShape, gap = 2.dp),
                             interactionSource = back,
-                        ) { Ico(R.drawable.ic_arrow_back) }
+                        ) { Ico(Res.drawable.ic_arrow_back) }
                         Spacer(Modifier.width(8.dp))
                         Text("Settings", style = MaterialTheme.typography.headlineSmall)
                     }
@@ -177,7 +181,7 @@ fun SettingsScreen(vm: MainViewModel) {
                         }
                         Spacer(Modifier.height(6.dp))
                         NavItem(
-                            icon = R.drawable.ic_android,
+                            icon = Res.drawable.ic_android,
                             label = "Android",
                             selected = false,
                             selectOnFocus = false,
@@ -214,6 +218,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                 SettingsSection.APPEARANCE -> AppearanceSection(vm)
                                 SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { vm.hiddenAppsOpen = true })
                                 SettingsSection.DECK -> DeckSection(vm)
+                                SettingsSection.COMPUTERS -> ComputersSection(vm)
                                 SettingsSection.SETUP -> SetupSection()
                                 SettingsSection.ABOUT -> AboutSection()
                             }
@@ -257,7 +262,7 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
                         .clip(CircleShape)
                         .background(c.surfaceContainerHighest.copy(alpha = 0.92f)),
                     contentAlignment = Alignment.Center,
-                ) { Ico(R.drawable.ic_visibility_off, tint = c.onSurface, size = 16.dp) }
+                ) { Ico(Res.drawable.ic_visibility_off, tint = c.onSurface, size = 16.dp) }
             }
         },
         headerAction = if (hiddenPkgs.isNotEmpty()) {
@@ -285,7 +290,7 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Ico(R.drawable.ic_visibility, tint = c.onSecondaryContainer, size = 18.dp)
+                    Ico(Res.drawable.ic_visibility, tint = c.onSecondaryContainer, size = 18.dp)
                     Text("Unhide all (${hiddenPkgs.size})", style = MaterialTheme.typography.labelLarge, color = c.onSecondaryContainer)
                 }
             }
@@ -296,7 +301,7 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
 /** A section (or action, when [selectOnFocus] is false) in the rail. */
 @Composable
 internal fun NavItem(
-    @DrawableRes icon: Int,
+    icon: DrawableResource,
     label: String,
     selected: Boolean,
     modifier: Modifier,
@@ -370,7 +375,7 @@ fun SettingRow(
     title: String,
     modifier: Modifier = Modifier,
     description: String? = null,
-    @DrawableRes icon: Int? = null,
+    icon: DrawableResource? = null,
     enabled: Boolean = true,
     wide: Boolean = false,
     onStep: ((Int) -> Unit)? = null,
@@ -531,7 +536,7 @@ private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRan
 private fun StepperRow(title: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
     SettingRow(title, onStep = { d -> (value + d).takeIf { it in min..max }?.let(onChange) }) { editing ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton({ onChange(value - 1) }, IconButtonDefaults.shapes(), enabled = value > min) { Ico(R.drawable.ic_remove) }
+            FilledTonalIconButton({ onChange(value - 1) }, IconButtonDefaults.shapes(), enabled = value > min) { Ico(Res.drawable.ic_remove) }
             Box(
                 Modifier
                     .width(56.dp)
@@ -544,14 +549,14 @@ private fun StepperRow(title: String, value: Int, min: Int, max: Int, onChange: 
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
-            FilledTonalIconButton({ onChange(value + 1) }, IconButtonDefaults.shapes(), enabled = value < max) { Ico(R.drawable.ic_add) }
+            FilledTonalIconButton({ onChange(value + 1) }, IconButtonDefaults.shapes(), enabled = value < max) { Ico(Res.drawable.ic_add) }
         }
     }
 }
 
 @Composable
 private fun ActionRow(
-    @DrawableRes icon: Int,
+    icon: DrawableResource,
     title: String,
     description: String? = null,
     detail: String? = null,
@@ -583,7 +588,7 @@ fun Swatch(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            selected -> Ico(R.drawable.ic_check, tint = check, size = size * 0.45f)
+            selected -> Ico(Res.drawable.ic_check, tint = check, size = size * 0.45f)
             dot -> Box(Modifier.size(size * 0.3f).clip(CircleShape).background(check))
         }
     }
@@ -644,7 +649,7 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
                         Swatch(c.surfaceContainerHighest, isSelected, c.onSurface, size = 40.dp, focused = editing && isSelected) {
                             onChange(look.copy(seed = SEED_SYSTEM))
                         }
-                        if (!isSelected) Ico(R.drawable.ic_android, tint = c.onSurfaceVariant, size = 20.dp)
+                        if (!isSelected) Ico(Res.drawable.ic_android, tint = c.onSurfaceVariant, size = 20.dp)
                     }
                 } else {
                     val preview = remember(seed, look.style, dark) { seedScheme(seed, look.style, dark).let { it.primary to it.onPrimary } }
@@ -692,7 +697,7 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
             },
         ) { vm.updateSettings(s.copy(closeAllBackground = it)) }
         ActionRow(
-            R.drawable.ic_visibility_off,
+            Res.drawable.ic_visibility_off,
             "Hidden apps",
             description = "Choose which apps are hidden from Home and All apps.",
             detail = if (hidden > 0) "$hidden hidden" else "None",
@@ -758,12 +763,68 @@ private fun DeckSection(vm: MainViewModel) {
     }
 }
 
+/** Paired desktops (companion app), pairing, and desktops found on the network or over USB. */
+@Composable
+private fun ComputersSection(vm: MainViewModel) {
+    val link = vm.link
+    link.pairing?.let { p ->
+        Group("Pairing") {
+            SettingRow(
+                p.pcName,
+                icon = Res.drawable.ic_g_link,
+                description = when {
+                    p.error != null -> p.error
+                    p.done -> "Paired"
+                    p.code == null -> "Connecting"
+                    else -> "Confirm the code on the computer"
+                },
+            ) {
+                p.code?.takeIf { p.error == null }?.let { code ->
+                    Text(code.chunked(3).joinToString(" "), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            ActionRow(Res.drawable.ic_close, if (p.done || p.error != null) "Close" else "Cancel") { link.cancelPairing() }
+        }
+    }
+    if (link.pcs.isNotEmpty()) {
+        Group("Paired") {
+            link.pcs.forEach { c ->
+                // Unpairing takes a second press within 3 s.
+                var armed by remember(c.pc.id) { mutableStateOf(false) }
+                LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(3000); armed = false } }
+                ActionRow(
+                    if (armed) Res.drawable.ic_delete else Res.drawable.ic_g_computer,
+                    c.pc.name,
+                    description = if (armed) "Press again to unpair" else null,
+                    detail = when (c.status) {
+                        LinkStatus.ONLINE -> if (c.viaUsb) "USB" else "Online"
+                        LinkStatus.CONNECTING -> "Connecting"
+                        LinkStatus.OFFLINE -> "Offline"
+                    },
+                ) { if (armed) link.unpair(c.pc.id) else armed = true }
+            }
+        }
+    }
+    val paired = link.pcs.map { it.pc.id }.toSet()
+    val usbBusy = link.pcs.any { it.status == LinkStatus.ONLINE && it.viaUsb }
+    val found = link.found.filter { if (it.usb) !usbBusy else it.id !in paired }
+    // While nothing new is around and something is paired, there's nothing to show here.
+    if (found.isNotEmpty() || link.pcs.isEmpty()) Group("Found") {
+        if (found.isEmpty()) {
+            SettingRow("Searching", icon = Res.drawable.ic_search, description = "Open Deck on your computer")
+        }
+        found.forEach { f ->
+            ActionRow(if (f.usb) Res.drawable.ic_g_link else Res.drawable.ic_g_computer, f.name, detail = if (f.usb) null else f.host) { link.pair(f) }
+        }
+    }
+}
+
 @Composable
 private fun SetupSection() {
     val context = LocalContext.current
     Group("Setup") {
         ActionRow(
-            R.drawable.ic_home_app_logo,
+            Res.drawable.ic_home_app_logo,
             "Default home app",
             description = "Set Deck as your default launcher.",
         ) { runCatching { context.startActivity(AppRepository.HOME_SETTINGS) } }
@@ -777,6 +838,6 @@ private fun AboutSection() {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
     Group("Deck") {
-        ActionRow(R.drawable.ic_info, "Version", detail = version) {}
+        ActionRow(Res.drawable.ic_info, "Version", detail = version) {}
     }
 }

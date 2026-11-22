@@ -1,0 +1,360 @@
+package dev.ryly.deck.protocol
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * Wire protocol between the deck (Android, WebSocket client) and a desktop companion (server).
+ *
+ * The deck owns the layout: it sends [DeckMsg.Layout] snapshots, and desktops ask for changes with
+ * [PcMsg.Edit]. Desktops own their actions (audio, commands, keystrokes): the deck sends
+ * [DeckMsg.Invoke] and desktops push live [PcMsg.State] back. Every frame is one JSON object with a
+ * "t" type field; unknown fields are ignored so either side can add fields without breaking the other.
+ */
+const val PROTOCOL_VERSION = 1
+
+/** TCP port the desktop listens on (TLS WebSocket at [WS_PATH]). Also used for `adb reverse`. */
+const val DEFAULT_PORT = 47811
+const val WS_PATH = "/deck"
+
+/** mDNS / DNS-SD service type (Android NsdManager form; JmDNS appends ".local."). */
+const val MDNS_TYPE = "_deck._tcp"
+
+val DeckJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = false
+    explicitNulls = false
+    classDiscriminator = "t"
+}
+
+// --- deck -> desktop ---------------------------------------------------------------------------
+
+@Serializable
+sealed interface DeckMsg {
+    /**
+     * First frame. With a [token] from an earlier pairing the desktop answers [PcMsg.Welcome];
+     * without one (or with a stale one) it starts pairing and answers [PcMsg.PairPending].
+     */
+    @Serializable @SerialName("hello")
+    data class Hello(
+        val deviceId: String,
+        val name: String,
+        val version: Int = PROTOCOL_VERSION,
+        val token: String? = null,
+        /** Random per attempt; mixed into the pairing code. */
+        val nonce: String? = null,
+    ) : DeckMsg
+
+    /** Facts about the deck (screen size, system color, clock). Sent after Welcome and when they change. */
+    @Serializable @SerialName("info")
+    data class Info(val info: DeckInfo) : DeckMsg
+
+    /** The whole layout, sent after Info and again on every change. */
+    @Serializable @SerialName("layout")
+    data class Layout(
+        val layout: LayoutDto,
+        /** Colors pages inherit when their own look is null. */
+        val home: LookDto,
+        /** Page the deck is showing. */
+        val page: Int = 0,
+        val canUndo: Boolean = false,
+        val canRedo: Boolean = false,
+    ) : DeckMsg
+
+    /** The deck's own live state, so editors draw its widgets exactly as the deck shows them. Sent on change. */
+    @Serializable @SerialName("live")
+    data class Live(val live: DeckLive) : DeckMsg
+
+    /** Runs an action on the desktop. [event] separates press and release for hold-to-press. */
+    @Serializable @SerialName("invoke")
+    data class Invoke(
+        val id: Long,
+        val action: String,
+        val params: Map<String, String> = emptyMap(),
+        val event: Event = Event.PRESS,
+        /** For [Event.VALUE]: 0..1. */
+        val value: Float? = null,
+    ) : DeckMsg
+
+    /** Adds or replaces a command stored on the desktop. */
+    @Serializable @SerialName("cmd.save")
+    data class SaveCommand(val command: CommandDto) : DeckMsg
+
+    @Serializable @SerialName("cmd.delete")
+    data class DeleteCommand(val id: String) : DeckMsg
+}
+
+@Serializable
+enum class Event {
+    /** A tap, or the start of a hold. */
+    @SerialName("press") PRESS,
+    @SerialName("release") RELEASE,
+    @SerialName("value") VALUE,
+}
+
+// --- desktop -> deck ---------------------------------------------------------------------------
+
+@Serializable
+sealed interface PcMsg {
+    /** Pairing started: both sides now show [pairingCode] and the user confirms on the desktop. */
+    @Serializable @SerialName("pair.pending")
+    data class PairPending(val nonce: String, val pcId: String, val name: String) : PcMsg
+
+    /** The user accepted; keep [token] and send it in every later Hello. Welcome follows. */
+    @Serializable @SerialName("pair.ok")
+    data class Paired(val token: String) : PcMsg
+
+    /** Pairing refused, timed out, or the token is no longer valid. The socket closes after this. */
+    @Serializable @SerialName("denied")
+    data class Denied(val reason: String) : PcMsg
+
+    @Serializable @SerialName("welcome")
+    data class Welcome(
+        val pcId: String,
+        val name: String,
+        val os: String,
+        val version: Int = PROTOCOL_VERSION,
+        val actions: List<ActionSpec> = emptyList(),
+        val commands: List<CommandDto> = emptyList(),
+    ) : PcMsg
+
+    @Serializable @SerialName("commands")
+    data class Commands(val commands: List<CommandDto>) : PcMsg
+
+    /** Live state for a key such as [StateKeys.SINK]: a 0..1 [value] and/or an [on] flag. */
+    @Serializable @SerialName("state")
+    data class State(val key: String, val value: Float? = null, val on: Boolean? = null) : PcMsg
+
+    /** Outcome of an [DeckMsg.Invoke] (commands report failure; the deck flashes it). */
+    @Serializable @SerialName("result")
+    data class Result(val id: Long, val ok: Boolean, val message: String? = null) : PcMsg
+
+    /** A change to the deck layout from the desktop editor. The deck applies it and sends a new Layout. */
+    @Serializable @SerialName("edit")
+    data class Edit(val op: EditOp) : PcMsg
+}
+
+@Serializable
+sealed interface EditOp {
+    /** Move, resize or restore (from Recently removed) a widget, making room like a drag on the deck. */
+    @Serializable @SerialName("place")
+    data class Place(val widget: WidgetDto) : EditOp
+
+    /** A new widget of [type] at [x],[y] (or the first free spot) on [page]. */
+    @Serializable @SerialName("add")
+    data class Add(
+        val type: String,
+        val page: Int,
+        val x: Int? = null,
+        val y: Int? = null,
+        val opts: Map<String, String> = emptyMap(),
+    ) : EditOp
+
+    /** Changes a widget's look and options; geometry in [widget] is ignored. */
+    @Serializable @SerialName("update")
+    data class Update(val widget: WidgetDto) : EditOp
+
+    @Serializable @SerialName("remove")
+    data class Remove(val id: Long) : EditOp
+
+    /** New empty page right after [after] (-1 = first), with that page's colors. */
+    @Serializable @SerialName("page.add")
+    data class AddPage(val after: Int) : EditOp
+
+    @Serializable @SerialName("page.remove")
+    data class RemovePage(val page: Int) : EditOp
+
+    /** Swaps [page] with its neighbor: [dir] -1 = left, +1 = right. */
+    @Serializable @SerialName("page.move")
+    data class MovePage(val page: Int, val dir: Int) : EditOp
+
+    /** [look] null = inherit Home's colors. */
+    @Serializable @SerialName("page.look")
+    data class PageLook(val page: Int, val look: LookDto? = null) : EditOp
+
+    /** Shows [page] on the deck. */
+    @Serializable @SerialName("page.show")
+    data class ShowPage(val page: Int) : EditOp
+
+    @Serializable @SerialName("grid")
+    data class Grid(val cols: Int, val rows: Int) : EditOp
+
+    @Serializable @SerialName("undo")
+    data object Undo : EditOp
+
+    @Serializable @SerialName("redo")
+    data object Redo : EditOp
+}
+
+// --- data --------------------------------------------------------------------------------------
+
+/** Same fields as the deck's own `deck.xml` widget JSON. */
+@Serializable
+data class WidgetDto(
+    val id: Long,
+    val type: String,
+    val page: Int,
+    val x: Int,
+    val y: Int,
+    val w: Int,
+    val h: Int,
+    val label: String = "",
+    val color: String = "primary",
+    val shape: Int = 0,
+    val showLabel: Boolean = false,
+    val opts: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class LookDto(
+    /** 0 = the deck's system (Material You) color, see [DeckInfo.systemSeed]; -1 = monochrome white. */
+    val seed: Int = 0,
+    val style: String = "TonalSpot",
+    /** DARK, LIGHT or AUTO. */
+    val theme: String = "DARK",
+    val pureBlack: Boolean = true,
+)
+
+@Serializable
+data class PageDto(val id: Long, val look: LookDto? = null)
+
+@Serializable
+data class LayoutDto(
+    val pages: List<PageDto>,
+    val cols: Int,
+    val rows: Int,
+    val widgets: List<WidgetDto>,
+    /** Recently removed, newest first. */
+    val parked: List<WidgetDto> = emptyList(),
+)
+
+/**
+ * Facts about the deck that aren't in the layout. The widget catalogue, glyphs, colors and grid
+ * spacing are shared code (shared/), so they aren't sent.
+ */
+@Serializable
+data class DeckInfo(
+    /** ARGB of the deck's Material You primary, used for looks with seed 0. */
+    val systemSeed: Int,
+    /** The deck screen in dp (already divided by the deck's UI scale), landscape. */
+    val screenW: Int = 1291,
+    val screenH: Int = 726,
+    /** The deck's clock format, resolved (its "Auto" follows Android's setting). */
+    val clock24: Boolean = true,
+    /** Settings → Rounded text. */
+    val roundedText: Boolean = false,
+)
+
+/** What the deck's own widgets show right now. */
+@Serializable
+data class DeckLive(
+    /** Deck brightness slider value (perceptual 0..1). */
+    val brightness: Float = 0.5f,
+    val volume: Float = 0.5f,
+    /** Volume steps, for the absolute value format. */
+    val volumeMax: Int = 15,
+    val wifi: Boolean = false,
+    val bluetooth: Boolean = false,
+    val dnd: Boolean = false,
+    val tapSounds: Boolean = true,
+    val playing: Boolean = false,
+    val battery: Int = 0,
+    val plugged: Boolean = false,
+    /** Apps used by App widgets, by component ("pkg/cls"). */
+    val apps: Map<String, AppLook> = emptyMap(),
+)
+
+/** An app as App widgets show it: its label and icon (PNG, base64, drawn full-bleed). */
+@Serializable
+data class AppLook(val label: String, val icon: String? = null)
+
+/** A shell command stored on a desktop. */
+@Serializable
+data class CommandDto(
+    val id: String,
+    val name: String,
+    val command: String,
+    /** Glyph name, optional. */
+    val icon: String? = null,
+)
+
+@Serializable
+data class ActionSpec(val id: String, val title: String)
+
+/** Action ids for [DeckMsg.Invoke]. */
+object Actions {
+    /** params: dev = "sink" | "source"; event VALUE with value 0..1. */
+    const val VOLUME = "audio.volume"
+    /** params: dev; PRESS toggles. */
+    const val MUTE = "audio.mute"
+    /** params: id = command id. */
+    const val COMMAND = "command.run"
+    /** params: keys = "ctrl+shift+m"; hold = "1" to send PRESS/RELEASE separately, else PRESS taps. */
+    const val KEYS = "keys.combo"
+    /** params: text. */
+    const val TEXT = "keys.text"
+}
+
+object StateKeys {
+    /** Default output: value = volume 0..1 (may exceed 1 when boosted, clamp for display), on = muted. */
+    const val SINK = "audio.sink"
+    /** Default input (microphone). */
+    const val SOURCE = "audio.source"
+}
+
+/**
+ * Key names for [Actions.KEYS], joined with "+" (modifiers first): "ctrl+shift+m", "super+1",
+ * "volumeup". Each desktop maps them to its own key codes.
+ */
+object KeyNames {
+    val MODIFIERS = listOf("ctrl", "shift", "alt", "super")
+    val KEYS: List<String> = buildList {
+        addAll(('a'..'z').map { "$it" })
+        addAll(('0'..'9').map { "$it" })
+        addAll((1..24).map { "f$it" })
+        addAll(
+            listOf(
+                "enter", "esc", "tab", "space", "backspace", "delete", "insert", "home", "end", "pageup", "pagedown",
+                "up", "down", "left", "right", "minus", "equal", "leftbrace", "rightbrace", "backslash", "semicolon",
+                "apostrophe", "grave", "comma", "dot", "slash", "capslock", "printscreen", "pause", "menu",
+                "volumeup", "volumedown", "mute", "micmute", "playpause", "nextsong", "previoussong", "stopcd",
+            ),
+        )
+    }
+
+    /** Normalizes "Ctrl + Shift + M" to "ctrl+shift+m", modifiers first; null if a name is unknown. */
+    fun normalize(combo: String): String? {
+        val parts = combo.lowercase().split('+').map { it.trim() }.filter { it.isNotEmpty() }
+            .map { ALIASES[it] ?: it }
+        if (parts.isEmpty() || parts.any { it !in MODIFIERS && it !in KEYS }) return null
+        val mods = MODIFIERS.filter { it in parts }
+        val keys = parts.filter { it !in MODIFIERS }.distinct()
+        return (mods + keys).joinToString("+")
+    }
+
+    private val ALIASES = mapOf(
+        "control" to "ctrl", "ctl" to "ctrl", "meta" to "super", "win" to "super", "cmd" to "super",
+        "option" to "alt", "return" to "enter", "escape" to "esc", "del" to "delete", "pgup" to "pageup",
+        "pgdn" to "pagedown", "period" to "dot", "spacebar" to "space",
+    )
+}
+
+/**
+ * The 6-digit code both sides show while pairing. It mixes the desktop's TLS certificate
+ * fingerprint with both nonces, so a machine in the middle (with its own certificate) would make
+ * the two screens show different codes.
+ */
+fun pairingCode(fingerprint: String, deckNonce: String, pcNonce: String): String {
+    val d = sha256("$fingerprint|$deckNonce|$pcNonce".encodeToByteArray())
+    val n = ((d[0].toLong() and 0xFF) shl 24) or ((d[1].toLong() and 0xFF) shl 16) or
+        ((d[2].toLong() and 0xFF) shl 8) or (d[3].toLong() and 0xFF)
+    return (n % 1_000_000).toString().padStart(6, '0')
+}
+
+/** SHA-256 of a certificate's DER bytes, uppercase hex: how both sides name a desktop's certificate. */
+fun certFingerprint(der: ByteArray): String =
+    sha256(der).joinToString("") { (it.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0') }
+
+/** SHA-256 (java.security on both Android and the JVM). */
+expect fun sha256(data: ByteArray): ByteArray

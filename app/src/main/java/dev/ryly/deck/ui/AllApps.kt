@@ -1,7 +1,10 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import org.jetbrains.compose.resources.DrawableResource
+import dev.ryly.deck.ui.common.*
+
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -96,7 +99,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.R
 import dev.ryly.deck.data.AppEntry
 import dev.ryly.deck.data.AppFilter
 import dev.ryly.deck.data.AppSort
@@ -212,7 +214,7 @@ fun AppBrowserScreen(
                                     containerColor = c.surfaceContainer,
                                     contentColor = c.onSurface,
                                 ),
-                            ) { Ico(R.drawable.ic_arrow_back, size = 20.dp) }
+                            ) { Ico(Res.drawable.ic_arrow_back, size = 20.dp) }
                             Spacer(Modifier.width(14.dp))
                             TabGroup(pager.currentPage) { vm.allAppsTab = it }
                         }
@@ -232,7 +234,7 @@ fun AppBrowserScreen(
                             { runCatching { gridFocus[pager.currentPage].requestFocus() } },
                         )
                         DropdownTrigger(
-                            icon = if (vm.settings.filter == AppFilter.HIDDEN) R.drawable.ic_visibility_off else R.drawable.ic_filter_list,
+                            icon = if (vm.settings.filter == AppFilter.HIDDEN) Res.drawable.ic_visibility_off else Res.drawable.ic_filter_list,
                             label = FILTER_LABELS.getValue(vm.settings.filter),
                             active = vm.settings.filter != AppFilter.ALL,
                             expanded = openMenu == HeaderMenu.FILTER,
@@ -258,7 +260,7 @@ fun AppBrowserScreen(
                         ) { openMenu = if (openMenu == HeaderMenu.FILTER) null else HeaderMenu.FILTER }
 
                         DropdownTrigger(
-                            icon = R.drawable.ic_sort,
+                            icon = Res.drawable.ic_sort,
                             label = SORT_LABELS.getValue(vm.settings.sort),
                             active = false,
                             expanded = openMenu == HeaderMenu.SORT,
@@ -299,7 +301,7 @@ fun AppBrowserScreen(
                             twoTapTouch = twoTapTouch,
                             onOptions = onAppOptions,
                             badge = badge,
-                            emptyIcon = if (games) R.drawable.ic_sports_esports else R.drawable.ic_apps,
+                            emptyIcon = if (games) Res.drawable.ic_sports_esports else Res.drawable.ic_apps,
                             resetKey = Triple(filter, sort, vm.panel != null),
                             onTopEdge = { runCatching { headerFocus.requestFocus() } },
                             onEmptyActive = { runCatching { filterFocus.requestFocus() } },
@@ -349,7 +351,7 @@ fun AppBrowserScreen(
                             HeaderMenu.FILTER -> AppFilter.entries.forEach { f ->
                                 val selected = f == vm.settings.filter
                                 MenuItem(
-                                    if (f == AppFilter.HIDDEN) R.drawable.ic_visibility_off else R.drawable.ic_filter_list,
+                                    if (f == AppFilter.HIDDEN) Res.drawable.ic_visibility_off else Res.drawable.ic_filter_list,
                                     FILTER_LABELS.getValue(f),
                                     modifier = if (selected) Modifier.focusRequester(autoFocus(openMenu == HeaderMenu.FILTER, openMenu)) else Modifier,
                                     selected = selected,
@@ -361,7 +363,7 @@ fun AppBrowserScreen(
                             HeaderMenu.SORT -> AppSort.entries.forEach { s ->
                                 val selected = s == vm.settings.sort
                                 MenuItem(
-                                    R.drawable.ic_sort,
+                                    Res.drawable.ic_sort,
                                     SORT_LABELS.getValue(s),
                                     modifier = if (selected) Modifier.focusRequester(autoFocus(openMenu == HeaderMenu.SORT, openMenu)) else Modifier,
                                     selected = selected,
@@ -380,7 +382,7 @@ fun AppBrowserScreen(
 
 @Composable
 private fun DropdownTrigger(
-    @DrawableRes icon: Int,
+    icon: DrawableResource,
     label: String,
     active: Boolean,
     expanded: Boolean,
@@ -431,7 +433,7 @@ private fun DropdownTrigger(
             overflow = TextOverflow.Ellipsis,
         )
         Ico(
-            R.drawable.ic_g_expand_more,
+            Res.drawable.ic_g_expand_more,
             modifier = Modifier.graphicsLayer { rotationZ = chevronRot },
             tint = iconTint,
             size = 18.dp,
@@ -449,8 +451,8 @@ private fun TabGroup(selected: Int, onSelect: (Int) -> Unit) {
         checkedContentColor = c.onSecondaryContainer,
     )
     val tabs = listOf(
-        R.drawable.ic_sports_esports to "Games",
-        R.drawable.ic_apps to "Software",
+        Res.drawable.ic_sports_esports to "Games",
+        Res.drawable.ic_apps to "Software",
     )
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         tabs.forEachIndexed { i, (icon, label) ->
@@ -490,7 +492,7 @@ fun AppIconGrid(
     twoTapTouch: Boolean = true,
     onOptions: ((AppEntry) -> Unit)? = null,
     badge: (@Composable BoxScope.(AppEntry) -> Unit)? = null,
-    @DrawableRes emptyIcon: Int = R.drawable.ic_apps,
+    emptyIcon: DrawableResource = Res.drawable.ic_apps,
     resetKey: Any? = null,
     onTopEdge: () -> Unit = {},
     onEmptyActive: () -> Unit = {},

@@ -1,5 +1,8 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.*
+
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -94,7 +97,6 @@ import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.R
 import dev.ryly.deck.Screen
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.Tone
@@ -117,11 +119,10 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-private val GAP = 16.dp
-private val SIDE_PAD = 28.dp
-private val TOP_PAD = 28.dp
-private val BOTTOM_PAD = 44.dp
-private val BOTTOM_PAD_EDIT = 116.dp
+// Grid spacing is shared with the desktop editor (DeckSpacing / DeckGrid in shared/ui).
+private val SIDE_PAD = DeckSpacing.SIDE_PAD
+private val BOTTOM_PAD = DeckSpacing.BOTTOM_PAD
+private val BOTTOM_PAD_EDIT = DeckSpacing.BOTTOM_PAD_EDIT
 
 /** Holding a dragged widget this close to the screen edge flips to the next page... */
 private val FLIP_EDGE = 56.dp
@@ -140,27 +141,7 @@ private val HOME_SWIPE_MIN = 64.dp
 private const val HOME_SWIPE_WINDOW_MS = 4_000L
 private const val GO_HOME_HIDE_MS = 4_000L
 
-/**
- * Where the grid sits, in px relative to the deck screen. Every page shares it. Cells are square
- * and the gap is the same both ways, snapped to whole pixels; leftover space goes to the margins.
- */
-private data class Grid(val cols: Int, val rows: Int, val cell: Int, val gap: Int, val origin: Offset) {
-    val pitch: Int get() = cell + gap
-    fun span(n: Int) = cell * n + gap * (n - 1)
-    fun topLeft(x: Int, y: Int) = origin + Offset((x * pitch).toFloat(), (y * pitch).toFloat())
-
-    /** Position in cell units of a widget whose top-left corner is at [px]. */
-    fun cells(px: Offset) = (px - origin) / pitch.toFloat()
-
-    /** [w] moved to the cell nearest [topLeftPx], kept inside the grid. */
-    fun snap(w: Widget, topLeftPx: Offset): Widget {
-        val c = cells(topLeftPx)
-        return w.copy(
-            x = c.x.roundToInt().coerceIn(0, (cols - w.w).coerceAtLeast(0)),
-            y = c.y.roundToInt().coerceIn(0, (rows - w.h).coerceAtLeast(0)),
-        )
-    }
-}
+private typealias Grid = DeckGrid
 
 /** A widget being moved (or the pending widget in overflow mode). Positions are deck-screen px. */
 private class MoveDrag(val widget: Widget, val grab: Offset, start: Offset) {
@@ -239,6 +220,8 @@ fun DeckScreen(vm: MainViewModel) {
     var goHome by remember { mutableStateOf(false) }
     LaunchedEffect(goHome) { if (goHome) { delay(GO_HOME_HIDE_MS); goHome = false } }
     val homeSwipes = remember { ArrayDeque<Long>() }
+    /** Set once endMove exists; run after every gesture the deck sees ends (see the fail-safe below). */
+    val afterGesture = remember { arrayOfNulls<() -> Unit>(1) }
 
     BoxWithConstraints(
         Modifier
@@ -257,6 +240,7 @@ fun DeckScreen(vm: MainViewModel) {
                         end = ch.position
                         if (!ch.pressed) break
                     }
+                    afterGesture[0]?.invoke()
                     val dv = end - down.position
                     if (vm.editing || dv.y < min || abs(dv.x) >= dv.y) {
                         homeSwipes.clear()
@@ -273,23 +257,7 @@ fun DeckScreen(vm: MainViewModel) {
             },
     ) {
         val grid = with(d) {
-            val gap = GAP.roundToPx()
-            val left = SIDE_PAD.toPx()
-            val top = TOP_PAD.toPx()
-            val aw = maxWidth.toPx() - 2 * left
-            val ah = maxHeight.toPx() - top - bottomPad.toPx()
-            val cols = layout.cols
-            val rows = layout.rows
-            val cell = min((aw - gap * (cols - 1)) / cols, (ah - gap * (rows - 1)) / rows).toInt().coerceAtLeast(1)
-            val gw = cell * cols + gap * (cols - 1)
-            val gh = cell * rows + gap * (rows - 1)
-            Grid(
-                cols, rows, cell, gap,
-                Offset(
-                    (left + (aw - gw) / 2 + shift.x.dp.toPx()).roundToInt().toFloat(),
-                    (top + (ah - gh) / 2 + shift.y.dp.toPx()).roundToInt().toFloat(),
-                ),
-            )
+            DeckGrid.compute(d, maxWidth.toPx(), maxHeight.toPx(), layout.cols, layout.rows, bottomPad, Offset(shift.x.toFloat(), shift.y.toFloat()))
         }
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
@@ -339,6 +307,19 @@ fun DeckScreen(vm: MainViewModel) {
                 pending -> vm.placePending(target)
                 carried -> vm.placeWidget(target)
                 target != m.widget -> vm.layout.place(target)?.let(vm::applyPlan)
+            }
+        }
+
+        // Fail-safe: every finger is up, yet a drag on the deck is still held (its gesture was cut
+        // off somewhere). Give the normal end a moment to run, then end it here. Widgets carried in
+        // from the Add widget panel are driven by the panel's gesture, so they're left alone.
+        afterGesture[0] = {
+            val m = move
+            if (m != null && vm.carry == null) {
+                scope.launch {
+                    delay(120)
+                    if (move === m) endMove()
+                }
             }
         }
 
@@ -502,7 +483,7 @@ fun DeckScreen(vm: MainViewModel) {
                             ) {
                                 Box(Modifier.width(FLIP_TAB), contentAlignment = Alignment.Center) {
                                     Ico(
-                                        if (dir < 0) R.drawable.ic_g_chevron_left else R.drawable.ic_chevron_right,
+                                        if (dir < 0) Res.drawable.ic_g_chevron_left else Res.drawable.ic_chevron_right,
                                         tint = s.onPrimaryContainer, size = 32.dp,
                                     )
                                 }
@@ -620,7 +601,7 @@ fun DeckScreen(vm: MainViewModel) {
                                     Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.7f), spread = 2.dp),
                                 ),
                             ) {
-                                Ico(R.drawable.ic_g_arrow_upward, size = 28.dp)
+                                Ico(Res.drawable.ic_g_arrow_upward, size = 28.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Text("Go home", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             }
@@ -676,7 +657,7 @@ private fun RemoveTarget(active: Boolean) {
             .padding(horizontal = 28.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ico(R.drawable.ic_delete, tint = fg)
+        Ico(Res.drawable.ic_delete, tint = fg)
         Spacer(Modifier.width(12.dp))
         Text("Remove", style = MaterialTheme.typography.titleMedium, color = fg)
     }
@@ -696,7 +677,7 @@ private fun EditBar(vm: MainViewModel, onMovePage: (Int) -> Unit) {
         Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ExtendedFloatingActionButton(
                 text = { Text("Add widget") },
-                icon = { Ico(R.drawable.ic_add) },
+                icon = { Ico(Res.drawable.ic_add) },
                 onClick = { vm.editingWidget = null; vm.panel = Panel.AddWidget() },
                 containerColor = c.secondaryContainer,
                 contentColor = c.onSecondaryContainer,
@@ -705,7 +686,7 @@ private fun EditBar(vm: MainViewModel, onMovePage: (Int) -> Unit) {
                 { vm.openSettings(SettingsSection.DECK) },
                 containerColor = c.surfaceContainerHigh,
                 contentColor = c.onSurface,
-            ) { Ico(R.drawable.ic_settings) }
+            ) { Ico(Res.drawable.ic_settings) }
         }
 
         // Everything in here acts on the page being shown.
@@ -715,20 +696,20 @@ private fun EditBar(vm: MainViewModel, onMovePage: (Int) -> Unit) {
             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
         ) {
             IconButton({ onMovePage(-1) }, IconButtonDefaults.shapes(), enabled = hasPage && page > 0) {
-                Ico(R.drawable.ic_g_chevron_left)
+                Ico(Res.drawable.ic_g_chevron_left)
             }
             IconButton({ onMovePage(1) }, IconButtonDefaults.shapes(), enabled = hasPage && page < pages - 1) {
-                Ico(R.drawable.ic_chevron_right)
+                Ico(Res.drawable.ic_chevron_right)
             }
             ToolbarDivider()
             IconButton({ vm.panel = Panel.PageSettings(page) }, IconButtonDefaults.shapes(), enabled = hasPage) {
-                Ico(R.drawable.ic_g_page_info)
+                Ico(Res.drawable.ic_g_page_info)
             }
             ToolbarDivider()
             IconButton({ vm.requestRemovePage(page) }, IconButtonDefaults.shapes(), enabled = hasPage) {
-                Ico(R.drawable.ic_delete)
+                Ico(Res.drawable.ic_delete)
             }
-            IconButton({ vm.addPage() }, IconButtonDefaults.shapes()) { Ico(R.drawable.ic_library_add) }
+            IconButton({ vm.addPage() }, IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_library_add) }
         }
 
         Row(
@@ -741,15 +722,15 @@ private fun EditBar(vm: MainViewModel, onMovePage: (Int) -> Unit) {
                 colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
             ) {
                 IconButton({ vm.undo() }, IconButtonDefaults.shapes(), enabled = vm.canUndo) {
-                    Ico(R.drawable.ic_g_undo)
+                    Ico(Res.drawable.ic_g_undo)
                 }
                 IconButton({ vm.redo() }, IconButtonDefaults.shapes(), enabled = vm.canRedo) {
-                    Ico(R.drawable.ic_g_redo)
+                    Ico(Res.drawable.ic_g_redo)
                 }
             }
             ExtendedFloatingActionButton(
                 text = { Text("Done") },
-                icon = { Ico(R.drawable.ic_check) },
+                icon = { Ico(Res.drawable.ic_check) },
                 onClick = { vm.editing = false },
                 containerColor = c.primary,
                 contentColor = c.onPrimary,
@@ -768,48 +749,17 @@ private fun RowScope.ToolbarDivider() = VerticalDivider(
 @Composable
 private fun OverflowBar(vm: MainViewModel) {
     HorizontalFloatingToolbar(expanded = true, colors = FloatingToolbarDefaults.standardFloatingToolbarColors()) {
-        IconButton({ vm.cancelPending() }, IconButtonDefaults.shapes()) { Ico(R.drawable.ic_close) }
+        IconButton({ vm.cancelPending() }, IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_close) }
         Spacer(Modifier.width(8.dp))
         Button({ vm.pendingToNewPage() }, shapes = ButtonDefaults.shapes()) {
-            Ico(R.drawable.ic_library_add, size = 20.dp)
+            Ico(Res.drawable.ic_library_add, size = 20.dp)
             Spacer(Modifier.width(8.dp))
             Text("Add page")
         }
     }
 }
 
-@Composable
-private fun EmptyState(title: String, onHome: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Ico(R.drawable.ic_widgets, tint = c.onSurfaceVariant, size = 56.dp)
-        Spacer(Modifier.height(16.dp))
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = c.onSurface)
-        Spacer(Modifier.height(6.dp))
-        Text("Long press to add widgets", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
-        Spacer(Modifier.height(24.dp))
-        FilledTonalButton(onHome, ButtonDefaults.shapes()) {
-            Ico(R.drawable.ic_home, size = 20.dp)
-            Spacer(Modifier.width(8.dp))
-            Text("Home")
-        }
-    }
-}
 
-@Composable
-private fun PageDots(count: Int, current: Int, modifier: Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        repeat(count) { i ->
-            val w by animateDpAsState(if (i == current) 26.dp else 8.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "dot")
-            Box(
-                Modifier
-                    .size(w, 8.dp)
-                    .clip(CircleShape)
-                    .background(if (i == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-            )
-        }
-    }
-}
 
 /** A widget drawn outside the grid (being carried across pages, or waiting in overflow mode). */
 @Composable
@@ -979,7 +929,7 @@ private fun EmptyCell(modifier: Modifier, enabled: Boolean, onClick: () -> Unit)
             .background(c.onSurface.copy(alpha = 0.09f))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Ico(R.drawable.ic_add, tint = c.onSurface.copy(alpha = 0.25f), size = 28.dp) }
+    ) { Ico(Res.drawable.ic_add, tint = c.onSurface.copy(alpha = 0.25f), size = 28.dp) }
 }
 
 /**
@@ -1117,13 +1067,21 @@ private fun BoxScope.WidgetHost(
                         }
                         .pointerInput("drag") {
                             fun screenPos(p: Offset) = coords[0]?.let { toScreenNow(it, p) }
-                            detectDragGestures(
-                                onDragStart = { off -> screenPos(off)?.let { moveStart(current, it) } },
-                                onDragEnd = { moveEnd() },
-                                onDragCancel = { moveEnd() },
-                            ) { ch, _ ->
-                                ch.consume()
-                                screenPos(ch.position)?.let { moveTo(it) }
+                            // If this gesture is cut off without an end or cancel (the widget left
+                            // composition, input was restarted), still end the move: otherwise the
+                            // deck keeps a held, hidden widget forever.
+                            var started = false
+                            try {
+                                detectDragGestures(
+                                    onDragStart = { off -> screenPos(off)?.let { started = true; moveStart(current, it) } },
+                                    onDragEnd = { started = false; moveEnd() },
+                                    onDragCancel = { started = false; moveEnd() },
+                                ) { ch, _ ->
+                                    ch.consume()
+                                    screenPos(ch.position)?.let { moveTo(it) }
+                                }
+                            } finally {
+                                if (started) moveEnd()
                             }
                         },
                 )
@@ -1159,21 +1117,25 @@ private fun BoxScope.WidgetHost(
                             last[0] = null
                             resizeEnd()
                         }
-                        detectDragGestures(
-                            onDragStart = {
-                                resizing = true
-                                last[0] = null
-                                resizeStart()
-                                update()
-                            },
-                            onDragEnd = { finish() },
-                            onDragCancel = { finish() },
-                        ) { ch, amount ->
-                            ch.consume()
-                            scope.launch {
-                                span.snapTo(span.value + Offset(amount.x / pitch, amount.y / pitch))
-                                update()
+                        try {
+                            detectDragGestures(
+                                onDragStart = {
+                                    resizing = true
+                                    last[0] = null
+                                    resizeStart()
+                                    update()
+                                },
+                                onDragEnd = { finish() },
+                                onDragCancel = { finish() },
+                            ) { ch, amount ->
+                                ch.consume()
+                                scope.launch {
+                                    span.snapTo(span.value + Offset(amount.x / pitch, amount.y / pitch))
+                                    update()
+                                }
                             }
+                        } finally {
+                            if (resizing) finish() // cut off mid-resize, see the drag above
                         }
                     },
             )

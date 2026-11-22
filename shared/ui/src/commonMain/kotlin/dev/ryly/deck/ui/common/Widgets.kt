@@ -1,0 +1,738 @@
+package dev.ryly.deck.ui.common
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
+import androidx.graphics.shapes.CornerRounding
+import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.TransformResult
+import androidx.graphics.shapes.rectangle
+import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.Tone
+import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.res.*
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.DrawableResource
+import kotlin.math.PI
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+// Every deck widget's drawing, shared by the deck and the desktop editor. Live values and actions
+// come from a WidgetEnv: the deck plugs in its device state and root actions, the desktop previews.
+
+/** What a widget shows that isn't in the layout: device state, the clock, a desktop's state. */
+data class WidgetLive(
+    /** Sliders: 0..1. */
+    val level: Float = 0f,
+    /** Toggles: on (for desktop mute toggles, muted). Media: playing. */
+    val on: Boolean = false,
+    /** Volume sliders: show the muted icon. */
+    val muted: Boolean = false,
+    /** Sliders with the absolute format: the raw value for a level (backlight 1..255, volume step). */
+    val absolute: ((Float) -> Int)? = null,
+    val battery: Int = 0,
+    val plugged: Boolean = false,
+    val time: String = "",
+    val ampm: String = "",
+    val date: String = "",
+    /** Label to show when the widget has none of its own (an app's or a command's name). */
+    val label: String? = null,
+    /** Remote widgets: false while their desktop is offline (drawn dimmed, disabled). */
+    val online: Boolean = true,
+    /** When the last action failed (the widget flashes the error color), or null. */
+    val failedAt: Long? = null,
+)
+
+enum class MediaKey { PREVIOUS, PLAY_PAUSE, NEXT }
+
+sealed interface WidgetAction {
+    /** A button tap (for Power, the confirming second tap). */
+    data object Press : WidgetAction
+    data object Toggle : WidgetAction
+    data class Level(val value: Float) : WidgetAction
+    /** Hold-to-press widgets: finger down / up. */
+    data class Hold(val down: Boolean) : WidgetAction
+    data class Media(val key: MediaKey) : WidgetAction
+    /** Long press: open edit mode. */
+    data object Edit : WidgetAction
+    /** The failure flash finished. */
+    data object ClearFailed : WidgetAction
+}
+
+interface WidgetEnv {
+    val editing: Boolean
+    @Composable fun live(w: Widget): WidgetLive
+    fun act(w: Widget, a: WidgetAction)
+    /** App widgets: draws the app's own icon, or null if there's none to draw. */
+    @Composable fun appIcon(w: Widget): (@Composable (Modifier) -> Unit)? = null
+}
+
+// --- icons ---------------------------------------------------------------------------------------
+
+/** A widget type's default icon. */
+val WidgetType.iconRes: DrawableResource get() = iconByName(icon)
+
+/** Drawable by resource name ("ic_volume_up"). */
+fun iconByName(name: String): DrawableResource = Res.allDrawableResources[name] ?: Res.drawable.ic_widgets
+
+/** Custom glyph replacing the default icon, or null. */
+val Widget.glyph: DrawableResource? get() = opts["glyph"]?.let { GLYPHS[it] }
+
+/** The custom glyph if one is set, otherwise [default]. */
+fun Widget.iconOr(default: DrawableResource): DrawableResource = glyph ?: default
+
+/** The icon a widget shows when no custom glyph is set. */
+fun defaultGlyph(w: Widget): DrawableResource = when (w.type) {
+    WidgetType.POWER -> when (w.opt("action")) {
+        "restart" -> Res.drawable.ic_restart_alt
+        "sleep" -> Res.drawable.ic_bedtime
+        else -> Res.drawable.ic_power_settings_new
+    }
+    WidgetType.PC_KEYS -> if (w.opt("mode") == "text") Res.drawable.ic_g_text_fields else w.type.iconRes
+    else -> w.type.iconRes
+}
+
+fun glyphName(key: String) = key.replace('_', ' ').replaceFirstChar { it.uppercase() }
+
+/** Toggle icons: (on, off). */
+private fun toggleIcons(t: WidgetType): Pair<DrawableResource, DrawableResource> = when (t) {
+    WidgetType.WIFI -> Res.drawable.ic_wifi to Res.drawable.ic_wifi_off
+    WidgetType.BLUETOOTH -> Res.drawable.ic_bluetooth to Res.drawable.ic_bluetooth_disabled
+    WidgetType.DND -> Res.drawable.ic_do_not_disturb_on to Res.drawable.ic_do_not_disturb_off
+    WidgetType.TAP_SOUND -> Res.drawable.ic_touch_app to Res.drawable.ic_g_do_not_touch
+    WidgetType.PC_MUTE -> Res.drawable.ic_volume_off to Res.drawable.ic_volume_up
+    WidgetType.PC_MIC_MUTE -> Res.drawable.ic_g_mic_off to Res.drawable.ic_g_mic
+    else -> t.iconRes to t.iconRes
+}
+
+private fun sliderIcon(w: Widget, live: WidgetLive): DrawableResource {
+    w.glyph?.let { return it }
+    val off = live.muted || live.level <= 0f
+    return when (w.type) {
+        WidgetType.VOLUME, WidgetType.PC_VOLUME -> if (off) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up
+        WidgetType.PC_MIC -> if (off) Res.drawable.ic_g_mic_off else Res.drawable.ic_g_mic
+        else -> w.type.iconRes
+    }
+}
+
+// --- the widget ----------------------------------------------------------------------------------
+
+/** One widget, drawn and wired up like the deck does. [enabled] false = edit mode (no actions). */
+@Composable
+fun WidgetContent(env: WidgetEnv, w: Widget, enabled: Boolean) {
+    val live = env.live(w)
+    // Remote actions that failed flash the error color for a moment.
+    var flash by remember { mutableStateOf(false) }
+    LaunchedEffect(live.failedAt) {
+        if (live.failedAt == null) return@LaunchedEffect
+        flash = true
+        delay(1200)
+        flash = false
+        env.act(w, WidgetAction.ClearFailed)
+    }
+    val c = MaterialTheme.colorScheme
+    val colors = if (flash) AccentColors(c.errorContainer, c.onErrorContainer, c.error, c.onError) else toneColors(w, widgetColors(w.color))
+    val active = enabled && live.online
+    val edit = { env.act(w, WidgetAction.Edit) }
+    val alpha by animateFloatAsState(if (live.online || env.editing) 1f else 0.4f, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "online")
+    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
+        when (w.type.kind) {
+            Kind.SLIDER -> BigSlider(
+                live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live), colors, Modifier.fillMaxSize(),
+                enabled = active, corner = 32.dp, showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
+                absolute = if (w.absoluteValue) live.absolute else null,
+            )
+            Kind.TOGGLE -> {
+                val (onIcon, offIcon) = toggleIcons(w.type)
+                ToggleWidget(w, colors, live.on, onIcon, offIcon, active, edit) { env.act(w, WidgetAction.Toggle) }
+            }
+            Kind.MEDIA -> MediaWidget(env, live, w, colors, active)
+            Kind.DISPLAY -> if (w.type == WidgetType.CLOCK) ClockWidget(live, w, colors) else BatteryWidget(live, w, colors)
+            Kind.LABEL -> if (w.type == WidgetType.TEXT) TextWidget(w, colors) else IconWidget(w, colors)
+            Kind.BUTTON -> when (w.type) {
+                WidgetType.POWER -> PowerWidget(env, w, colors, active, edit)
+                WidgetType.APP -> AppWidget(env, live, w, colors, active, edit)
+                WidgetType.PC_KEYS -> KeysWidget(env, w, colors, active, edit)
+                else -> {
+                    val shown = if (live.label != null) w.copy(label = w.label.ifBlank { live.label }) else w
+                    ButtonWidget(shown, colors, w.iconOr(defaultGlyph(w)), active, edit) { env.act(w, WidgetAction.Press) }
+                }
+            }
+        }
+    }
+}
+
+/** Sends a shortcut (tapped, or held down while pressed) or types text on a desktop. */
+@Composable
+private fun KeysWidget(env: WidgetEnv, w: Widget, colors: AccentColors, enabled: Boolean, edit: () -> Unit) {
+    val text = w.opt("mode") == "text"
+    val keys = w.opt("keys")
+    val hold = !text && w.opt("hold") == "1" && keys != null
+    val icon = w.iconOr(defaultGlyph(w))
+    val shown = w.copy(label = w.label.ifBlank { if (text) w.opt("text")?.take(16).orEmpty() else keys?.uppercase()?.replace("+", " + ").orEmpty() })
+    if (hold) {
+        val interaction = remember { MutableInteractionSource() }
+        LaunchedEffect(interaction, keys, enabled) {
+            var down = false
+            interaction.interactions.collect { i ->
+                when (i) {
+                    is PressInteraction.Press -> if (!down) { down = true; env.act(w, WidgetAction.Hold(true)) }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> if (down) { down = false; env.act(w, WidgetAction.Hold(false)) }
+                }
+            }
+        }
+        // A long hold is the point here, so it doesn't open edit mode (long-press the deck elsewhere).
+        ShapedButton(shown, colors.container, enabled, onLongClick = {}, onClick = {}, interaction = interaction) { side, rot ->
+            IconLabel(shown, icon, colors.onContainer, side, rot)
+        }
+    } else {
+        ButtonWidget(shown, colors, icon, enabled, edit) { env.act(w, WidgetAction.Press) }
+    }
+}
+
+/**
+ * Single-color widgets draw from container/onContainer: dim as is, bright swaps in the fill pair,
+ * flat drops the background and colors the content with the fill.
+ */
+fun toneColors(w: Widget, base: AccentColors): AccentColors = if (!w.type.toned) base else when (w.tone) {
+    Tone.BRIGHT -> base.copy(container = base.fill, onContainer = base.onFill)
+    Tone.DIM -> base
+    Tone.FLAT -> base.copy(container = Color.Transparent, onContainer = base.fill)
+}
+
+/** Text options: "align" = "center" (default start), "size" = "s" / "l" (default medium). */
+@Composable
+private fun TextWidget(w: Widget, colors: AccentColors) {
+    val center = w.opt("align") == "center"
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container)) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 10.dp),
+            contentAlignment = if (center) Alignment.Center else Alignment.CenterStart,
+        ) {
+            val d = LocalDensity.current
+            val factor = when (w.opt("size")) { "s" -> 0.3f; "l" -> 0.62f; else -> 0.44f }
+            // Sized from the height (one row reads as a title), shrunk to fit the width.
+            val max = with(d) { (minOf(maxHeight, 200.dp) * factor).toSp() }
+            var actual by remember(max) { mutableStateOf(max) }
+            val base = MaterialTheme.typography.headlineLarge
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (w.showIcon) {
+                    Ico(w.iconOr(w.type.iconRes), tint = colors.onContainer, size = with(d) { actual.toDp() } * 1.15f)
+                    Spacer(Modifier.width(with(d) { actual.toDp() } * 0.4f))
+                }
+                BasicText(
+                    w.displayLabel,
+                    style = base.copy(color = colors.onContainer, fontSize = max, lineHeight = max * 1.15f, fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = max),
+                    onTextLayout = { actual = it.layoutInput.style.fontSize },
+                )
+            }
+        }
+    }
+}
+
+/** A big icon with optional text centered underneath. */
+@Composable
+private fun IconWidget(w: Widget, colors: AccentColors) {
+    Box(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container),
+        contentAlignment = Alignment.Center,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+            val side = min(maxWidth.value, maxHeight.value).dp
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Ico(w.iconOr(w.type.iconRes), tint = colors.onContainer, size = side * if (w.showLabel) 0.5f else 0.66f)
+                if (w.showLabel) {
+                    Spacer(Modifier.height(side * 0.05f))
+                    Text(
+                        w.displayLabel,
+                        style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge,
+                        color = colors.onContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shapes a button widget can take. 0/1 are rounded rects; the rest are expressive polygons kept square.
+ * [preview] draws shape 0 with proportional corners so it doesn't read as a circle at swatch size.
+ */
+@Composable
+fun widgetShape(index: Int, pressed: Float = 0f, preview: Boolean = false): Shape = when (index) {
+    0 -> if (preview) RoundedCornerShape(percent = 26) else RoundedCornerShape(lerp(32.dp, 64.dp, pressed))
+    1 -> RoundedCornerShape(percent = (50 - 26 * pressed).roundToInt())
+    2 -> MaterialShapes.Cookie9Sided.toShape()
+    3 -> MaterialShapes.Clover4Leaf.toShape()
+    4 -> MaterialShapes.SoftBurst.toShape()
+    else -> MaterialShapes.Arch.toShape()
+}
+
+fun isPolygon(index: Int) = index >= 2
+
+/**
+ * Shared press-to-morph surface for button-like widgets. Toggles may pass [on] with a different
+ * [Widget.shapeOn]; the outline then morphs between the off and on shapes.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShapedButton(
+    w: Widget,
+    container: Color,
+    enabled: Boolean,
+    onLongClick: () -> Unit,
+    onClick: () -> Unit,
+    on: Boolean? = null,
+    interaction: MutableInteractionSource = remember { MutableInteractionSource() },
+    content: @Composable (side: Dp, rotation: Float) -> Unit,
+) {
+    val pressed by interaction.collectIsPressedAsState()
+    val p by animateFloatAsState(if (pressed) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "p")
+    val bg by animateColorAsState(container, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
+    val morphing = on != null && w.shapeOn != w.shape
+    val density = LocalDensity.current
+    val morph = remember(w.shape, w.shapeOn, morphing, density) { if (morphing) ShapeMorph(w.shape, w.shapeOn, density) else null }
+    val t by animateFloatAsState(if (on == true) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "t")
+    val shownIndex = if (on == true) w.shapeOn else w.shape
+    val poly = !morphing && isPolygon(shownIndex)
+    val shape = morph?.shape(t) ?: widgetShape(shownIndex, p)
+    val rot = if (poly) 30f * p else 0f
+
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val side = min(maxWidth.value, maxHeight.value).dp
+        Box(
+            Modifier
+                .then(if (poly) Modifier.aspectRatio(1f) else Modifier.fillMaxSize())
+                .graphicsLayer { scaleX = 1f - 0.06f * p; scaleY = 1f - 0.06f * p; rotationZ = rot }
+                .clip(shape)
+                .background(bg)
+                .combinedClickable(
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) { content(side, rot) }
+    }
+}
+
+/** Outline morph between two widget shapes, sized to the widget. Morphs are cached per size. */
+private class ShapeMorph(private val from: Int, private val to: Int, private val density: Density) {
+    private var size = Size.Unspecified
+    private var morph: Morph? = null
+
+    private fun polygon(index: Int, w: Float, h: Float): RoundedPolygon {
+        val short = min(w, h)
+        return when (index) {
+            0 -> RoundedPolygon.rectangle(
+                w, h, CornerRounding(min(with(density) { 32.dp.toPx() }, short / 2f - 1f)), centerX = w / 2f, centerY = h / 2f,
+            )
+            1 -> RoundedPolygon.rectangle(w, h, CornerRounding(short / 2f - 1f), centerX = w / 2f, centerY = h / 2f)
+            else -> {
+                val src = POLYGONS[(index - 2).coerceIn(0, POLYGONS.lastIndex)]
+                val b = src.calculateBounds()
+                val scale = short / maxOf(b[2] - b[0], b[3] - b[1])
+                val cx = (b[0] + b[2]) / 2f
+                val cy = (b[1] + b[3]) / 2f
+                src.transformed { x, y -> TransformResult((x - cx) * scale + w / 2f, (y - cy) * scale + h / 2f) }
+            }
+        }
+    }
+
+    fun path(s: Size, t: Float): Path {
+        if (s != size || morph == null) {
+            size = s
+            morph = Morph(polygon(from, s.width, s.height), polygon(to, s.width, s.height))
+        }
+        return Path().apply {
+            var first = true
+            morph!!.forEachCubic(t) { c ->
+                if (first) { moveTo(c.anchor0X, c.anchor0Y); first = false }
+                cubicTo(c.control0X, c.control0Y, c.control1X, c.control1Y, c.anchor1X, c.anchor1Y)
+            }
+            close()
+        }
+    }
+
+    fun shape(t: Float): Shape = object : Shape {
+        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
+            Outline.Generic(path(size, t))
+    }
+
+    private companion object {
+        val POLYGONS = listOf(MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.SoftBurst, MaterialShapes.Arch)
+    }
+}
+
+@Composable
+private fun IconLabel(w: Widget, icon: DrawableResource, tint: Color, side: Dp, rot: Float) {
+    Column(Modifier.graphicsLayer { rotationZ = -rot }, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (w.showIcon) Ico(icon, tint = tint, size = (side * 0.3f).coerceIn(28.dp, 72.dp))
+        if (w.showLabel) {
+            if (w.showIcon) Spacer(Modifier.height(8.dp))
+            Text(
+                w.displayLabel,
+                style = if (side > 160.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ButtonWidget(
+    w: Widget, colors: AccentColors, icon: DrawableResource, enabled: Boolean, onLongClick: () -> Unit, onClick: () -> Unit,
+) = ShapedButton(w, colors.container, enabled, onLongClick, onClick) { side, rot ->
+    IconLabel(w, icon, colors.onContainer, side, rot)
+}
+
+@Composable
+private fun ToggleWidget(
+    w: Widget, colors: AccentColors, on: Boolean, onIcon: DrawableResource, offIcon: DrawableResource,
+    enabled: Boolean, onLongClick: () -> Unit, onToggle: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val fg by animateColorAsState(if (on) colors.onFill else c.onSurfaceVariant, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fg")
+    val off = c.surfaceContainerHigh
+    ShapedButton(w, if (on) colors.fill else off, enabled, onLongClick, onToggle, on = on) { side, rot ->
+        IconLabel(w, w.iconOr(if (on) onIcon else offIcon), fg, side, rot)
+    }
+}
+
+/** Power actions need a second tap within 3s, so a stray touch can't shut the device down. */
+@Composable
+private fun PowerWidget(env: WidgetEnv, w: Widget, colors: AccentColors, enabled: Boolean, onLongClick: () -> Unit) {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) { if (armed) { delay(3000); armed = false } }
+    val action = w.opt("action") ?: "off"
+    val icon = w.iconOr(
+        when (action) {
+            "restart" -> Res.drawable.ic_restart_alt
+            "sleep" -> Res.drawable.ic_bedtime
+            else -> Res.drawable.ic_power_settings_new
+        },
+    )
+    val c = MaterialTheme.colorScheme
+    ShapedButton(w, if (armed) c.error else colors.container, enabled, onLongClick, {
+        if (!armed) {
+            armed = true
+        } else {
+            armed = false
+            env.act(w, WidgetAction.Press)
+        }
+    }) { side, rot ->
+        IconLabel(w, if (armed) Res.drawable.ic_check else icon, if (armed) c.onError else colors.onContainer, side, rot)
+    }
+}
+
+@Composable
+private fun AppWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors: AccentColors, enabled: Boolean, onLongClick: () -> Unit) {
+    // The deck draws the app's own icon; null when the app isn't installed (or on the desktop).
+    val app = env.appIcon(w)
+    val inline = w.w > w.h && !isPolygon(w.shape) && w.showIcon && w.showLabel
+    ShapedButton(w, colors.container, enabled, onLongClick, {
+        env.act(w, WidgetAction.Press)
+    }) { side, rot ->
+        if (app != null && w.glyph != null) {
+            val text = w.label.ifBlank { live.label.orEmpty() }
+            if (inline) {
+                Row(
+                    Modifier.graphicsLayer { rotationZ = -rot }.padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Ico(w.glyph!!, tint = colors.onContainer, size = (side * 0.36f).coerceIn(28.dp, 72.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text,
+                        style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        color = colors.onContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                // A custom glyph replaces the app's own icon.
+                IconLabel(w.copy(label = text), w.glyph!!, colors.onContainer, side, rot)
+            }
+        } else if (app != null) {
+            val text = w.label.ifBlank { live.label.orEmpty() }
+            if (inline) {
+                val s = (side * 0.58f).coerceAtMost(160.dp)
+                Row(
+                    Modifier.graphicsLayer { rotationZ = -rot }.padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { app(Modifier.fillMaxSize()) }
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text,
+                        style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                        color = colors.onContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Column(Modifier.graphicsLayer { rotationZ = -rot }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    val s = (side * if (w.showLabel) 0.5f else 0.62f).coerceAtMost(160.dp)
+                    if (w.showIcon) Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { app(Modifier.fillMaxSize()) }
+                    if (w.showLabel) {
+                        if (w.showIcon) Spacer(Modifier.height(8.dp))
+                        Text(
+                            text, style = MaterialTheme.typography.labelLarge, color = colors.onContainer,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                }
+            }
+        } else {
+            IconLabel(w.withShowIcon(true), Res.drawable.ic_add, colors.onContainer, side, rot)
+        }
+    }
+}
+
+@Composable
+private fun MediaWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors: AccentColors, enabled: Boolean) {
+    val playing = live.on
+    val wide = w.w >= 2 || w.h >= 2
+    val vertical = w.h > w.w
+    Box(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container),
+        contentAlignment = Alignment.Center,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+            val n = if (wide) 3 else 1
+            val along = if (vertical) maxHeight else maxWidth
+            val cross = if (vertical) maxWidth else maxHeight
+            val btn = min(cross.value, (along.value - 12f * (n - 1)) / n).dp
+            val content: @Composable () -> Unit = {
+                if (wide) MediaButton(Res.drawable.ic_skip_previous, btn * 0.8f, colors, false, enabled) { env.act(w, WidgetAction.Media(MediaKey.PREVIOUS)) }
+                MediaButton(if (playing) Res.drawable.ic_pause else Res.drawable.ic_play_arrow, btn, colors, true, enabled, morph = playing) {
+                    env.act(w, WidgetAction.Media(MediaKey.PLAY_PAUSE))
+                }
+                if (wide) MediaButton(Res.drawable.ic_skip_next, btn * 0.8f, colors, false, enabled) { env.act(w, WidgetAction.Media(MediaKey.NEXT)) }
+            }
+            if (vertical) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) { content() }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaButton(
+    icon: DrawableResource, size: Dp, colors: AccentColors, primary: Boolean, enabled: Boolean,
+    morph: Boolean = false, onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    // Expressive: the play button is round when paused and squircle while playing.
+    val corner by animateFloatAsState(
+        when { pressed -> 22f; morph -> 30f; else -> 50f }, MaterialTheme.motionScheme.fastSpatialSpec(), label = "c",
+    )
+    val shape = RoundedCornerShape(percent = corner.roundToInt())
+    Box(
+        Modifier
+            .size(size)
+            .clip(shape)
+            .background(if (primary) colors.fill else Color.Transparent)
+            .combinedClickable(enabled = enabled, interactionSource = interaction, indication = ripple(), onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Ico(icon, tint = if (primary) colors.onFill else colors.onContainer, size = (size * 0.45f).coerceAtMost(64.dp)) }
+}
+
+@Composable
+private fun ClockWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
+    val time = live.time
+    val ampm = live.ampm
+    val showDate = (w.h >= 2 || w.w >= 3) && w.opt("date") != "0"
+    Box(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container),
+        contentAlignment = Alignment.Center,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            val d = LocalDensity.current
+            val size = with(d) { min(maxHeight.toPx() * if (showDate) 0.42f else 0.6f, maxWidth.toPx() * 0.26f).toSp() }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    buildAnnotatedString {
+                        append(time)
+                        if (ampm.isNotEmpty()) withStyle(SpanStyle(fontSize = size * 0.4f)) { append(ampm) }
+                    },
+                    fontSize = size, fontWeight = FontWeight.Medium, color = colors.onContainer, maxLines = 1,
+                )
+                if (showDate) {
+                    Text(
+                        live.date,
+                        fontSize = size * 0.28f, color = colors.onContainer.copy(alpha = 0.75f), maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Battery fill. Options: "dir" up/down/left/right, "wave" = "1" for a wavy edge, "icon" = "1". */
+@Composable
+private fun BatteryWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
+    val b = live
+    val level by animateFloatAsState(b.battery / 100f, tween(300), label = "lvl")
+    val c = MaterialTheme.colorScheme
+    val dir = w.opt("dir") ?: "up"
+    val wave = w.opt("wave") == "1"
+    val showIcon = w.showIcon
+    val fill = if (b.battery <= 15 && !b.plugged) c.error else colors.fill
+    BoxWithConstraints(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) { drawBatteryFill(level, dir, wave, fill) }
+        val d = LocalDensity.current
+        val extras = (if (showIcon) 1 else 0) + (if (w.showLabel) 1 else 0)
+        val size = with(d) { min(maxHeight.toPx() * (0.36f - 0.07f * extras), maxWidth.toPx() * 0.3f).toSp() }
+        // The center is covered once the fill passes halfway, whichever way it runs.
+        val fg = if (level > 0.5f) colors.onFill else c.onSurface
+        val iconSize = (min(maxWidth.value, maxHeight.value) * 0.2f).dp.coerceIn(20.dp, 48.dp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (showIcon) {
+                Ico(
+                    w.glyph ?: if (b.plugged) Res.drawable.ic_power else Res.drawable.ic_battery_full,
+                    tint = fg, size = iconSize,
+                )
+            }
+            Text(
+                buildAnnotatedString {
+                    append("${b.battery}")
+                    withStyle(SpanStyle(fontSize = size * 0.5f)) { append("%") }
+                },
+                fontSize = size, fontWeight = FontWeight.SemiBold, color = fg,
+            )
+            if (w.showLabel) {
+                Text(
+                    w.displayLabel, style = MaterialTheme.typography.labelLarge, color = fg,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            } else if (b.plugged && !showIcon) {
+                BatteryGlyph(b.battery / 100f, true)
+            }
+        }
+    }
+}
+
+/** The wavy edge is static: the deck has no idle animation (see docs/launcher.md). */
+private fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean, color: Color) {
+    if (level <= 0f) return
+    val vertical = dir == "up" || dir == "down"
+    val along = if (vertical) size.height else size.width
+    val cross = if (vertical) size.width else size.height
+    val edge = along * level // distance of the fill edge from where the fill starts
+    if (!wave || level >= 0.999f) {
+        when (dir) {
+            "down" -> drawRect(color, Offset.Zero, Size(size.width, edge))
+            "right" -> drawRect(color, Offset.Zero, Size(edge, size.height))
+            "left" -> drawRect(color, Offset(size.width - edge, 0f), Size(edge, size.height))
+            else -> drawRect(color, Offset(0f, size.height - edge), Size(size.width, edge))
+        }
+        return
+    }
+    // Build the shape in "fill runs along +a from a=0" coordinates, then map to the real direction.
+    // Fixed-size ripples, so every widget size gets the same fine wave.
+    val amp = min(along * 0.015f, 2.dp.toPx())
+    val wavelength = 28.dp.toPx()
+    fun map(a: Float, x: Float): Offset = when (dir) {
+        "down" -> Offset(x, a)
+        "right" -> Offset(a, x)
+        "left" -> Offset(size.width - a, x)
+        else -> Offset(x, size.height - a)
+    }
+    val path = Path()
+    val start = map(0f, 0f)
+    path.moveTo(start.x, start.y)
+    val steps = (cross / 2.dp.toPx()).toInt().coerceAtLeast(16)
+    for (i in 0..steps) {
+        val x = cross * i / steps
+        val a = edge + amp * sin(x / wavelength * 2f * PI.toFloat())
+        val p = map(a, x)
+        path.lineTo(p.x, p.y)
+    }
+    val end = map(0f, cross)
+    path.lineTo(end.x, end.y)
+    path.close()
+    drawPath(path, color)
+}

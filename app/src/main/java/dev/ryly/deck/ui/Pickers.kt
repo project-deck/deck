@@ -1,7 +1,9 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.*
+
 import android.content.ComponentName
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,14 +49,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
-import dev.ryly.deck.R
 import dev.ryly.deck.data.AppEntry
-import dev.ryly.deck.data.GLYPHS
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 
 /** Readable name for a glyph key: "power_settings_new" -> "Power settings new". */
-fun glyphName(key: String) = key.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 /** Extra search words for glyphs whose names don't say what people look for. */
 private val GLYPH_KEYWORDS = mapOf(
@@ -101,16 +100,6 @@ private fun matches(query: String, haystack: String): Boolean {
     return words.all { it in h }
 }
 
-/** The icon a widget shows when no custom glyph is set. */
-@DrawableRes
-fun defaultGlyph(w: Widget): Int = when (w.type) {
-    WidgetType.POWER -> when (w.opt("action")) {
-        "restart" -> R.drawable.ic_restart_alt
-        "sleep" -> R.drawable.ic_bedtime
-        else -> R.drawable.ic_power_settings_new
-    }
-    else -> w.type.icon
-}
 
 /** The app an App widget launches, if it's still installed. */
 fun widgetApp(vm: MainViewModel, w: Widget): AppEntry? {
@@ -124,9 +113,9 @@ fun SearchField(query: String, onChange: (String) -> Unit, modifier: Modifier = 
         value = query,
         onValueChange = { onChange(it.take(32)) },
         placeholder = { Text("Search") },
-        leadingIcon = { Ico(R.drawable.ic_search) },
+        leadingIcon = { Ico(Res.drawable.ic_search) },
         trailingIcon = if (query.isNotEmpty()) {
-            { IconButton({ onChange("") }) { Ico(R.drawable.ic_close) } }
+            { IconButton({ onChange("") }) { Ico(Res.drawable.ic_close) } }
         } else null,
         singleLine = true,
         shape = CircleShape,
@@ -151,7 +140,7 @@ private fun PickerFrame(
         }
         Spacer(Modifier.height(16.dp))
         Box(Modifier.fillMaxWidth().height(400.dp)) {
-            if (empty) Ico(R.drawable.ic_search, Modifier.align(Alignment.Center).alpha(0.3f), size = 56.dp)
+            if (empty) Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center).alpha(0.3f), size = 56.dp)
             else content()
         }
     }
@@ -194,7 +183,7 @@ fun IconPickerPanel(vm: MainViewModel, w: Widget) {
                 if (w.type == WidgetType.APP) {
                     val app = widgetApp(vm, w)
                     if (app != null) Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
-                    else Ico(R.drawable.ic_apps)
+                    else Ico(Res.drawable.ic_apps)
                 } else {
                     Ico(default)
                 }
@@ -305,9 +294,9 @@ fun PickerButton(
             }
         }
         if (!isDefault && onReset != null) {
-            IconButton(onReset) { Ico(R.drawable.ic_close, tint = c.onSurfaceVariant) }
+            IconButton(onReset) { Ico(Res.drawable.ic_close, tint = c.onSurfaceVariant) }
         } else {
-            Ico(R.drawable.ic_chevron_right, Modifier.padding(horizontal = 12.dp), tint = c.onSurfaceVariant)
+            Ico(Res.drawable.ic_chevron_right, Modifier.padding(horizontal = 12.dp), tint = c.onSurfaceVariant)
         }
     }
 }

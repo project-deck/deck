@@ -1,7 +1,10 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import org.jetbrains.compose.resources.DrawableResource
+import dev.ryly.deck.ui.common.*
+
 import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.animateColorAsState
@@ -87,7 +90,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
-import dev.ryly.deck.R
 import dev.ryly.deck.data.SwitcherApp
 import dev.ryly.deck.data.SwitcherRepository
 import dev.ryly.deck.sys.Root
@@ -239,7 +241,7 @@ fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
                 contentAlignment = Alignment.Center,
             ) {
                 if (ordered.isEmpty()) {
-                    Ico(R.drawable.ic_recents, Modifier.alpha(0.28f), size = 72.dp)
+                    Ico(Res.drawable.ic_recents, Modifier.alpha(0.28f), size = 72.dp)
                 } else {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides keepMargin) {
                         LazyRow(
@@ -330,7 +332,7 @@ fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SwitcherActionButton(
-                icon = R.drawable.ic_arrow_back,
+                icon = Res.drawable.ic_arrow_back,
                 label = "Back",
                 enabled = true,
                 emphasized = false,
@@ -348,7 +350,7 @@ fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
             ) { vm.switcherOpen = false }
 
             SwitcherActionButton(
-                icon = R.drawable.ic_close,
+                icon = Res.drawable.ic_close,
                 label = "Close all",
                 enabled = hasClosable,
                 emphasized = true,
@@ -482,7 +484,7 @@ private fun SwitcherCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Ico(R.drawable.ic_g_arrow_upward, tint = c.onPrimaryContainer, size = 16.dp)
+                Ico(Res.drawable.ic_g_arrow_upward, tint = c.onPrimaryContainer, size = 16.dp)
                 Text(
                     "Close?",
                     style = MaterialTheme.typography.labelLarge,
@@ -638,7 +640,7 @@ private fun formatUsage(rssKb: Long, cpuPct: Float): String? {
 
 @Composable
 private fun SwitcherActionButton(
-    @DrawableRes icon: Int,
+    icon: DrawableResource,
     label: String,
     enabled: Boolean,
     emphasized: Boolean,

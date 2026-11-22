@@ -13,4 +13,11 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "RetroidDeck"
+
+// Android deck (home app + macro pad)
 include(":app")
+// Desktop companion (Compose Multiplatform, Linux first)
+include(":desktop")
+// Shared by the deck and the desktop (Kotlin Multiplatform: Android + JVM)
+include(":shared:core") // deck model + layout rules, wire protocol (no UI)
+include(":shared:ui")   // theme, widget drawing, grid geometry, icons and font (Compose)

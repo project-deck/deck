@@ -31,6 +31,24 @@ Toolchain: AGP 9.5.2, Gradle 9.8.2 (JDK 21 daemon), Kotlin Compose plugin 2.4.21
 
 ## Code map
 
+The model, layout rules, theme, widget drawing, icons and font are in `shared/` so the desktop editor uses the same code (see [desktop.md](desktop.md)):
+
+```
+shared/core/src/commonMain/kotlin/dev/ryly/deck/
+  data/Model.kt       WidgetType catalogue, Widget, PageInfo, DeckLayout (placement, parking), Look, color presets
+  protocol/           deck ↔ desktop messages and DTO mapping
+shared/ui/src/commonMain/
+  kotlin/dev/ryly/deck/ui/common/
+    Widgets.kt        every widget's drawing (shaped buttons, toggles, sliders, media, clock, battery, labels); WidgetEnv supplies live values and actions
+    Visuals.kt        Ico, focus rings, BigSlider, BatteryGlyph
+    Theme.kt          seed/dynamic schemes, AppTheme, widget colors, typography (systemScheme is per platform)
+    Grid.kt           DeckGrid geometry and spacing, EmptyState, PageDots
+    Glyphs.kt         generated glyph map
+  composeResources/   all icons (drawable/ic_*.xml) and Google Sans Flex
+```
+
+The app:
+
 ```
 app/src/main/java/dev/ryly/deck/
   MainActivity.kt     window, gamepad mapping, dock watcher, idle dim/off
@@ -38,8 +56,12 @@ app/src/main/java/dev/ryly/deck/
   data/
     Apps.kt           launchable apps, usage stats, Games/Software auto-detection
     Switcher.kt       running/loaded recents + active foreground services + task snapshots via root
-    Deck.kt           WidgetType catalogue, Widget, PageInfo, DeckLayout (placement, parking), DeckStore
+    Deck.kt           DeckStore (layout storage; the model is in shared/core)
     Settings.kt       Settings + AppPrefs and their stores
+  link/
+    DeckLink.kt       desktop companion: discovery, pairing, TLS WebSocket per paired PC (see desktop.md)
+    PcStore.kt        paired desktops (pcs.xml) and this deck's id
+    Mapping.kt        model <-> protocol DTOs, DeckInfo for editors
   sys/
     DeviceState.kt    live brightness/volume/battery/network/radios/media + setters, isDocked()
     Root.kt           `su -c` wrapper, permission self-grant, sleep/reboot/shutdown
@@ -51,12 +73,12 @@ app/src/main/java/dev/ryly/deck/
     Notifications.kt  status-bar bell button and the slide-down notifications panel
     Switcher.kt       in-app app switcher (running apps, background services, RAM/CPU usage, 2-step close / close all)
     Deck.kt           grid pages, edit mode (drag/resize/carry, page flips, overflow mode), pixel shift
-    Widgets.kt        widget rendering (shaped buttons, toggles, media, clock, battery)
+    Widgets.kt        DeckWidgetEnv: the deck's live state and actions for the shared widget drawing
     WidgetSidebar.kt  per-widget editor (label, color, shape, options)
     Panels.kt         modal panels: sliders, power, app options, add widget, page settings
-    SettingsScreen.kt settings: Appearance, Home, Deck, Setup, About (+ Android shortcut)
-    Components.kt     shared pieces: focus ring, menu item, BigSlider, AppIcon
-    Theme.kt          dynamic color, seed presets, per-page themes and blending, container-color repair
+    SettingsScreen.kt settings: Appearance, Home, Deck, Computers (pairing), Setup, About (+ Android shortcut)
+    Components.kt     menu item, AppIcon, Overlay (focus rings and BigSlider are in shared/ui)
+    Theme.kt          per-page theme helpers (the theme itself is in shared/ui)
 ```
 
 The state lives in one `MainViewModel` as Compose `mutableStateOf` values; there's no navigation library. `Screen` (LAUNCHER/DECK) plus the `allApps`, `panel` and `settingsOpen` flags decide what's on screen.
@@ -100,8 +122,9 @@ On the deck, the first touch or B press after the screen dims only wakes it; it 
 | Icon | Label | A big icon with optional text centered under it |
 | Media | Media | Play/pause for the active media session. Previous and next appear when the widget is wide |
 | Clock, Battery | Display | |
+| PC volume, Mic volume, Mute, Mic mute, Command, Keystroke | Slider / Toggle / Button | Act on a paired desktop (`opts["src"]`); see [desktop.md](desktop.md). Listed under each PC in Add widget; dim while it's offline |
 
-Each widget has a label, a color (a Material You role or a preset seed color), a tone for single-color widgets (buttons, Clock, labels: bright, dim, or flat = colored content with no background, `opts["tone"]`; labels start flat white), a shape (6 options, including expressive polygons), and a show-label flag. Buttons, toggles, sliders, App and Battery can hide their icon or swap it for another glyph (stored by name in `opts["glyph"]`; `opts["icon"]` is "0" to hide, or "1" to show on Battery, where it's off by default). In the sidebar, the icon and the App widget's app are a single row each that opens a searchable picker panel (`ui/Pickers.kt`); the icon row shows a "Default" pill while no custom glyph is set. The glyphs (about 180 Material Symbols, rounded filled) are generated: add names to `scripts/gen-glyphs.py` and run it with an `@iconify-json/material-symbols` `icons.json`; it writes `res/drawable/ic_g_*.xml` and `data/Glyphs.kt`, reusing an existing `ic_<name>` drawable where there is one. Sliders draw a pill handle bar inside the top of their fill and show their value big and centered, inverting where the fill crosses it. It shows while touched and for 1.8 s afterwards, or all the time with "Always show value" (`opts["value"]`). It's a percentage, or with `opts["fmt"] = "abs"` the raw value: backlight 1–255 or volume step. Changing the grid size re-places widgets, adding pages if needed.
+Each widget has a label, a color (a Material You role or a preset seed color), a tone for single-color widgets (buttons, Clock, labels: bright, dim, or flat = colored content with no background, `opts["tone"]`; labels start flat white), a shape (6 options, including expressive polygons), and a show-label flag. Buttons, toggles, sliders, App and Battery can hide their icon or swap it for another glyph (stored by name in `opts["glyph"]`; `opts["icon"]` is "0" to hide, or "1" to show on Battery, where it's off by default). In the sidebar, the icon and the App widget's app are a single row each that opens a searchable picker panel (`ui/Pickers.kt`); the icon row shows a "Default" pill while no custom glyph is set. The glyphs (about 180 Material Symbols, rounded filled) are generated: add names to `scripts/gen-glyphs.py` and run it with an `@iconify-json/material-symbols` `icons.json`; it writes `shared/ui/src/commonMain/composeResources/drawable/ic_g_*.xml` and `shared/ui/.../ui/common/Glyphs.kt`, reusing an existing `ic_<name>` drawable where there is one. Sliders draw a pill handle bar inside the top of their fill and show their value big and centered, inverting where the fill crosses it. It shows while touched and for 1.8 s afterwards, or all the time with "Always show value" (`opts["value"]`). It's a percentage, or with `opts["fmt"] = "abs"` the raw value: backlight 1–255 or volume step. Changing the grid size re-places widgets, adding pages if needed.
 
 Battery fills up, down, left or right (`opts["dir"]`), with a flat or wavy edge (`opts["wave"] = "1"`). The wave is a fixed-size static ripple, not animated.
 
@@ -146,6 +169,7 @@ Shared prefs in `/data/data/dev.ryly.deck/shared_prefs/`:
 | `settings.xml` | `v1`: JSON of `Settings` |
 | `apps.xml` | Hidden apps and Games/Software overrides |
 | `launches.xml` | Last-launch times (adds to usage stats for ordering) |
+| `pcs.xml` | This deck's id and paired desktops (pinned certificate fingerprint, token, last address) |
 
 ## Device quirks
 

@@ -1,9 +1,12 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.res.*
+import org.jetbrains.compose.resources.DrawableResource
+import dev.ryly.deck.ui.common.*
+
 import android.content.Context
 import android.content.Intent
 import android.text.format.DateFormat
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -91,7 +94,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.R
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.ClockFormat
@@ -346,7 +348,7 @@ private fun AllAppsArt(tile: Dp) {
                 .clip(MaterialShapes.Cookie9Sided.toShape())
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
-        ) { Ico(R.drawable.ic_apps, tint = MaterialTheme.colorScheme.onPrimaryContainer, size = tile * 0.18f) }
+        ) { Ico(Res.drawable.ic_apps, tint = MaterialTheme.colorScheme.onPrimaryContainer, size = tile * 0.18f) }
     }
 }
 
@@ -386,7 +388,7 @@ private fun SystemDock(
     ) {
         @Composable
         fun B(
-            @DrawableRes icon: Int, label: String, hue: Hue?, filled: Boolean = false, dim: Boolean = false,
+            icon: DrawableResource, label: String, hue: Hue?, filled: Boolean = false, dim: Boolean = false,
             onLong: (() -> Unit)? = null, glyph: (@Composable (Color) -> Unit)? = null, onClick: () -> Unit,
         ) {
             val t = tint(hue).let { if (dim) c.onSurfaceVariant.copy(alpha = 0.5f) else it }
@@ -403,14 +405,14 @@ private fun SystemDock(
         val brightness by vm.device.brightness.collectAsState()
 
         Box(Modifier.focusProperties { left = FocusRequester.Cancel }) {
-            B(R.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
+            B(Res.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
         }
-        B(R.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
-        B(R.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
+        B(Res.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
+        B(Res.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
         // Wi-Fi, Bluetooth and Volume show live status; long-press toggles the radios.
         when {
             net.type == NetType.ETHERNET -> B(
-                R.drawable.ic_lan,
+                Res.drawable.ic_lan,
                 "Ethernet",
                 Hue.CYAN,
                 onLong = { scope.launch { vm.device.setWifi(!wifiOn) } }) {
@@ -418,7 +420,7 @@ private fun SystemDock(
             }
 
             net.type == NetType.WIFI -> B(
-                R.drawable.ic_wifi,
+                Res.drawable.ic_wifi,
                 net.ssid ?: "Wi-Fi",
                 Hue.CYAN,
                 onLong = { scope.launch { vm.device.setWifi(false) } },
@@ -427,7 +429,7 @@ private fun SystemDock(
             }
 
             else -> B(
-                if (wifiOn) R.drawable.ic_wifi else R.drawable.ic_wifi_off,
+                if (wifiOn) Res.drawable.ic_wifi else Res.drawable.ic_wifi_off,
                 if (wifiOn) "Wi-Fi" else "Wi-Fi off",
                 Hue.CYAN,
                 dim = true,
@@ -435,7 +437,7 @@ private fun SystemDock(
         }
         B(
             when {
-                !btOn -> R.drawable.ic_bluetooth_disabled; btConnected -> R.drawable.ic_bluetooth_connected; else -> R.drawable.ic_bluetooth
+                !btOn -> Res.drawable.ic_bluetooth_disabled; btConnected -> Res.drawable.ic_bluetooth_connected; else -> Res.drawable.ic_bluetooth
             },
             when {
                 !btOn -> "Bluetooth off"
@@ -445,24 +447,24 @@ private fun SystemDock(
             Hue.BLUE, dim = !btOn,
             onLong = { scope.launch { vm.device.setBluetooth(!btOn) } },
         ) { start(AppRepository.BLUETOOTH) }
-        B(R.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) { vm.panel = Panel.Brightness }
+        B(Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) { vm.panel = Panel.Brightness }
         B(
             when {
-                volume <= 0f -> R.drawable.ic_volume_off; volume < 0.5f -> R.drawable.ic_g_volume_down; else -> R.drawable.ic_volume_up
+                volume <= 0f -> Res.drawable.ic_volume_off; volume < 0.5f -> Res.drawable.ic_g_volume_down; else -> Res.drawable.ic_volume_up
             },
             "Volume ${(volume * 100).roundToInt()}%", Hue.GREEN, dim = volume <= 0f,
         ) { vm.panel = Panel.Volume }
-        B(R.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
+        B(Res.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
             vm.openSettings(SettingsSection.APPEARANCE)
         }
-        B(R.drawable.ic_power_settings_new, "Power", null) { vm.panel = Panel.Power }
+        B(Res.drawable.ic_power_settings_new, "Power", null) { vm.panel = Panel.Power }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DockButton(
-    @DrawableRes icon: Int,
+    icon: DrawableResource,
     label: String,
     tint: Color,
     filled: Boolean,
@@ -598,52 +600,3 @@ private fun WifiGlyph(level: Int, on: Color) {
     }
 }
 
-@Composable
-fun BatteryGlyph(level: Float, plugged: Boolean, modifier: Modifier = Modifier) {
-    val c = MaterialTheme.colorScheme
-    val green = if (c.isDark) Color(0xFF6DD58C) else Color(0xFF1E8E3E)
-    val fill = when {
-        plugged -> green
-        level <= 0.15f -> c.error
-        else -> c.onSurface
-    }
-    val outline = c.onSurfaceVariant
-    val bolt = c.onSurface
-    val cut = c.background
-    Canvas(modifier.size(width = 34.dp, height = 18.dp)) {
-        val stroke = 1.8.dp.toPx()
-        val tip = 2.6.dp.toPx()
-        val body = Size(size.width - tip - stroke, size.height - stroke)
-        val r = CornerRadius(body.height * 0.32f)
-        drawRoundRect(outline, Offset(stroke / 2, stroke / 2), body, r, style = Stroke(stroke))
-        drawRoundRect(
-            outline,
-            Offset(size.width - tip, size.height * 0.32f),
-            Size(tip, size.height * 0.36f),
-            CornerRadius(tip)
-        )
-        val pad = stroke * 1.9f
-        drawRoundRect(
-            fill, Offset(pad, pad),
-            Size((body.width - 2 * pad + stroke) * level.coerceIn(0.06f, 1f), size.height - 2 * pad),
-            CornerRadius(body.height * 0.18f),
-        )
-        if (plugged) {
-            val bw = size.height * 0.62f
-            val bh = size.height * 0.92f
-            val ox = (body.width - bw) / 2 + stroke / 2
-            val oy = (size.height - bh) / 2
-            val p = Path().apply {
-                moveTo(ox + bw * 0.62f, oy)
-                lineTo(ox, oy + bh * 0.58f)
-                lineTo(ox + bw * 0.45f, oy + bh * 0.58f)
-                lineTo(ox + bw * 0.36f, oy + bh)
-                lineTo(ox + bw, oy + bh * 0.4f)
-                lineTo(ox + bw * 0.55f, oy + bh * 0.4f)
-                close()
-            }
-            drawPath(p, cut, style = Stroke(stroke * 1.6f))
-            drawPath(p, bolt)
-        }
-    }
-}

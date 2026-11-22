@@ -1,0 +1,66 @@
+package dev.ryly.deck.desktop.link
+
+import dev.ryly.deck.protocol.CommandDto
+import dev.ryly.deck.protocol.DEFAULT_PORT
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.util.UUID
+
+/** A deck that finished pairing. Only a hash of its token is kept. */
+@Serializable
+data class PairedDeck(val id: String, val name: String, val tokenHash: String, val pairedAt: Long)
+
+@Serializable
+data class DesktopConfig(
+    val pcId: String = UUID.randomUUID().toString(),
+    val name: String = defaultName(),
+    val port: Int = DEFAULT_PORT,
+    val decks: List<PairedDeck> = emptyList(),
+    val commands: List<CommandDto> = emptyList(),
+    /** Off = command widgets do nothing (a kill switch for running shell commands from the deck). */
+    val allowCommands: Boolean = true,
+    /** Keep `adb reverse` set up for decks plugged in over USB. */
+    val adbReverse: Boolean = true,
+)
+
+private fun defaultName(): String =
+    runCatching { InetAddress.getLocalHost().hostName.substringBefore('.') }.getOrNull()?.takeIf { it.isNotBlank() && it != "localhost" }
+        ?: System.getenv("HOSTNAME")?.takeIf { it.isNotBlank() }
+        ?: "Desktop"
+
+fun sha256Hex(s: String): String = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+/** `$XDG_CONFIG_HOME/deck-desktop` (Flatpak maps this into the sandbox). */
+object Paths {
+    val dir: File by lazy {
+        val base = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: (System.getProperty("user.home") + "/.config")
+        File(base, "deck-desktop").apply { mkdirs(); restrict(this, dir = true) }
+    }
+
+    fun restrict(f: File, dir: Boolean = false) {
+        runCatching { Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString(if (dir) "rwx------" else "rw-------")) }
+    }
+}
+
+object ConfigStore {
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+    private val file get() = File(Paths.dir, "config.json")
+
+    fun load(): DesktopConfig = runCatching { json.decodeFromString(DesktopConfig.serializer(), file.readText()) }
+        .getOrElse { DesktopConfig().also(::save) }
+
+    /** Atomic: written next to the target, then moved over it. */
+    @Synchronized
+    fun save(c: DesktopConfig) {
+        val tmp = File(Paths.dir, "config.json.tmp")
+        tmp.writeText(json.encodeToString(DesktopConfig.serializer(), c))
+        Paths.restrict(tmp)
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    }
+}

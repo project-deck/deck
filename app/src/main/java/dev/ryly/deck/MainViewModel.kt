@@ -30,6 +30,21 @@ import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.sys.DeviceState
 import dev.ryly.deck.sys.Root
+import androidx.compose.runtime.snapshotFlow
+import dev.ryly.deck.link.DeckLink
+import dev.ryly.deck.link.deckInfo
+import dev.ryly.deck.protocol.toDto
+import dev.ryly.deck.protocol.toLook
+import dev.ryly.deck.protocol.toWidget
+import dev.ryly.deck.protocol.DeckMsg
+import dev.ryly.deck.protocol.EditOp
+import dev.ryly.deck.link.appIconPng
+import dev.ryly.deck.protocol.AppLook
+import dev.ryly.deck.protocol.DeckLive
+import dev.ryly.deck.sys.Battery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -38,7 +53,7 @@ enum class Screen { LAUNCHER, DECK }
 /** Light-out state of the deck: normal, dimmed backlight, or black. */
 enum class Idle { AWAKE, DIM, OFF }
 
-enum class SettingsSection { APPEARANCE, HOME, DECK, SETUP, ABOUT }
+enum class SettingsSection { APPEARANCE, HOME, DECK, COMPUTERS, SETUP, ABOUT }
 
 sealed interface Panel {
     data object Brightness : Panel
@@ -51,6 +66,8 @@ sealed interface Panel {
     /** Icon / app choosers for the widget editor. */
     data class PickIcon(val widget: Long) : Panel
     data class PickApp(val widget: Long) : Panel
+    /** A new shell command on a command widget's desktop. */
+    data class NewCommand(val widget: Long) : Panel
     /** Colors of one deck page. */
     data class PageSettings(val page: Int) : Panel
     /** Confirms deleting a page that still has widgets. */
@@ -63,6 +80,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val deckStore = DeckStore(app)
     private val settingsStore = SettingsStore(app)
     private val appPrefsStore = AppPrefsStore(app)
+    /** Paired desktops: actions out, layout snapshots out, edits in (see link/DeckLink.kt). */
+    val link = DeckLink(app, viewModelScope) { applyRemote(it) }
 
     var appList by mutableStateOf<List<AppEntry>>(emptyList()); private set
     var appPrefs by mutableStateOf(appPrefsStore.load()); private set
@@ -141,6 +160,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             Root.ensurePermissions(app)
             refreshApps()
+        }
+        link.start()
+        viewModelScope.launch {
+            snapshotFlow { Triple(settings.uiScale, settings.clock, settings.roundedText) }.collect { (scale, clock, round) -> link.setInfo(DeckMsg.Info(deckInfo(app, scale, clock, round))) }
+        }
+        // The deck's own widget state, so desktop editors draw them as they look here.
+        viewModelScope.launch {
+            val d = device
+            val deviceFlow = combine(
+                listOf(d.brightness, d.volume, d.wifiOn, d.btOn, d.dnd, d.playing, d.battery),
+            ) { it.toList() }
+            val ownFlow = snapshotFlow {
+                Triple(
+                    if (settings.deckBrightnessOn) settings.deckBrightness else null,
+                    settings.tapSounds,
+                    layout.widgets.filter { it.type == WidgetType.APP }.mapNotNull { it.opt("app") }.toSet() to appList,
+                )
+            }
+            val icons = mutableMapOf<String, AppLook>()
+            combine(deviceFlow, ownFlow) { ds, own -> ds to own }
+                .collect { (ds, own) ->
+                    val (deckBrightness, tapSounds, appsPair) = own
+                    val (components, apps) = appsPair
+                    val looks = components.mapNotNull { comp ->
+                        val cn = android.content.ComponentName.unflattenFromString(comp)
+                        val app = apps.find { it.component == cn } ?: return@mapNotNull null
+                        comp to icons.getOrPut(comp) {
+                            AppLook(app.label, withContext(Dispatchers.Default) { appIconPng(app.icon) })
+                        }
+                    }.toMap()
+                    val battery = ds[6] as Battery
+                    link.pushLive(
+                        DeckMsg.Live(
+                            DeckLive(
+                                brightness = deckBrightness ?: ds[0] as Float,
+                                volume = ds[1] as Float,
+                                volumeMax = device.maxVolume,
+                                wifi = ds[2] as Boolean, bluetooth = ds[3] as Boolean, dnd = ds[4] as Boolean,
+                                tapSounds = tapSounds, playing = ds[5] as Boolean,
+                                battery = battery.level, plugged = battery.plugged,
+                                apps = looks,
+                            ),
+                        ),
+                    )
+                }
+        }
+        // Every layout change (and page / history change) goes to connected desktops.
+        viewModelScope.launch {
+            snapshotFlow { DeckMsg.Layout(layout.toDto(), settings.home.toDto(), deckPage, canUndo, canRedo) }
+                .collect { link.pushLayout(it) }
         }
     }
 
@@ -296,8 +365,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Swaps the current page with its neighbor ([dir] -1 = left, +1 = right) and follows it. */
-    fun movePage(dir: Int) {
-        val a = deckPage
+    fun movePage(dir: Int) = movePage(deckPage, dir)
+
+    /** Swaps page [a] with its neighbor; the deck keeps showing the same page. */
+    private fun movePage(a: Int, dir: Int) {
         val b = a + dir
         if (a !in 0 until layout.pages || b !in 0 until layout.pages) return
         val info = layout.pageInfo.toMutableList().apply { this[a] = layout.pageInfo[b]; this[b] = layout.pageInfo[a] }
@@ -309,7 +380,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 },
             ),
         )
-        deckPage = b
+        deckPage = when (deckPage) { a -> b; b -> a; else -> deckPage }
     }
 
     /** Deletes a page; asks first if it still has widgets. */
@@ -416,6 +487,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Adds a new widget; see [insert]. */
     fun addWidget(type: WidgetType, cell: Pair<Int, Int>? = null): Widget? = insert(newWidget(type), cell)
+
+    /** Adds [w] (a fresh widget, e.g. one already pointed at a desktop); see [insert]. */
+    fun addWidget(w: Widget, cell: Pair<Int, Int>? = null): Widget? = insert(w, cell)
 
     /** Brings a parked widget back with its settings; see [insert]. */
     fun addParked(w: Widget, cell: Pair<Int, Int>? = null): Widget? = insert(w, cell)
@@ -536,8 +610,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         deckPage = deckPage.coerceAtMost((layout.pages - 1).coerceAtLeast(0))
     }
 
+    // --- remote editing (desktop companion) ---------------------------------------------
+
+    /** Applies a change asked for by a desktop editor; the new layout goes back to it through [link]. */
+    private fun applyRemote(op: EditOp) {
+        when (op) {
+            is EditOp.Place -> op.widget.toWidget()?.let { placeWidget(it) }
+            is EditOp.Add -> {
+                val t = runCatching { WidgetType.valueOf(op.type) }.getOrNull() ?: return
+                if (layout.pages == 0) addPageAt(0)
+                val page = op.page.coerceIn(0, layout.pages - 1)
+                val base = newWidget(t).let { it.copy(page = page, opts = it.opts + op.opts) }
+                val w = base.w.coerceAtMost(layout.maxW(t))
+                val h = base.h.coerceAtMost(layout.maxH(t))
+                val (x, y) = if (op.x != null && op.y != null) op.x!! to op.y!! else layout.firstFree(page, w, h, base) ?: (0 to 0)
+                placeWidget(base.copy(x = x.coerceIn(0, layout.cols - w), y = y.coerceIn(0, layout.rows - h), w = w, h = h))
+            }
+            is EditOp.Update -> {
+                val old = layout.widgets.find { it.id == op.widget.id } ?: return
+                val n = op.widget
+                updateWidget(old.copy(label = n.label.take(if (old.type == WidgetType.TEXT) 40 else 24), color = n.color, shape = n.shape, showLabel = n.showLabel, opts = n.opts))
+            }
+            is EditOp.Remove -> removeWidget(op.id)
+            is EditOp.AddPage -> addPageAt((op.after + 1).coerceIn(0, layout.pages))
+            is EditOp.RemovePage -> removePage(op.page)
+            is EditOp.MovePage -> movePage(op.page, op.dir)
+            is EditOp.PageLook -> setPageLook(op.page, op.look?.toLook())
+            is EditOp.ShowPage -> if (op.page in 0 until layout.pages) deckPage = op.page
+            is EditOp.Grid -> setGrid(op.cols, op.rows)
+            EditOp.Undo -> undo()
+            EditOp.Redo -> redo()
+        }
+    }
+
+    /** Inserts an empty page at [at] with its left neighbor's colors, without changing which page is shown. */
+    private fun addPageAt(at: Int) {
+        val look = if (layout.pages == 0) DeckLayout.DEFAULT.pageInfo[0].look else layout.pageInfo.getOrNull((at - 1).coerceAtLeast(0))?.look
+        commit(
+            layout.copy(
+                pageInfo = layout.pageInfo.toMutableList().apply { add(at, PageInfo(look = look)) },
+                widgets = layout.widgets.map { if (it.page >= at) it.copy(page = it.page + 1) else it },
+            ),
+        )
+        if (layout.pages > 1 && deckPage >= at) deckPage++
+    }
+
     override fun onCleared() {
         unregisterApps()
+        link.stop()
     }
 
     private companion object {

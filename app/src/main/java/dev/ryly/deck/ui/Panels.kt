@@ -1,6 +1,9 @@
 package dev.ryly.deck.ui
 
-import androidx.annotation.DrawableRes
+import dev.ryly.deck.res.*
+import org.jetbrains.compose.resources.DrawableResource
+import dev.ryly.deck.ui.common.*
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -58,7 +61,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.R
 import dev.ryly.deck.data.WidgetType
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -71,6 +73,10 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.LOCAL_SOURCE
+import dev.ryly.deck.protocol.CommandDto
+import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.ryly.deck.data.src
 import dev.ryly.deck.sys.Root
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,11 +102,11 @@ fun BoxScope.Panels(vm: MainViewModel) {
         when (val p = last.value) {
             Panel.Brightness -> {
                 val v by vm.device.brightness.collectAsState()
-                SliderPanel(v, vm.device::setBrightness, R.drawable.ic_brightness_high)
+                SliderPanel(v, vm.device::setBrightness, Res.drawable.ic_brightness_high)
             }
             Panel.Volume -> {
                 val v by vm.device.volume.collectAsState()
-                SliderPanel(v, vm.device::setVolume, if (v <= 0f) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
+                SliderPanel(v, vm.device::setVolume, if (v <= 0f) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up)
             }
             Panel.Power -> PowerPanel(vm)
             is Panel.AppOptions -> AppOptionsPanel(vm, p)
@@ -108,6 +114,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.AddWidget -> AddWidgetPanel(vm, p)
             is Panel.PickIcon -> vm.layout.widgets.find { it.id == p.widget }?.let { IconPickerPanel(vm, it) }
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
+            is Panel.NewCommand -> vm.layout.widgets.find { it.id == p.widget }?.let { NewCommandPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)
             is Panel.DeletePage -> DeletePagePanel(vm, p.page)
             null -> {}
@@ -116,7 +123,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
 }
 
 @Composable
-private fun SliderPanel(value: Float, onChange: (Float) -> Unit, @DrawableRes icon: Int) {
+private fun SliderPanel(value: Float, onChange: (Float) -> Unit, icon: DrawableResource) {
     BigSlider(
         value, onChange, icon, AccentColors(
             MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface,
@@ -132,7 +139,7 @@ private fun SliderPanel(value: Float, onChange: (Float) -> Unit, @DrawableRes ic
 /** Big shaped action used by the power and add-widget panels. */
 @Composable
 fun ShapeAction(
-    @DrawableRes icon: Int,
+    icon: DrawableResource,
     label: String,
     shape: Shape,
     container: Color,
@@ -172,12 +179,12 @@ private fun PowerPanel(vm: MainViewModel) {
     val c = MaterialTheme.colorScheme
     fun act(block: suspend () -> Unit) { vm.panel = null; scope.launch { block() } }
     Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(8.dp)) {
-        ShapeAction(R.drawable.ic_bedtime, "Sleep", MaterialShapes.Cookie9Sided.toShape(), c.secondaryContainer, c.onSecondaryContainer,
+        ShapeAction(Res.drawable.ic_bedtime, "Sleep", MaterialShapes.Cookie9Sided.toShape(), c.secondaryContainer, c.onSecondaryContainer,
             Modifier.focusRequester(autoFocus())) { act { Root.sleep() } }
-        ShapeAction(R.drawable.ic_restart_alt, "Restart", MaterialShapes.Clover4Leaf.toShape(), c.tertiaryContainer, c.onTertiaryContainer) {
+        ShapeAction(Res.drawable.ic_restart_alt, "Restart", MaterialShapes.Clover4Leaf.toShape(), c.tertiaryContainer, c.onTertiaryContainer) {
             act { Root.reboot() }
         }
-        ShapeAction(R.drawable.ic_power_settings_new, "Power off", MaterialShapes.SoftBurst.toShape(), c.errorContainer, c.onErrorContainer) {
+        ShapeAction(Res.drawable.ic_power_settings_new, "Power off", MaterialShapes.SoftBurst.toShape(), c.errorContainer, c.onErrorContainer) {
             act { Root.shutdown() }
         }
     }
@@ -200,18 +207,18 @@ private fun AppOptionsPanel(vm: MainViewModel, p: Panel.AppOptions) {
     fun close(block: () -> Unit) { vm.panel = null; block() }
     Column(Modifier.width(400.dp)) {
         AppHeader(app)
-        MenuItem(R.drawable.ic_open_in_new, "Open", Modifier.focusRequester(autoFocus())) { vm.launch(app) }
-        MenuItem(R.drawable.ic_info, "App info") { close { vm.apps.openInfo(app) } }
+        MenuItem(Res.drawable.ic_open_in_new, "Open", Modifier.focusRequester(autoFocus())) { vm.launch(app) }
+        MenuItem(Res.drawable.ic_info, "App info") { close { vm.apps.openInfo(app) } }
         if (hidden) {
-            MenuItem(R.drawable.ic_visibility, "Unhide") { close { vm.unhide(app) } }
+            MenuItem(Res.drawable.ic_visibility, "Unhide") { close { vm.unhide(app) } }
         } else {
-            MenuItem(R.drawable.ic_visibility_off, "Hide") { vm.panel = Panel.HideApp(app) }
+            MenuItem(Res.drawable.ic_visibility_off, "Hide") { vm.panel = Panel.HideApp(app) }
         }
         MenuItem(
-            if (game) R.drawable.ic_apps else R.drawable.ic_sports_esports,
+            if (game) Res.drawable.ic_apps else Res.drawable.ic_sports_esports,
             if (game) "Move to Software" else "Move to Games",
         ) { close { vm.moveTab(app) } }
-        MenuItem(R.drawable.ic_delete, "Uninstall", danger = true) { close { vm.apps.uninstall(app) } }
+        MenuItem(Res.drawable.ic_delete, "Uninstall", danger = true) { close { vm.apps.uninstall(app) } }
     }
 }
 
@@ -221,9 +228,9 @@ private fun HideAppPanel(vm: MainViewModel, p: Panel.HideApp) {
     fun close(block: () -> Unit) { vm.panel = null; block() }
     Column(Modifier.width(400.dp)) {
         AppHeader(app)
-        MenuItem(R.drawable.ic_schedule, "Hide from recents", Modifier.focusRequester(autoFocus())) { close { vm.hideRecent(app) } }
-        MenuItem(R.drawable.ic_visibility_off, "Hide everywhere") { close { vm.hideEverywhere(app) } }
-        MenuItem(R.drawable.ic_close, "Cancel") { vm.panel = Panel.AppOptions(app) }
+        MenuItem(Res.drawable.ic_schedule, "Hide from recents", Modifier.focusRequester(autoFocus())) { close { vm.hideRecent(app) } }
+        MenuItem(Res.drawable.ic_visibility_off, "Hide everywhere") { close { vm.hideEverywhere(app) } }
+        MenuItem(Res.drawable.ic_close, "Cancel") { vm.panel = Panel.AppOptions(app) }
     }
 }
 
@@ -249,6 +256,33 @@ private fun PageSettingsPanel(vm: MainViewModel, page: Int) {
     }
 }
 
+/** Name and command line for a new desktop command; it's stored on the desktop and picked for [w]. */
+@Composable
+private fun NewCommandPanel(vm: MainViewModel, w: Widget) {
+    var name by remember { mutableStateOf("") }
+    var command by remember { mutableStateOf("") }
+    Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("New command", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 8.dp))
+        OutlinedTextField(
+            name, { name = it.take(40) }, Modifier.fillMaxWidth().focusRequester(autoFocus()),
+            placeholder = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(20.dp),
+        )
+        OutlinedTextField(
+            command, { command = it.take(2000) }, Modifier.fillMaxWidth(),
+            placeholder = { Text("Command") }, minLines = 3, shape = RoundedCornerShape(20.dp),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+        )
+        MenuItem(Res.drawable.ic_check, "Save") {
+            val src = w.src ?: return@MenuItem
+            if (command.isBlank()) return@MenuItem
+            val cmd = CommandDto(java.util.UUID.randomUUID().toString(), name.ifBlank { command.take(24) }, command)
+            vm.link.saveCommand(src, cmd)
+            vm.updateWidget(w.withOpt("cmd", cmd.id))
+            vm.panel = null
+        }
+    }
+}
+
 @Composable
 private fun DeletePagePanel(vm: MainViewModel, page: Int) {
     val n = vm.layout.onPage(page).size
@@ -258,8 +292,8 @@ private fun DeletePagePanel(vm: MainViewModel, page: Int) {
             style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(start = 8.dp, bottom = 16.dp),
         )
-        MenuItem(R.drawable.ic_close, "Cancel", Modifier.focusRequester(autoFocus())) { vm.panel = null }
-        MenuItem(R.drawable.ic_delete, "Delete", danger = true) {
+        MenuItem(Res.drawable.ic_close, "Cancel", Modifier.focusRequester(autoFocus())) { vm.panel = null }
+        MenuItem(Res.drawable.ic_delete, "Delete", danger = true) {
             vm.panel = null
             vm.removePage(page)
         }
@@ -270,15 +304,19 @@ private fun DeletePagePanel(vm: MainViewModel, page: Int) {
 @Composable
 private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     var query by remember { mutableStateOf("") }
-    val sources = remember { WidgetType.entries.map { it.source }.distinct() }
+    // Widget sources: this device ("" key), then each paired desktop (its id).
+    val sources = listOf("" to LOCAL_SOURCE) + vm.link.pcs.map { it.pc.id to it.pc.name }
     var source by remember { mutableStateOf<String?>(null) } // null = all
     val c = MaterialTheme.colorScheme
     val q = query.trim()
-    fun shown(t: WidgetType, name: String) =
-        (source == null || t.source == source) && (q.isEmpty() || name.contains(q, ignoreCase = true) || t.title.contains(q, ignoreCase = true))
+    fun shown(t: WidgetType, name: String, src: String) =
+        (source == null || src == source) && (q.isEmpty() || name.contains(q, ignoreCase = true) || t.title.contains(q, ignoreCase = true))
     // Removed widgets keep their settings for a day; they come first.
-    val removed = vm.layout.pruned().parked.filter { shown(it.type, parkedName(vm, it)) }
-    val groups = sources.map { src -> src to WidgetType.entries.filter { it.source == src && shown(it, it.title) } }.filter { it.second.isNotEmpty() }
+    val removed = vm.layout.pruned().parked.filter { shown(it.type, parkedName(vm, it), it.src.orEmpty()) }
+    val groups = sources.map { (key, title) ->
+        Triple(key, title, WidgetType.entries.filter { it.remote == key.isNotEmpty() && shown(it, it.title, key) })
+    }.filter { it.third.isNotEmpty() }
+    fun make(t: WidgetType, src: String) = vm.newWidget(t).let { if (src.isEmpty()) it else it.withOpt("src", src) }
     /** Close the panel; if the page was full, overflow mode has taken over. */
     fun added(w: Widget?) {
         vm.panel = null
@@ -296,24 +334,24 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                 value = query,
                 onValueChange = { query = it.take(32) },
                 placeholder = { Text("Search") },
-                leadingIcon = { Ico(R.drawable.ic_search) },
+                leadingIcon = { Ico(Res.drawable.ic_search) },
                 trailingIcon = if (query.isNotEmpty()) {
-                    { IconButton({ query = "" }) { Ico(R.drawable.ic_close) } }
+                    { IconButton({ query = "" }) { Ico(Res.drawable.ic_close) } }
                 } else null,
                 singleLine = true,
                 shape = CircleShape,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
-            NavItem(R.drawable.ic_widgets, "All", source == null, Modifier) { source = null }
-            sources.forEach { src ->
-                NavItem(R.drawable.ic_sports_esports, src, source == src, Modifier) { source = src }
+            NavItem(Res.drawable.ic_widgets, "All", source == null, Modifier) { source = null }
+            sources.forEach { (key, title) ->
+                NavItem(if (key.isEmpty()) Res.drawable.ic_sports_esports else Res.drawable.ic_g_computer, title, source == key, Modifier) { source = key }
             }
         }
         Spacer(Modifier.width(24.dp))
         Box(Modifier.width(600.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
             if (groups.isEmpty() && removed.isEmpty()) {
-                Ico(R.drawable.ic_search, Modifier.align(Alignment.Center).alpha(0.3f), size = 56.dp)
+                Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center).alpha(0.3f), size = 56.dp)
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (removed.isNotEmpty()) {
@@ -331,16 +369,16 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                             }
                         }
                     }
-                    groups.forEach { (src, types) ->
-                        SectionHeader(src)
+                    groups.forEach { (src, title, types) ->
+                        SectionHeader(title)
                         TileFlow {
                             types.forEach { t ->
                                 key(t) {
                                     ShapeAction(
-                                        t.icon, t.title, tileShape(t), c.secondaryContainer, c.onSecondaryContainer,
-                                        firstFocus().then(carryOut(vm) { vm.newWidget(t) }),
+                                        t.iconRes, t.title, tileShape(t), c.secondaryContainer, c.onSecondaryContainer,
+                                        firstFocus().then(carryOut(vm) { make(t, src) }),
                                         size = 84.dp,
-                                    ) { added(vm.addWidget(t, p.cell)) }
+                                    ) { added(vm.addWidget(make(t, src), p.cell)) }
                                 }
                             }
                         }
@@ -421,5 +459,4 @@ private fun carryOut(vm: MainViewModel, make: () -> Widget): Modifier {
 private fun parkedName(vm: MainViewModel, w: Widget): String =
     w.label.ifBlank { if (w.type == WidgetType.APP) widgetApp(vm, w)?.label ?: w.type.title else w.type.title }
 
-@DrawableRes
-private fun parkedIcon(w: Widget): Int = w.glyph ?: defaultGlyph(w)
+private fun parkedIcon(w: Widget): DrawableResource = w.glyph ?: defaultGlyph(w)
