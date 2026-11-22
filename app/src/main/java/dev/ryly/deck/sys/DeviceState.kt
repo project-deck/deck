@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import kotlin.math.roundToInt
@@ -30,7 +31,7 @@ import kotlin.math.sqrt
 data class Battery(val level: Int = 0, val charging: Boolean = false, val plugged: Boolean = false)
 
 enum class NetType { NONE, WIFI, ETHERNET, OTHER }
-data class Net(val type: NetType = NetType.NONE, val level: Int = 0)
+data class Net(val type: NetType = NetType.NONE, val level: Int = 0, val ssid: String? = null)
 
 /**
  * Live device state (brightness, volume, battery, network, radios) plus setters.
@@ -70,6 +71,20 @@ class DeviceState(private val context: Context) {
     private val _dnd = MutableStateFlow(false)
     val dnd: StateFlow<Boolean> = _dnd
 
+    /** AudioManager.RINGER_MODE_* (notification and ring sound). */
+    private val _ringer = MutableStateFlow(AudioManager.RINGER_MODE_NORMAL)
+    val ringer: StateFlow<Int> = _ringer
+
+    /** Ring and notification vibration aren't turned down to 0 (Settings.System *_vibration_intensity). */
+    private val _vibration = MutableStateFlow(true)
+    val vibration: StateFlow<Boolean> = _vibration
+
+    /** Number of connected Bluetooth devices. */
+    private val _btCount = MutableStateFlow(0)
+    val btCount: StateFlow<Int> = _btCount
+
+    private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
     private val _playing = MutableStateFlow(false)
     val playing: StateFlow<Boolean> = _playing
 
@@ -77,11 +92,19 @@ class DeviceState(private val context: Context) {
         override fun onChange(selfChange: Boolean) { _brightness.value = readBrightness() }
     }
 
+    private val vibrateObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) { _vibration.value = readVibration() }
+    }
+
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
             _net.value = when {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Net(NetType.ETHERNET, 4)
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Net(NetType.WIFI, rssiLevel(caps.signalStrength))
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
+                    val ssid = cleanSsid((caps.transportInfo as? android.net.wifi.WifiInfo)?.ssid) ?: _net.value.ssid
+                    if (ssid == null) fetchSsid()
+                    Net(NetType.WIFI, rssiLevel(caps.signalStrength), ssid)
+                }
                 else -> Net(NetType.OTHER, 4)
             }
         }
@@ -104,6 +127,7 @@ class DeviceState(private val context: Context) {
                     )
                 }
                 VOLUME_CHANGED -> _volume.value = readVolume()
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> _ringer.value = audio.ringerMode
                 WifiManager.WIFI_STATE_CHANGED_ACTION -> _wifiOn.value = wifi.isWifiEnabled
                 BluetoothAdapter.ACTION_STATE_CHANGED -> { _btOn.value = bt?.isEnabled == true; refreshBt() }
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> _dnd.value = readDnd()
@@ -135,6 +159,7 @@ class DeviceState(private val context: Context) {
             IntentFilter().apply {
                 addAction(Intent.ACTION_BATTERY_CHANGED)
                 addAction(VOLUME_CHANGED)
+                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
                 addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
                 addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
@@ -144,7 +169,10 @@ class DeviceState(private val context: Context) {
             // Android 13 drops sticky system broadcasts for NOT_EXPORTED receivers.
             Context.RECEIVER_EXPORTED,
         )
+        for (k in VIBRATION_KEYS) context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, vibrateObserver)
         runCatching { connectivity.registerDefaultNetworkCallback(netCallback) }
+        _ringer.value = audio.ringerMode
+        _vibration.value = readVibration()
         _brightness.value = readBrightness()
         _volume.value = readVolume()
         _wifiOn.value = wifi.isWifiEnabled
@@ -156,6 +184,7 @@ class DeviceState(private val context: Context) {
 
     fun stop() {
         context.contentResolver.unregisterContentObserver(brightnessObserver)
+        context.contentResolver.unregisterContentObserver(vibrateObserver)
         runCatching { context.unregisterReceiver(receiver) }
         runCatching { connectivity.unregisterNetworkCallback(netCallback) }
         handler.removeCallbacks(poll)
@@ -164,12 +193,19 @@ class DeviceState(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun refreshBt() {
         val adapter = bt ?: return
-        if (!adapter.isEnabled) { aclDevices.clear(); _btConnected.value = false; return }
+        if (!adapter.isEnabled) { aclDevices.clear(); _btConnected.value = false; _btCount.value = 0; return }
         // Profiles: HEADSET=1, A2DP=2, HID_HOST=4, LE_AUDIO=22. Needs BLUETOOTH_CONNECT (granted via root).
         val profile = runCatching {
             listOf(1, 2, 4, 22).any { adapter.getProfileConnectionState(it) == BluetoothAdapter.STATE_CONNECTED }
         }.getOrDefault(false)
-        _btConnected.value = profile || aclDevices.isNotEmpty()
+        // Bonded devices that are connected (hidden isConnected(), best effort) plus ACL broadcasts seen.
+        val connected = HashSet(aclDevices)
+        runCatching {
+            val isConnected = BluetoothDevice::class.java.getMethod("isConnected")
+            adapter.bondedDevices.orEmpty().forEach { d -> if (isConnected.invoke(d) == true) connected += d.address }
+        }
+        _btCount.value = if (connected.isEmpty() && profile) 1 else connected.size
+        _btConnected.value = profile || connected.isNotEmpty()
     }
 
     private fun rssiLevel(rssi: Int) = when {
@@ -229,7 +265,36 @@ class DeviceState(private val context: Context) {
     suspend fun setBluetooth(on: Boolean) { _btOn.value = on; Root.run("svc bluetooth ${if (on) "enable" else "disable"}") }
     suspend fun setDnd(on: Boolean) { _dnd.value = on; Root.run("cmd notification set_dnd ${if (on) "on" else "off"}") }
 
+    private fun readVibration() = VIBRATION_KEYS.any { Settings.System.getInt(context.contentResolver, it, -1) != 0 }
+
+    /**
+     * Sound on = normal ringer, off = vibrate mode. Never RINGER_MODE_SILENT: on Android 13 the
+     * system turns that into Do not disturb, which is its own toggle here.
+     */
+    fun setSound(on: Boolean) {
+        val mode = if (on) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE
+        _ringer.value = mode
+        runCatching { audio.ringerMode = mode }
+    }
+
+    /** Ring and notification vibration: off = intensity 0, on = back to the system default. */
+    suspend fun setVibration(on: Boolean) {
+        _vibration.value = on
+        Root.run(VIBRATION_KEYS.joinToString("; ") { if (on) "settings delete system $it" else "settings put system $it 0" })
+    }
+
+    private fun cleanSsid(s: String?) = s?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+
+    /** SSID through root when the public API hides it (needs location access otherwise). */
+    private fun fetchSsid() = io.launch {
+        val out = Root.output("dumpsys wifi | grep -m1 'mWifiInfo SSID'") ?: return@launch
+        val ssid = Regex("SSID: \"?([^\",]+)\"?,").find(out)?.groupValues?.get(1)?.let(::cleanSsid) ?: return@launch
+        val n = _net.value
+        if (n.type == NetType.WIFI) _net.value = n.copy(ssid = ssid)
+    }
+
     companion object {
+        private val VIBRATION_KEYS = listOf("ring_vibration_intensity", "notification_vibration_intensity")
         private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private val USB_PRESENT = File("/sys/class/power_supply/usb/present")
 

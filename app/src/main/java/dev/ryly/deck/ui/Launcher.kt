@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -96,6 +97,8 @@ import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.sys.NetType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -163,7 +166,12 @@ fun LauncherScreen(vm: MainViewModel) {
             modifier = Modifier.fillMaxWidth().offset(y = h * ROW_TOP - 50.dp),
             label = "title",
         ) { label ->
-            if (label != null) CenteredAt(label, labelX, MaterialTheme.colorScheme.primary, (tile * 1.6f))
+            if (label != null) CenteredAt(
+                label,
+                labelX,
+                MaterialTheme.colorScheme.primary,
+                (tile * 1.6f),
+            )
         }
 
         val density = LocalDensity.current
@@ -174,7 +182,9 @@ fun LauncherScreen(vm: MainViewModel) {
                 override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                     val start = offset - m
                     val end = offset + size + m - containerSize
-                    return when { start < 0 -> start; end > 0 -> end; else -> 0f }
+                    return when {
+                        start < 0 -> start; end > 0 -> end; else -> 0f
+                    }
                 }
             }
         }
@@ -195,9 +205,19 @@ fun LauncherScreen(vm: MainViewModel) {
                         onSelect = { touchedKey = app.key },
                         onClick = { touchedKey = null; vm.launch(app) },
                         onOptions = { vm.panel = Panel.AppOptions(app) },
-                        onFocus = { x -> focusedKey = app.key; focusedLabel = app.label; labelX = x },
-                        onBlur = { if (focusedKey == app.key) { focusedKey = null; focusedLabel = null } },
-                        modifier = Modifier.animateItem().then(if (index == 0) Modifier.focusRequester(firstTile) else Modifier),
+                        onFocus = { x ->
+                            focusedKey = app.key; focusedLabel = app.label; labelX = x
+                        },
+                        onBlur = {
+                            if (focusedKey == app.key) {
+                                focusedKey = null; focusedLabel = null
+                            }
+                        },
+                        // Left off the row's start would jump up to the notifications button; it's reached with Up.
+                        modifier = Modifier.animateItem().then(
+                            if (index == 0) Modifier.focusRequester(firstTile)
+                                .focusProperties { left = FocusRequester.Cancel } else Modifier,
+                        ),
                     ) { AppIcon(app.icon, Modifier.fillMaxSize()) }
                 }
                 item(key = "all") {
@@ -205,8 +225,14 @@ fun LauncherScreen(vm: MainViewModel) {
                         size = tile,
                         onClick = { touchedKey = null; vm.allApps = true },
                         onOptions = {},
-                        onFocus = { x -> focusedKey = "all"; focusedLabel = "All apps"; labelX = x },
-                        onBlur = { if (focusedKey == "all") { focusedKey = null; focusedLabel = null } },
+                        onFocus = { x ->
+                            focusedKey = "all"; focusedLabel = "All apps"; labelX = x
+                        },
+                        onBlur = {
+                            if (focusedKey == "all") {
+                                focusedKey = null; focusedLabel = null
+                            }
+                        },
                     ) { AllAppsArt(tile) }
                 }
             }
@@ -234,7 +260,13 @@ fun LauncherScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun CenteredAt(text: String, x: Float, color: Color, maxWidth: Dp, small: Boolean = false) {
+private fun CenteredAt(
+    text: String,
+    x: Float,
+    color: Color,
+    maxWidth: Dp,
+    small: Boolean = false,
+) {
     Text(
         text,
         style = if (small) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
@@ -271,7 +303,9 @@ private fun AppTile(
     val active = focused || selected
     val motion = MaterialTheme.motionScheme
     val scale by animateFloatAsState(
-        when { pressed -> 0.95f; active -> 1.04f; else -> 1f }, motion.fastSpatialSpec(), label = "scale",
+        when {
+            pressed -> 0.95f; active -> 1.04f; else -> 1f
+        }, motion.fastSpatialSpec(), label = "scale",
     )
     val shape = RoundedCornerShape(size * 0.1f)
     var centerX by remember { mutableFloatStateOf(0f) }
@@ -287,7 +321,9 @@ private fun AppTile(
             .focusRing(active, shape, gap = 5.dp, width = 4.dp)
             .clip(shape)
             .onKeyEvent {
-                if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) { onOptions(); true } else false
+                if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) {
+                    onOptions(); true
+                } else false
             }
             .combinedClickable(
                 interactionSource = interaction,
@@ -349,16 +385,73 @@ private fun SystemDock(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         @Composable
-        fun B(@DrawableRes icon: Int, label: String, hue: Hue?, filled: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
-            DockButton(icon, tint(hue), filled, { onFocus(label, it) }, { onBlur(label) }, onLong, onClick)
+        fun B(
+            @DrawableRes icon: Int, label: String, hue: Hue?, filled: Boolean = false, dim: Boolean = false,
+            onLong: (() -> Unit)? = null, glyph: (@Composable (Color) -> Unit)? = null, onClick: () -> Unit,
+        ) {
+            val t = tint(hue).let { if (dim) c.onSurfaceVariant.copy(alpha = 0.5f) else it }
+            DockButton(icon, label, t, filled, { onFocus(label, it) }, { onBlur(label) }, onLong, glyph, onClick)
+        }
 
-        B(R.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
+        val scope = rememberCoroutineScope()
+        val net by vm.device.net.collectAsState()
+        val wifiOn by vm.device.wifiOn.collectAsState()
+        val btOn by vm.device.btOn.collectAsState()
+        val btConnected by vm.device.btConnected.collectAsState()
+        val btCount by vm.device.btCount.collectAsState()
+        val volume by vm.device.volume.collectAsState()
+        val brightness by vm.device.brightness.collectAsState()
+
+        Box(Modifier.focusProperties { left = FocusRequester.Cancel }) {
+            B(R.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
+        }
         B(R.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
         B(R.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
-        B(R.drawable.ic_wifi, "Wi-Fi", Hue.CYAN) { start(AppRepository.WIFI) }
-        B(R.drawable.ic_bluetooth, "Bluetooth", Hue.BLUE) { start(AppRepository.BLUETOOTH) }
-        B(R.drawable.ic_brightness_6, "Brightness", Hue.AMBER) { vm.panel = Panel.Brightness }
-        B(R.drawable.ic_volume_up, "Volume", Hue.GREEN) { vm.panel = Panel.Volume }
+        // Wi-Fi, Bluetooth and Volume show live status; long-press toggles the radios.
+        when {
+            net.type == NetType.ETHERNET -> B(
+                R.drawable.ic_lan,
+                "Ethernet",
+                Hue.CYAN,
+                onLong = { scope.launch { vm.device.setWifi(!wifiOn) } }) {
+                start(AppRepository.WIFI)
+            }
+
+            net.type == NetType.WIFI -> B(
+                R.drawable.ic_wifi,
+                net.ssid ?: "Wi-Fi",
+                Hue.CYAN,
+                onLong = { scope.launch { vm.device.setWifi(false) } },
+                glyph = { WifiGlyph(net.level, it) }) {
+                start(AppRepository.WIFI)
+            }
+
+            else -> B(
+                if (wifiOn) R.drawable.ic_wifi else R.drawable.ic_wifi_off,
+                if (wifiOn) "Wi-Fi" else "Wi-Fi off",
+                Hue.CYAN,
+                dim = true,
+                onLong = { scope.launch { vm.device.setWifi(!wifiOn) } }) { start(AppRepository.WIFI) }
+        }
+        B(
+            when {
+                !btOn -> R.drawable.ic_bluetooth_disabled; btConnected -> R.drawable.ic_bluetooth_connected; else -> R.drawable.ic_bluetooth
+            },
+            when {
+                !btOn -> "Bluetooth off"
+                btCount > 0 -> "Bluetooth · $btCount ${if (btCount == 1) "device" else "devices"}"
+                else -> "Bluetooth"
+            },
+            Hue.BLUE, dim = !btOn,
+            onLong = { scope.launch { vm.device.setBluetooth(!btOn) } },
+        ) { start(AppRepository.BLUETOOTH) }
+        B(R.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) { vm.panel = Panel.Brightness }
+        B(
+            when {
+                volume <= 0f -> R.drawable.ic_volume_off; volume < 0.5f -> R.drawable.ic_g_volume_down; else -> R.drawable.ic_volume_up
+            },
+            "Volume ${(volume * 100).roundToInt()}%", Hue.GREEN, dim = volume <= 0f,
+        ) { vm.panel = Panel.Volume }
         B(R.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
             vm.openSettings(SettingsSection.APPEARANCE)
         }
@@ -370,20 +463,27 @@ private fun SystemDock(
 @Composable
 private fun DockButton(
     @DrawableRes icon: Int,
+    label: String,
     tint: Color,
     filled: Boolean,
     onFocus: (Float) -> Unit,
     onBlur: () -> Unit,
     onLongClick: (() -> Unit)?,
+    glyph: (@Composable (Color) -> Unit)?,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
     val motion = MaterialTheme.motionScheme
-    val scale by animateFloatAsState(when { pressed -> 0.88f; focused -> 1.08f; else -> 1f }, motion.fastSpatialSpec(), label = "s")
+    val scale by animateFloatAsState(
+        when {
+            pressed -> 0.88f; focused -> 1.08f; else -> 1f
+        }, motion.fastSpatialSpec(), label = "s"
+    )
     var cx by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(focused, cx) { if (focused) onFocus(cx) else onBlur() }
+    // Keyed on the label too, so a live tooltip (e.g. brightness) updates while focused.
+    LaunchedEffect(focused, cx, label) { if (focused) onFocus(cx) else onBlur() }
     val c = MaterialTheme.colorScheme
     Box(
         Modifier
@@ -400,7 +500,17 @@ private fun DockButton(
                 onLongClick = onLongClick,
             ),
         contentAlignment = Alignment.Center,
-    ) { Ico(icon, tint = if (filled) c.onPrimary else tint, size = 30.dp) }
+    ) {
+        val t = if (filled) c.onPrimary else tint
+        // Cross-fade when the status icon changes (e.g. Bluetooth connects).
+        AnimatedContent(
+            icon to (glyph != null),
+            transitionSpec = { fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+            label = "ico"
+        ) { (res, custom) ->
+            if (custom && glyph != null) glyph(t) else Ico(res, tint = t, size = 30.dp)
+        }
+    }
 }
 
 // --- status bar ---------------------------------------------------------------
@@ -433,12 +543,12 @@ fun clockText(format: ClockFormat): Pair<String, String> {
 private fun StatusBar(vm: MainViewModel, modifier: Modifier) {
     val (time, ampm) = clockText(vm.settings.clock)
     val battery by vm.device.battery.collectAsState()
-    val net by vm.device.net.collectAsState()
-    val bt by vm.device.btConnected.collectAsState()
     val c = MaterialTheme.colorScheme
     val big = 24.sp
     val small = 15.sp
-    Row(modifier.height(36.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+        NotificationsButton(vm)
+        Spacer(Modifier.weight(1f))
         Text(
             buildAnnotatedString {
                 append(time)
@@ -447,16 +557,6 @@ private fun StatusBar(vm: MainViewModel, modifier: Modifier) {
             fontSize = big, fontWeight = FontWeight.Medium, color = c.onSurface,
         )
         Spacer(Modifier.width(22.dp))
-        if (bt) {
-            Ico(R.drawable.ic_bluetooth, tint = c.onSurface, size = 22.dp)
-            Spacer(Modifier.width(12.dp))
-        }
-        when (net.type) {
-            NetType.ETHERNET -> Ico(R.drawable.ic_lan, tint = c.onSurface, size = 24.dp)
-            NetType.NONE -> Ico(R.drawable.ic_wifi_off, tint = c.onSurfaceVariant.copy(alpha = 0.6f), size = 24.dp)
-            else -> WifiGlyph(net.level)
-        }
-        Spacer(Modifier.width(20.dp))
         if (vm.settings.batteryPercent) {
             Text(
                 buildAnnotatedString {
@@ -473,16 +573,21 @@ private fun StatusBar(vm: MainViewModel, modifier: Modifier) {
 
 /** Wi-Fi fan: a dot and three arcs, lit by signal level (1..4). */
 @Composable
-private fun WifiGlyph(level: Int) {
-    val on = MaterialTheme.colorScheme.onSurface
-    val off = on.copy(alpha = 0.25f)
-    Canvas(Modifier.size(width = 26.dp, height = 20.dp)) {
+private fun WifiGlyph(level: Int, on: Color) {
+    val off = on.copy(alpha = on.alpha * 0.25f)
+    // Same 30dp box as the other dock icons, with the fan's drawn extent centered in it.
+    Canvas(Modifier.size(30.dp)) {
         val stroke = 2.6.dp.toPx()
+        // Even gaps: dot to inner arc ~ arc to arc.
+        val inner = 7.5.dp.toPx()
+        val step = 5.5.dp.toPx()
+        val outer = inner + step * 2
         val cx = size.width / 2
-        val by = size.height - stroke
+        // Fan spans from the outer arc's top (by - outer - stroke/2) to the dot's bottom (by + 0.7 stroke).
+        val by = size.height / 2 + (outer + stroke / 2 - stroke * 0.7f) / 2
         drawCircle(if (level >= 1) on else off, radius = stroke * 0.9f, center = Offset(cx, by - stroke * 0.2f))
         for (i in 1..3) {
-            val r = size.height * (0.32f * i)
+            val r = inner + step * (i - 1)
             drawArc(
                 color = if (level >= i + 1) on else off,
                 startAngle = 225f, sweepAngle = 90f, useCenter = false,
@@ -511,7 +616,12 @@ fun BatteryGlyph(level: Float, plugged: Boolean, modifier: Modifier = Modifier) 
         val body = Size(size.width - tip - stroke, size.height - stroke)
         val r = CornerRadius(body.height * 0.32f)
         drawRoundRect(outline, Offset(stroke / 2, stroke / 2), body, r, style = Stroke(stroke))
-        drawRoundRect(outline, Offset(size.width - tip, size.height * 0.32f), Size(tip, size.height * 0.36f), CornerRadius(tip))
+        drawRoundRect(
+            outline,
+            Offset(size.width - tip, size.height * 0.32f),
+            Size(tip, size.height * 0.36f),
+            CornerRadius(tip)
+        )
         val pad = stroke * 1.9f
         drawRoundRect(
             fill, Offset(pad, pad),

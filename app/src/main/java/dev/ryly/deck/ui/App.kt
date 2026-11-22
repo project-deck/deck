@@ -73,7 +73,7 @@ private fun AppContent(vm: MainViewModel) {
     val s = vm.settings
     val motion = MotionScheme.expressive()
     val panelOpen = vm.panel != null
-    val overlay = vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen
+    val overlay = vm.allApps || vm.switcherOpen || vm.notificationsOpen || vm.settingsOpen || panelOpen
 
     @Composable
     fun Themed(deck: Boolean, content: @Composable () -> Unit) =
@@ -99,6 +99,24 @@ private fun AppContent(vm: MainViewModel) {
         progress.animateTo(if (vm.screen == Screen.DECK) 1f else 0f, SCREEN_SPRING, initialVelocity = v)
     }
     val scope = rememberCoroutineScope()
+
+    // Notifications panel: 0 hidden, 1 open. Swiping down on Home pulls it in 1:1.
+    val notif = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
+    val notifFling = remember { FloatArray(1) }
+    LaunchedEffect(vm.notificationsOpen) {
+        val v = notifFling[0]
+        notifFling[0] = 0f
+        notif.animateTo(if (vm.notificationsOpen) 1f else 0f, SCREEN_SPRING, initialVelocity = v)
+    }
+    /** Finishes a drag of the panel; [v] is progress per second (positive = opening). */
+    fun releaseNotif(v: Float) {
+        val target = if (v > 1.2f) true else if (v < -1.2f) false else notif.value > 0.4f
+        notifFling[0] = v
+        if (target == vm.notificationsOpen) {
+            notifFling[0] = 0f
+            scope.launch { notif.animateTo(if (target) 1f else 0f, SCREEN_SPRING, initialVelocity = v) }
+        } else vm.notificationsOpen = target
+    }
     val showHome by remember { derivedStateOf { progress.value < 1f } }
     val showDeck by remember { derivedStateOf { progress.value > 0f } }
     // Swiping up on Home pulls the deck up 1:1. There's no swipe back down.
@@ -112,9 +130,12 @@ private fun AppContent(vm: MainViewModel) {
                 if (!swipe) return@pointerInput
                 val tracker = VelocityTracker()
                 val h = size.height.toFloat()
+                // Direction is locked by the first movement: down = notifications, up = deck.
+                var mode = 0
                 detectVerticalDragGestures(
-                    onDragStart = { tracker.resetTracking() },
+                    onDragStart = { tracker.resetTracking(); mode = 0 },
                     onDragEnd = {
+                        if (mode > 0) { releaseNotif(tracker.calculateVelocity().y / (h * 0.6f)); return@detectVerticalDragGestures }
                         val v = -tracker.calculateVelocity().y / h
                         if (progress.value > 0.35f || (v > 1.2f && progress.value > 0.02f)) {
                             fling[0] = v.coerceAtLeast(0f)
@@ -123,10 +144,17 @@ private fun AppContent(vm: MainViewModel) {
                             scope.launch { progress.animateTo(0f, SCREEN_SPRING, initialVelocity = v.coerceAtMost(0f)) }
                         }
                     },
-                    onDragCancel = { scope.launch { progress.animateTo(0f, SCREEN_SPRING) } },
+                    onDragCancel = {
+                        if (mode > 0) releaseNotif(0f) else scope.launch { progress.animateTo(0f, SCREEN_SPRING) }
+                    },
                 ) { change, dy ->
                     tracker.addPosition(change.uptimeMillis, change.position)
                     change.consume()
+                    if (mode == 0) mode = if (dy > 0 && progress.value == 0f) 1 else -1
+                    if (mode > 0) {
+                        scope.launch { notif.snapTo((notif.value + dy / (h * 0.6f)).coerceIn(0f, 1f)) }
+                        return@detectVerticalDragGestures
+                    }
                     scope.launch { progress.snapTo((progress.value - dy / h).coerceIn(0f, 1f)) }
                 }
             },
@@ -185,6 +213,12 @@ private fun AppContent(vm: MainViewModel) {
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
                     FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { SettingsScreen(vm) }
+                }
+
+                if (notif.value > 0f || vm.notificationsOpen) {
+                    FocusLayer(blocked = !vm.notificationsOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
+                        NotificationsPanel(vm, notif, ::releaseNotif)
+                    }
                 }
 
                 Panels(vm)

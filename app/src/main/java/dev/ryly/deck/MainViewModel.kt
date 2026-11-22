@@ -72,6 +72,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var allApps by mutableStateOf(false)
     var switcherOpen by mutableStateOf(false)
     var switcherItems by mutableStateOf<List<SwitcherApp>>(emptyList())
+    var notificationsOpen by mutableStateOf(false)
     /** 0 = Games, 1 = Software. */
     var allAppsTab by mutableStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
@@ -156,7 +157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** True when the plain Home screen is visible with no overlay or panel on top. */
     val onPlainHome: Boolean
-        get() = screen == Screen.LAUNCHER && !allApps && !switcherOpen && !settingsOpen && panel == null
+        get() = screen == Screen.LAUNCHER && !allApps && !switcherOpen && !notificationsOpen && !settingsOpen && panel == null
 
     /** Back on the plain launcher (e.g. returning from an app): put focus on the most recent app. */
     fun refocusHome() {
@@ -166,6 +167,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun goHome() {
         allApps = false
         switcherOpen = false
+        notificationsOpen = false
         panel = null
         settingsOpen = false
         hiddenAppsOpen = false
@@ -180,6 +182,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openDeck() {
         allApps = false
         switcherOpen = false
+        notificationsOpen = false
         panel = null
         settingsOpen = false
         hiddenAppsOpen = false

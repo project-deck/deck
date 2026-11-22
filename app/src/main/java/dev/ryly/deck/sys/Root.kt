@@ -36,7 +36,7 @@ object Root {
         }.getOrNull()
     }
 
-    /** Grants the two special app-ops a launcher needs here, if they are missing. */
+    /** Grants the special access a launcher needs here (app-ops, Bluetooth, notification listener), if missing. */
     suspend fun ensurePermissions(context: Context) {
         val pkg = context.packageName
         val cmds = buildList {
@@ -44,6 +44,9 @@ object Root {
             if (!Settings.System.canWrite(context)) add("appops set $pkg WRITE_SETTINGS allow")
             if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 add("pm grant $pkg ${Manifest.permission.BLUETOOTH_CONNECT}")
+            }
+            if (!NotificationService.hasAccess(context)) {
+                add("cmd notification allow_listener ${NotificationService.component(context).flattenToString()}")
             }
         }
         if (cmds.isNotEmpty()) run(cmds.joinToString("; "))

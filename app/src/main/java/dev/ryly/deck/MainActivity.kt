@@ -319,7 +319,7 @@ class MainActivity : ComponentActivity() {
 
     /** Deck pages sit to the right of the launcher: R1 moves right, L1 moves left. */
     private fun shoulder(dir: Int) {
-        if (vm.panel != null || vm.switcherOpen) return
+        if (vm.panel != null || vm.switcherOpen || vm.notificationsOpen) return
         if (vm.hiddenAppsOpen) { vm.allAppsTab = if (dir > 0) 1 else 0; return }
         if (vm.settingsOpen) {
             val all = SettingsSection.entries

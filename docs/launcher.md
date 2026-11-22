@@ -2,10 +2,12 @@
 
 `dev.ryly.deck` is a Jetpack Compose, Material 3 Expressive home app. It has two screens, Home above and the Deck below:
 
-1. **Launcher**: a console-style home. Status bar, a row of recently used apps (plus an All apps tile), and a row of round system buttons: Deck, App switcher, Files, Wi-Fi, Bluetooth, Brightness, Volume, Settings, Power.
+1. **Launcher**: a console-style home. Status bar (notifications button top left; clock and battery top right), a row of recently used apps (plus an All apps tile), and a row of round system buttons: Deck, App switcher, Files, Wi-Fi, Bluetooth, Brightness, Volume, Settings, Power. Wi-Fi (signal level, off, or Ethernet), Bluetooth (off, on, connected) and Volume (muted, low, high) show live status in their icons, and the focus labels show the network name (read through root `dumpsys wifi` when Android hides it), the connected Bluetooth device count, and the brightness and volume levels; long-press Wi-Fi or Bluetooth toggles the radio through root.
 2. **Deck**: a paged grid of widgets, 6×3 by default and adjustable from 3×2 to 8×5. Used as the macro pad when docked. Cells are always square and the gap is the same both ways (snapped to whole pixels); leftover space goes to the margins, so the grid is centered.
 
 Switching screens (button, dock, Home key) slides the deck up into view or back down, cross-fading both, on a critically damped spring. Swiping up anywhere on plain Home pulls the deck up 1:1 with the finger; letting go past about a third, or with an upward fling, finishes the switch, otherwise it springs back. There's no swipe back down. This lives in `ui/App.kt` (`progress` 0 = Home, 1 = Deck).
+
+Swiping down on plain Home pulls the **notifications panel** down from the top 1:1 instead (the first movement picks the direction). The bell button top left (a DND icon while Do not disturb is on, with the count next to it) opens it too, reached with Up from the app row. The panel lists clearable notifications (ongoing ones and group summaries are skipped). The top row has Do not disturb, Sound, Vibration and Clear all. DND is its own toggle; while it's on, Sound and Vibration read as off and are disabled. Sound switches the ringer between normal and vibrate. It never uses `RINGER_MODE_SILENT`, because on Android 13 the system turns that into DND (`set_zen_mode: important_interruptions,ringerModeExternal` in `dumpsys notification`). Vibration sets `ring_vibration_intensity` and `notification_vibration_intensity` to 0 (off) or deletes them (system default) through root, so sound off plus vibration off is quiet without DND. Swipe a notification sideways (it follows the finger) or press Left/Right to dismiss it. Notifications with buttons show Open plus their actions (reply actions are skipped). On the gamepad, A on such a card moves focus onto its buttons, A again picks one, and B goes back to the card. Without buttons, tap or A opens it. B, tapping the scrim or dragging the panel up closes the panel. Notifications come from `sys/NotificationService.kt`, a `NotificationListenerService` that `Root.ensurePermissions` enables with `cmd notification allow_listener`.
 
 The design aims for minimal text, icons first, labels shown only on focus, dark OLED surfaces, and full support for both the gamepad and touch.
 
@@ -41,10 +43,12 @@ app/src/main/java/dev/ryly/deck/
   sys/
     DeviceState.kt    live brightness/volume/battery/network/radios/media + setters, isDocked()
     Root.kt           `su -c` wrapper, permission self-grant, sleep/reboot/shutdown
+    NotificationService.kt  notification listener feeding the notifications panel
   ui/
     App.kt            root composable: launcher/deck switch, overlays
     Launcher.kt       home screen, status bar, system dock
     AllApps.kt        Games / Software tabs, sort and filter
+    Notifications.kt  status-bar bell button and the slide-down notifications panel
     Switcher.kt       in-app app switcher (running apps, background services, RAM/CPU usage, 2-step close / close all)
     Deck.kt           grid pages, edit mode (drag/resize/carry, page flips, overflow mode), pixel shift
     Widgets.kt        widget rendering (shaped buttons, toggles, media, clock, battery)
@@ -130,7 +134,7 @@ Popups have a close button (touch only; B closes them on the gamepad), except th
 
 ## Root usage
 
-On start, `Root.ensurePermissions` grants itself `GET_USAGE_STATS` and `WRITE_SETTINGS` through `appops`, and `BLUETOOTH_CONNECT` through `pm grant`. Root also handles the radio/DND toggles and power actions (`input keyevent 223`, `svc power reboot|shutdown`). Everything is best effort: if root is denied, those features silently do nothing.
+On start, `Root.ensurePermissions` grants itself `GET_USAGE_STATS` and `WRITE_SETTINGS` through `appops`, `BLUETOOTH_CONNECT` through `pm grant`, and notification listener access through `cmd notification allow_listener`. Root also handles the radio/DND toggles and power actions (`input keyevent 223`, `svc power reboot|shutdown`). Everything is best effort: if root is denied, those features silently do nothing.
 
 ## Stored data
 
