@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import dev.ryly.deck.Idle
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Screen
@@ -71,7 +73,7 @@ private fun AppContent(vm: MainViewModel) {
     val s = vm.settings
     val motion = MotionScheme.expressive()
     val panelOpen = vm.panel != null
-    val overlay = vm.allApps || vm.settingsOpen || panelOpen
+    val overlay = vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen
 
     @Composable
     fun Themed(deck: Boolean, content: @Composable () -> Unit) =
@@ -81,6 +83,11 @@ private fun AppContent(vm: MainViewModel) {
     val view = LocalView.current
     val sounds = vm.screen != Screen.DECK || s.tapSounds
     SideEffect { view.isSoundEffectsEnabled = sounds }
+
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(vm.gamepadTick) {
+        if (vm.gamepadTick > 0) inputMode.requestInputMode(InputMode.Keyboard)
+    }
 
     // 0 = Home, 1 = Deck. Home sits above the deck, so the deck slides up into view and back down.
     val progress = remember { Animatable(if (vm.screen == Screen.DECK) 1f else 0f, visibilityThreshold = 0.0005f) }
@@ -159,7 +166,17 @@ private fun AppContent(vm: MainViewModel) {
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
-                    FocusLayer(blocked = !vm.allApps || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { AllAppsScreen(vm) }
+                    FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { AllAppsScreen(vm) }
+                }
+
+                AnimatedVisibility(
+                    vm.switcherOpen,
+                    enter = fadeIn(motion.fastEffectsSpec()),
+                    exit = fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    FocusLayer(blocked = !vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
+                        SwitcherScreen(vm, this@AnimatedVisibility)
+                    }
                 }
 
                 AnimatedVisibility(

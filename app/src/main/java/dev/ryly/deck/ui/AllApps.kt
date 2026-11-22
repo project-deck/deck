@@ -4,9 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -42,13 +40,18 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,9 +80,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
@@ -145,26 +148,33 @@ fun AllAppsScreen(vm: MainViewModel) {
     ) {
         FocusLayer(blocked = openMenu != null, Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                // Header: tabs on the left, filter and sort dropdown triggers on the right.
+                // Header: Material 3 tonal back button + connected tab group on the left, filter and sort pills on the right.
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .padding(start = SIDE_PADDING, end = SIDE_PADDING, top = 24.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        Modifier.noFocus(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            { vm.allApps = false },
-                            IconButtonDefaults.shapes(),
-                            Modifier.focusProperties { canFocus = false },
-                        ) { Ico(R.drawable.ic_arrow_back) }
-                        Spacer(Modifier.width(12.dp))
-                        Tab("Games", pager.currentPage == 0) { vm.allAppsTab = 0 }
-                        Spacer(Modifier.width(24.dp))
-                        Tab("Software", pager.currentPage == 1) { vm.allAppsTab = 1 }
+                    val c = MaterialTheme.colorScheme
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                        Row(
+                            Modifier.noFocus(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = { vm.allApps = false },
+                                shapes = IconButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .focusProperties { canFocus = false },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = c.surfaceContainer,
+                                    contentColor = c.onSurface,
+                                ),
+                            ) { Ico(R.drawable.ic_arrow_back, size = 20.dp) }
+                            Spacer(Modifier.width(14.dp))
+                            TabGroup(pager.currentPage) { vm.allAppsTab = it }
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     Row(
@@ -365,26 +375,36 @@ private fun DropdownTrigger(
 }
 
 @Composable
-private fun Tab(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun TabGroup(selected: Int, onSelect: (Int) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val w by animateDpAsState(if (selected) 56.dp else 0.dp, tween(180), label = "tab")
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        Modifier
-            .clip(shape)
-            .focusProperties { canFocus = false }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) c.primary else c.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(6.dp))
-        Box(Modifier.size(w, 4.dp).clip(CircleShape).background(c.primary))
+    val colors = ToggleButtonDefaults.colors(
+        containerColor = c.surfaceContainer,
+        contentColor = c.onSurfaceVariant,
+        checkedContainerColor = c.secondaryContainer,
+        checkedContentColor = c.onSecondaryContainer,
+    )
+    val tabs = listOf(
+        R.drawable.ic_sports_esports to "Games",
+        R.drawable.ic_apps to "Software",
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        tabs.forEachIndexed { i, (icon, label) ->
+            ToggleButton(
+                checked = selected == i,
+                onCheckedChange = { onSelect(i) },
+                modifier = Modifier
+                    .height(44.dp)
+                    .focusProperties { canFocus = false },
+                colors = colors,
+                shapes = if (i == 0) ButtonGroupDefaults.connectedLeadingButtonShapes()
+                else ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+            ) {
+                Ico(icon, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+        }
     }
 }
 

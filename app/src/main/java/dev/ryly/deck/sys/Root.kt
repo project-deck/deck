@@ -19,6 +19,23 @@ object Root {
         }.getOrDefault(false)
     }
 
+    suspend fun output(cmd: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val p = ProcessBuilder("su", "-c", cmd).start()
+            val bytes = p.inputStream.readBytes()
+            if (p.waitFor() == 0) bytes.toString(Charsets.UTF_8) else null
+        }.getOrNull()
+    }
+
+    suspend fun readBytes(path: String): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val safe = path.replace("'", "'\\''")
+            val p = ProcessBuilder("su", "-c", "cat '$safe'").start()
+            val bytes = p.inputStream.readBytes()
+            if (p.waitFor() == 0 && bytes.isNotEmpty()) bytes else null
+        }.getOrNull()
+    }
+
     /** Grants the two special app-ops a launcher needs here, if they are missing. */
     suspend fun ensurePermissions(context: Context) {
         val pkg = context.packageName
@@ -39,8 +56,21 @@ object Root {
         ) == AppOpsManager.MODE_ALLOWED
     }
 
-    suspend fun appSwitcher() = run("input keyevent 187")
+    suspend fun forceStop(pkgs: Collection<String>): Boolean {
+        val safe = pkgs.filter { PKG_RE.matches(it) }
+        if (safe.isEmpty()) return true
+        return run(safe.joinToString("; ") { "am force-stop $it" })
+    }
+
+    suspend fun startComponent(component: String): Boolean {
+        if (!CMP_RE.matches(component)) return false
+        return run("am start -n $component")
+    }
+
     suspend fun sleep() = run("input keyevent 223")
     suspend fun reboot() = run("svc power reboot")
     suspend fun shutdown() = run("svc power shutdown")
+
+    private val PKG_RE = Regex("^[a-zA-Z0-9._]+$")
+    private val CMP_RE = Regex("^[a-zA-Z0-9._/$]+$")
 }

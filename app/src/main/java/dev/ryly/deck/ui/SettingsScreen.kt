@@ -456,6 +456,11 @@ private fun HomeSection(vm: MainViewModel) {
     }
     val hidden = (vm.appPrefs.hideAll + vm.appPrefs.hideRecent).size
     Group("Apps") {
+        ChoiceRow(
+            "Close all",
+            listOf(false to "Foreground", true to "All"),
+            s.closeAllBackground,
+        ) { vm.updateSettings(s.copy(closeAllBackground = it)) }
         ActionRow(R.drawable.ic_visibility, "Unhide all apps", detail = if (hidden > 0) "$hidden" else null, enabled = hidden > 0) {
             vm.unhideAll()
         }

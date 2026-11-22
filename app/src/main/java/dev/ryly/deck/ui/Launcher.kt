@@ -52,7 +52,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,9 +95,7 @@ import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.sys.NetType
-import dev.ryly.deck.sys.Root
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -336,7 +333,6 @@ private fun SystemDock(
     modifier: Modifier,
 ) {
     fun start(i: Intent) = runCatching { context.startActivity(i) }
-    val scope = rememberCoroutineScope()
     val c = MaterialTheme.colorScheme
     val colorful = vm.settings.colorfulButtons
     val dark = c.isDark
@@ -357,7 +353,7 @@ private fun SystemDock(
             DockButton(icon, tint(hue), filled, { onFocus(label, it) }, { onBlur(label) }, onLong, onClick)
 
         B(R.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
-        B(R.drawable.ic_recents, "App switcher", Hue.PURPLE) { scope.launch { Root.appSwitcher() } }
+        B(R.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
         B(R.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
         B(R.drawable.ic_wifi, "Wi-Fi", Hue.CYAN) { start(AppRepository.WIFI) }
         B(R.drawable.ic_bluetooth, "Bluetooth", Hue.BLUE) { start(AppRepository.BLUETOOTH) }

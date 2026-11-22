@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
         wake()
         if (docked) {
             // Only from the plain launcher; never yank the user out of a menu.
-            if (vm.settings.autoDeck && vm.screen == Screen.LAUNCHER && !vm.allApps && vm.panel == null && !vm.settingsOpen) vm.openDeck()
+            if (vm.settings.autoDeck && vm.onPlainHome) vm.openDeck()
         } else if (vm.settings.autoHome && vm.screen == Screen.DECK) {
             vm.goHome()
         }
@@ -283,8 +283,28 @@ class MainActivity : ComponentActivity() {
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_DPAD_CENTER))
             KeyEvent.KEYCODE_BUTTON_B -> return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_BACK))
-            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y ->
+            KeyEvent.KEYCODE_BUTTON_X -> {
+                if (vm.onPlainHome) {
+                    if (down) {
+                        vm.onGamepadKey()
+                        vm.openSwitcher()
+                        swallowKey = event.keyCode
+                    }
+                    return true
+                }
                 return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_MENU))
+            }
+            KeyEvent.KEYCODE_BUTTON_Y -> {
+                if (vm.onPlainHome) {
+                    if (down) {
+                        vm.onGamepadKey()
+                        vm.allApps = true
+                        swallowKey = event.keyCode
+                    }
+                    return true
+                }
+                return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_MENU))
+            }
             KeyEvent.KEYCODE_BUTTON_L1 -> { if (down) shoulder(-1); return true }
             KeyEvent.KEYCODE_BUTTON_R1 -> { if (down) shoulder(+1); return true }
             // The deck is touch-only; Start does nothing there.
@@ -299,7 +319,7 @@ class MainActivity : ComponentActivity() {
 
     /** Deck pages sit to the right of the launcher: R1 moves right, L1 moves left. */
     private fun shoulder(dir: Int) {
-        if (vm.panel != null) return
+        if (vm.panel != null || vm.switcherOpen) return
         if (vm.settingsOpen) {
             val all = SettingsSection.entries
             vm.settingsSection = all[(vm.settingsSection.ordinal + dir).coerceIn(0, all.lastIndex)]

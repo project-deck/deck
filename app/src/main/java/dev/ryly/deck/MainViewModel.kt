@@ -24,6 +24,8 @@ import dev.ryly.deck.data.PageInfo
 import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Settings
 import dev.ryly.deck.data.SettingsStore
+import dev.ryly.deck.data.SwitcherApp
+import dev.ryly.deck.data.SwitcherRepository
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.sys.DeviceState
@@ -68,6 +70,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var screen by mutableStateOf(Screen.LAUNCHER)
     var allApps by mutableStateOf(false)
+    var switcherOpen by mutableStateOf(false)
+    var switcherItems by mutableStateOf<List<SwitcherApp>>(emptyList())
     /** 0 = Games, 1 = Software. */
     var allAppsTab by mutableStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
@@ -88,6 +92,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Bumped whenever the launcher should scroll back to its first tile. */
     var resetTick by mutableStateOf(0); private set
+    /** Bumped when MainActivity handles a gamepad shortcut directly, so Compose leaves touch mode. */
+    var gamepadTick by mutableStateOf(0); private set
+    fun onGamepadKey() { gamepadTick++ }
 
     val recents by derivedStateOf {
         val p = appPrefs
@@ -122,6 +129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var loadJob: Job? = null
+    private var switcherJob: Job? = null
     private val unregisterApps = apps.registerChanges { pkg ->
         if (pkg.isNotEmpty()) apps.invalidate(pkg)
         refreshApps()
@@ -145,13 +153,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         panel = null
     }
 
+    /** True when the plain Home screen is visible with no overlay or panel on top. */
+    val onPlainHome: Boolean
+        get() = screen == Screen.LAUNCHER && !allApps && !switcherOpen && !settingsOpen && panel == null
+
     /** Back on the plain launcher (e.g. returning from an app): put focus on the most recent app. */
     fun refocusHome() {
-        if (screen == Screen.LAUNCHER && !allApps && !settingsOpen && panel == null) resetTick++
+        if (onPlainHome) resetTick++
     }
 
     fun goHome() {
         allApps = false
+        switcherOpen = false
         panel = null
         settingsOpen = false
         editing = false
@@ -164,9 +177,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openDeck() {
         allApps = false
+        switcherOpen = false
         panel = null
         settingsOpen = false
         screen = Screen.DECK
+    }
+
+    fun openSwitcher() {
+        switcherJob?.cancel()
+        switcherJob = viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val list = SwitcherRepository.load(ctx)
+            switcherItems = list
+            switcherOpen = true
+            for (app in list) {
+                val tid = app.taskId ?: continue
+                val bmp = SwitcherRepository.loadPreview(tid) ?: continue
+                switcherItems = switcherItems.map { if (it.pkg == app.pkg) it.copy(preview = bmp) else it }
+            }
+        }
     }
 
     fun openSettings(section: SettingsSection) {

@@ -57,6 +57,7 @@ data class Settings(
     val batteryPercent: Boolean = true,
     val sort: AppSort = AppSort.RECENT,
     val filter: AppFilter = AppFilter.ALL,
+    val closeAllBackground: Boolean = false,
     // Deck (each page's colors live in its PageInfo)
     val autoDeck: Boolean = true,
     val autoHome: Boolean = true,
@@ -106,6 +107,7 @@ class SettingsStore(context: Context) {
             batteryPercent = o.optBoolean("batteryPercent", d.batteryPercent),
             sort = e("sort", d.sort, AppSort.entries.toTypedArray()),
             filter = e("filter", d.filter, AppFilter.entries.toTypedArray()),
+            closeAllBackground = o.optBoolean("closeAllBackground", d.closeAllBackground),
             autoDeck = o.optBoolean("autoDeck", d.autoDeck),
             autoHome = o.optBoolean("autoHome", d.autoHome),
             deckBrightnessOn = o.optBoolean("deckBrightnessOn", d.deckBrightnessOn),
@@ -135,6 +137,7 @@ class SettingsStore(context: Context) {
             .put("recentCount", s.recentCount).put("colorfulButtons", s.colorfulButtons)
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
+            .put("closeAllBackground", s.closeAllBackground)
             .put("autoDeck", s.autoDeck).put("autoHome", s.autoHome)
             .put("deckBrightnessOn", s.deckBrightnessOn).put("deckBrightness", s.deckBrightness.toDouble())
             .put("dimAfterSec", s.dimAfterSec).put("dimFactor", s.dimFactor.toDouble())

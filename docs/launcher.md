@@ -35,6 +35,7 @@ app/src/main/java/dev/ryly/deck/
   MainViewModel.kt    all UI state: screen, panels, settings, deck layout editing
   data/
     Apps.kt           launchable apps, usage stats, Games/Software auto-detection
+    Switcher.kt       running/loaded recents + active foreground services + task snapshots via root
     Deck.kt           WidgetType catalogue, Widget, PageInfo, DeckLayout (placement, parking), DeckStore
     Settings.kt       Settings + AppPrefs and their stores
   sys/
@@ -44,6 +45,7 @@ app/src/main/java/dev/ryly/deck/
     App.kt            root composable: launcher/deck switch, overlays
     Launcher.kt       home screen, status bar, system dock
     AllApps.kt        Games / Software tabs, sort and filter
+    Switcher.kt       in-app app switcher (running apps, background services, RAM/CPU usage, 2-step close / close all)
     Deck.kt           grid pages, edit mode (drag/resize/carry, page flips, overflow mode), pixel shift
     Widgets.kt        widget rendering (shaped buttons, toggles, media, clock, battery)
     WidgetSidebar.kt  per-widget editor (label, color, shape, options)
@@ -61,7 +63,8 @@ The state lives in one `MainViewModel` as Compose `mutableStateOf` values; there
 |---|---|
 | A | Confirm (remapped to D-pad center). Held-A repeats are dropped so long-press menus don't fire on release |
 | B | Back |
-| X / Y | Options menu (remapped to Menu) |
+| X | Home: open App switcher. Elsewhere (e.g. All apps): options menu (remapped to Menu) |
+| Y | Home: open All apps. Elsewhere (e.g. All apps): options menu (remapped to Menu) |
 | L1 / R1 | Launcher: R1 opens the deck. Also switches tabs in All apps and sections in Settings |
 | Select | Launcher: open the deck |
 | Start | Nothing |

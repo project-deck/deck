@@ -1,0 +1,680 @@
+package dev.ryly.deck.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.ryly.deck.MainViewModel
+import dev.ryly.deck.R
+import dev.ryly.deck.data.SwitcherApp
+import dev.ryly.deck.data.SwitcherRepository
+import dev.ryly.deck.sys.Root
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private const val SEPARATOR_KEY = "__bg_separator__"
+
+@Composable
+fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val layer = LocalFocusLayer.current
+    val inputMode = LocalInputModeManager.current.inputMode
+
+    val items = vm.switcherItems
+    var armedPkg by remember { mutableStateOf<String?>(null) }
+    var focusedPkg by remember { mutableStateOf<String?>(null) }
+
+    val windowed by remember { derivedStateOf { vm.switcherItems.filter { it.taskId != null } } }
+    val windowless by remember { derivedStateOf { vm.switcherItems.filter { it.taskId == null } } }
+    val ordered by remember { derivedStateOf { windowed + windowless } }
+    val closeAllBg = vm.settings.closeAllBackground
+    val hasClosable = if (closeAllBg) ordered.isNotEmpty() else items.any { !it.isBackground }
+
+    BackHandler {
+        if (armedPkg != null) armedPkg = null else vm.switcherOpen = false
+    }
+
+    val motion = MaterialTheme.motionScheme
+
+    val cardFocuses = remember { HashMap<String, FocusRequester>() }
+    val rowFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
+    val closeAllFocus = remember { FocusRequester() }
+    val bottomFocus = remember { FocusRequester() }
+
+    fun focusVisibleCard(preferPkg: String? = null) {
+        if (preferPkg != null && ordered.any { it.pkg == preferPkg }) {
+            if (runCatching { cardFocuses[preferPkg]?.requestFocus() }.isSuccess) return
+        }
+        val visiblePkg = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key is String && it.key != SEPARATOR_KEY }
+            ?.key as? String
+        val target = visiblePkg ?: ordered.firstOrNull()?.pkg
+        if (target != null) {
+            runCatching { cardFocuses[target]?.requestFocus() }
+        } else {
+            runCatching { backFocus.requestFocus() }
+        }
+    }
+
+    // Recover gamepad focus reliably when opening with touch or switching back from touch to d-pad.
+    LaunchedEffect(inputMode, ordered.isEmpty()) {
+        if (inputMode == InputMode.Touch) {
+            armedPkg = null
+            return@LaunchedEffect
+        }
+        delay(60)
+        if (layer?.hasFocus != true) focusVisibleCard(focusedPkg)
+    }
+
+    fun closeOne(app: SwitcherApp) {
+        val currentOrder = ordered
+        val idx = currentOrder.indexOfFirst { it.pkg == app.pkg }
+        val nextPkg = currentOrder.getOrNull(idx + 1)?.pkg ?: currentOrder.getOrNull(idx - 1)?.pkg
+        if (armedPkg == app.pkg) armedPkg = null
+        vm.switcherItems = vm.switcherItems.filterNot { it.pkg == app.pkg }
+        scope.launch { Root.forceStop(listOf(app.pkg)) }
+        if (inputMode != InputMode.Touch) {
+            scope.launch {
+                delay(60)
+                if (nextPkg != null) focusVisibleCard(nextPkg) else runCatching { backFocus.requestFocus() }
+            }
+        }
+    }
+
+    fun closeAll() {
+        val toClose = (if (closeAllBg) ordered else items.filter { !it.isBackground }).map { it.pkg }
+        if (toClose.isEmpty()) return
+        armedPkg = null
+        val remaining = if (closeAllBg) emptyList() else items.filter { it.isBackground }
+        vm.switcherItems = remaining
+        scope.launch { Root.forceStop(toClose) }
+        if (inputMode != InputMode.Touch) {
+            scope.launch {
+                delay(60)
+                if (remaining.isNotEmpty()) focusVisibleCard(remaining.first().pkg)
+                else runCatching { backFocus.requestFocus() }
+            }
+        }
+    }
+
+    val fgCount = items.count { !it.isBackground }
+    val bgCount = items.count { it.isBackground }
+    val headerText = when {
+        fgCount == 0 && bgCount == 0 -> "No apps running"
+        fgCount > 0 && bgCount > 0 ->
+            "$fgCount ${if (fgCount == 1) "app" else "apps"} running and $bgCount in the background"
+        fgCount > 0 -> "$fgCount ${if (fgCount == 1) "app" else "apps"} running"
+        else -> "$bgCount in the background"
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val side = maxWidth * 0.06f
+        val cardWidth = (maxWidth * 0.34f).coerceIn(320.dp, 460.dp)
+        val density = LocalDensity.current
+        val screenHeightPx = with(density) { maxHeight.toPx() }
+        val keepMargin = remember(density, side) {
+            val m = with(density) { side.toPx() }
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                    val start = offset - m
+                    val end = offset + size + m - containerSize
+                    return when { start < 0 -> start; end > 0 -> end; else -> 0f }
+                }
+            }
+        }
+
+        // Top header layered beneath the apps and abduction glow.
+        val headerFade = motion.fastEffectsSpec<Float>()
+        AnimatedContent(
+            headerText,
+            transitionSpec = { fadeIn(headerFade) togetherWith fadeOut(headerFade) },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 28.dp),
+            label = "header",
+        ) { text ->
+            Text(
+                text,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // Full-screen horizontal list layered above the header; slides in/out with fade simultaneously with the background.
+        with(visibility) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .animateEnterExit(
+                        enter = slideInVertically(motion.fastEffectsSpec()) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
+                        exit = slideOutVertically(motion.fastEffectsSpec()) { it / 2 } + fadeOut(motion.fastEffectsSpec()),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (ordered.isEmpty()) {
+                    Ico(R.drawable.ic_recents, Modifier.alpha(0.28f), size = 72.dp)
+                } else {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides keepMargin) {
+                        LazyRow(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = (side - 12.dp).coerceAtLeast(8.dp)),
+                            horizontalArrangement = Arrangement.spacedBy(0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusRequester(rowFocus)
+                                .focusGroup(),
+                        ) {
+                            items(windowed, key = { it.pkg }) { app ->
+                                val req = cardFocuses.getOrPut(app.pkg) { FocusRequester() }
+                                SwitcherCard(
+                                    app = app,
+                                    width = cardWidth,
+                                    offscreenPx = screenHeightPx,
+                                    armed = armedPkg == app.pkg,
+                                    focusRequester = req,
+                                    onArm = { armedPkg = app.pkg },
+                                    onDisarm = { if (armedPkg == app.pkg) armedPkg = null },
+                                    onFocused = { f ->
+                                        if (f) focusedPkg = app.pkg
+                                        else if (focusedPkg == app.pkg) focusedPkg = null
+                                    },
+                                    onSwitch = {
+                                        armedPkg = null
+                                        vm.switcherOpen = false
+                                        scope.launch { SwitcherRepository.switchTo(context, app) }
+                                    },
+                                    onClose = { closeOne(app) },
+                                    onDown = { runCatching { bottomFocus.requestFocus() } },
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                            if (windowed.isNotEmpty() && windowless.isNotEmpty()) {
+                                item(key = SEPARATOR_KEY) {
+                                    Box(
+                                        Modifier
+                                            .padding(horizontal = 12.dp)
+                                            .width(2.dp)
+                                            .height(172.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                    )
+                                }
+                            }
+                            items(windowless, key = { it.pkg }) { app ->
+                                val req = cardFocuses.getOrPut(app.pkg) { FocusRequester() }
+                                SwitcherCard(
+                                    app = app,
+                                    width = cardWidth,
+                                    offscreenPx = screenHeightPx,
+                                    armed = armedPkg == app.pkg,
+                                    focusRequester = req,
+                                    onArm = { armedPkg = app.pkg },
+                                    onDisarm = { if (armedPkg == app.pkg) armedPkg = null },
+                                    onFocused = { f ->
+                                        if (f) focusedPkg = app.pkg
+                                        else if (focusedPkg == app.pkg) focusedPkg = null
+                                    },
+                                    onSwitch = {
+                                        armedPkg = null
+                                        vm.switcherOpen = false
+                                        scope.launch { SwitcherRepository.switchTo(context, app) }
+                                    },
+                                    onClose = { closeOne(app) },
+                                    onDown = { runCatching { bottomFocus.requestFocus() } },
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom bar floating over the list: Back and Close all.
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 28.dp)
+                .focusRequester(bottomFocus)
+                .focusRestorer(if (hasClosable) closeAllFocus else backFocus)
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SwitcherActionButton(
+                icon = R.drawable.ic_arrow_back,
+                label = "Back",
+                enabled = true,
+                emphasized = false,
+                modifier = Modifier
+                    .focusRequester(backFocus)
+                    .onKeyEvent {
+                        if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (it.key) {
+                            Key.DirectionUp -> { if (ordered.isNotEmpty()) focusVisibleCard(focusedPkg); true }
+                            Key.DirectionRight -> { if (hasClosable) runCatching { closeAllFocus.requestFocus() }; true }
+                            Key.DirectionLeft, Key.DirectionDown -> true
+                            else -> false
+                        }
+                    },
+            ) { vm.switcherOpen = false }
+
+            SwitcherActionButton(
+                icon = R.drawable.ic_close,
+                label = "Close all",
+                enabled = hasClosable,
+                emphasized = true,
+                modifier = Modifier
+                    .focusRequester(closeAllFocus)
+                    .onKeyEvent {
+                        if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (it.key) {
+                            Key.DirectionUp -> { if (ordered.isNotEmpty()) focusVisibleCard(focusedPkg); true }
+                            Key.DirectionLeft -> { runCatching { backFocus.requestFocus() }; true }
+                            Key.DirectionRight, Key.DirectionDown -> true
+                            else -> false
+                        }
+                    },
+            ) { closeAll() }
+        }
+    }
+}
+
+@Composable
+private fun SwitcherCard(
+    app: SwitcherApp,
+    width: Dp,
+    offscreenPx: Float,
+    armed: Boolean,
+    focusRequester: FocusRequester,
+    onArm: () -> Unit,
+    onDisarm: () -> Unit,
+    onFocused: (Boolean) -> Unit,
+    onSwitch: () -> Unit,
+    onClose: () -> Unit,
+    onDown: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val scope = rememberCoroutineScope()
+    val dragY = remember(app.pkg) { Animatable(0f) }
+    var closing by remember(app.pkg) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val dismissPx = with(density) { 104.dp.toPx() }
+    val motion = MaterialTheme.motionScheme
+
+    fun triggerClose() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            dragY.animateTo(-offscreenPx, motion.fastEffectsSpec())
+            onClose()
+        }
+    }
+
+    val armedRaise by animateDpAsState(
+        if (armed) (-64).dp else 0.dp,
+        motion.fastSpatialSpec(),
+        label = "raise",
+    )
+    val dragProgress = (-dragY.value / dismissPx).coerceIn(0f, 1f)
+    val exitFade = if (closing) (1f - (-dragY.value / offscreenPx.coerceAtLeast(1f))).coerceIn(0f, 1f) else 1f
+    val abductGlow by animateFloatAsState(
+        if (closing) exitFade else if (armed) 1f else dragProgress,
+        motion.fastEffectsSpec(),
+        label = "abduct",
+    )
+    val scale by animateFloatAsState(
+        when { pressed -> 0.96f; focused -> 1.03f; else -> 1f },
+        motion.fastSpatialSpec(),
+        label = "scale",
+    )
+    val c = MaterialTheme.colorScheme
+    val previewShape = RoundedCornerShape(24.dp)
+    val usageText = remember(app.rssKb, app.cpuPct) { formatUsage(app.rssKb, app.cpuPct) }
+    val beamColor = c.primary
+
+    Box(
+        modifier
+            .width(width + 24.dp)
+            .drawBehind {
+                if (abductGlow <= 0.01f) return@drawBehind
+                val liftPx = armedRaise.toPx() + dragY.value
+                // UFO tractor-beam cone pouring down from above onto the raised card, in theme colors.
+                val beamTopY = -size.height * 0.95f
+                val beamBottomY = (size.height * 0.92f + liftPx).coerceAtLeast(beamTopY + 1f)
+                val topHalf = size.width * 0.18f
+                val bottomHalf = size.width * 0.62f
+                val cx = size.width / 2f
+                val cone = Path().apply {
+                    moveTo(cx - topHalf, beamTopY)
+                    lineTo(cx + topHalf, beamTopY)
+                    lineTo(cx + bottomHalf, beamBottomY)
+                    lineTo(cx - bottomHalf, beamBottomY)
+                    close()
+                }
+                drawPath(
+                    cone,
+                    brush = Brush.verticalGradient(
+                        0.0f to beamColor.copy(alpha = 0.50f * abductGlow),
+                        0.45f to beamColor.copy(alpha = 0.24f * abductGlow),
+                        0.82f to beamColor.copy(alpha = 0.10f * abductGlow),
+                        1.0f to Color.Transparent,
+                        startY = beamTopY,
+                        endY = beamBottomY,
+                    ),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to beamColor.copy(alpha = 0.30f * abductGlow),
+                        1.0f to Color.Transparent,
+                        center = Offset(cx, size.height * 0.45f + liftPx),
+                        radius = size.width * 0.65f,
+                    ),
+                    radius = size.width * 0.65f,
+                    center = Offset(cx, size.height * 0.45f + liftPx),
+                )
+            },
+    ) {
+        // "Close?" abduction prompt floating in the beam above the card, using theme colors.
+        if (abductGlow > 0.05f && !closing) {
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        translationY = armedRaise.toPx() + dragY.value - with(density) { 44.dp.toPx() }
+                        alpha = abductGlow
+                    }
+                    .clip(CircleShape)
+                    .background(c.primaryContainer)
+                    .border(1.dp, c.primary.copy(alpha = 0.55f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Ico(R.drawable.ic_g_arrow_upward, tint = c.onPrimaryContainer, size = 16.dp)
+                Text(
+                    "Close?",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.onPrimaryContainer,
+                )
+            }
+        }
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = armedRaise.toPx() + dragY.value
+                    alpha = if (closing) exitFade else (1f + dragY.value / (offscreenPx * 0.9f)).coerceIn(0.35f, 1f)
+                }
+                // Horizontal gutter keeps the focus ring inside this layer's bounds when alpha < 1f.
+                .padding(horizontal = 12.dp)
+                .pointerInput(app.pkg) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (dragY.value < -dismissPx) {
+                                triggerClose()
+                            } else {
+                                scope.launch { dragY.animateTo(0f, motion.fastEffectsSpec()) }
+                            }
+                        },
+                        onDragCancel = {
+                            if (!closing) scope.launch { dragY.animateTo(0f, motion.fastEffectsSpec()) }
+                        },
+                    ) { change, dy ->
+                        if (closing) return@detectVerticalDragGestures
+                        val next = (dragY.value + dy).coerceAtMost(0f)
+                        if (next < 0f || dragY.value < 0f) {
+                            change.consume()
+                            scope.launch { dragY.snapTo(next) }
+                        }
+                    }
+                },
+        ) {
+            // Inline header: app icon + name (+ Service badge).
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) {
+                    AppIcon(app.icon, Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    app.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (focused || armed) c.primary else c.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (app.isBackground) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(c.primaryContainer)
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    ) {
+                        Text("Service", style = MaterialTheme.typography.labelSmall, color = c.onPrimaryContainer)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            // Main preview card: focusable for gamepad (A switches, Up arms -> 2nd Up closes, Down disarms or goes to bottom bar).
+            Box(
+                Modifier
+                    .focusRequester(focusRequester)
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .focusRing(focused || abductGlow > 0.05f, previewShape, gap = 5.dp, width = 4.dp)
+                    .clip(previewShape)
+                    .background(c.surfaceContainerHigh)
+                    .onFocusChanged {
+                        onFocused(it.isFocused)
+                        if (!it.isFocused && armed) onDisarm()
+                    }
+                    .onKeyEvent {
+                        if (closing || it.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (it.key) {
+                            Key.DirectionUp -> {
+                                if (armed) triggerClose() else onArm()
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                if (armed) onDisarm() else onDown()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .clickable(interactionSource = interaction, indication = ripple(), enabled = !closing, onClick = onSwitch),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = app.preview
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(Modifier.size(72.dp).clip(RoundedCornerShape(18.dp))) {
+                        AppIcon(app.icon, Modifier.fillMaxSize())
+                    }
+                }
+            }
+            // Clear the focus ring + scale-up so resource usage is never overlapped.
+            Spacer(Modifier.height(14.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (usageText != null) {
+                    Text(
+                        usageText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatUsage(rssKb: Long, cpuPct: Float): String? {
+    if (rssKb <= 0L && cpuPct < 0.5f) return null
+    val parts = ArrayList<String>(2)
+    if (rssKb > 0L) {
+        val mb = rssKb / 1024.0
+        parts += if (mb >= 1024.0) "%.1f GB".format(mb / 1024.0) else "${mb.roundToInt()} MB"
+    }
+    if (cpuPct >= 0.5f) {
+        parts += "${cpuPct.roundToInt()}% CPU"
+    }
+    return parts.joinToString("  ·  ")
+}
+
+@Composable
+private fun SwitcherActionButton(
+    @DrawableRes icon: Int,
+    label: String,
+    enabled: Boolean,
+    emphasized: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val c = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        when {
+            !enabled -> c.surfaceContainer.copy(alpha = 0.45f)
+            emphasized -> c.secondaryContainer
+            else -> c.surfaceContainerHigh
+        },
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "bg",
+    )
+    val fg = when {
+        !enabled -> c.onSurfaceVariant.copy(alpha = 0.45f)
+        emphasized -> c.onSecondaryContainer
+        else -> c.onSurface
+    }
+    Row(
+        modifier
+            .height(52.dp)
+            .focusProperties { canFocus = enabled }
+            .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(interaction, ripple(), enabled = enabled, onClick = onClick)
+            .padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Ico(icon, tint = fg, size = 20.dp)
+        Text(label, style = MaterialTheme.typography.titleSmall, color = fg)
+    }
+}

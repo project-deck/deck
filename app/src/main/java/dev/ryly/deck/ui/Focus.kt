@@ -59,12 +59,20 @@ fun FocusLayer(blocked: Boolean, modifier: Modifier = Modifier, content: @Compos
         Box(
             modifier
                 .onFocusChanged { state.hasFocus = it.hasFocus }
-                .focusRequester(requester)
                 .focusProperties { onEnter = { if (blocked) cancelFocusChange() } }
-                .focusGroup()
-                .focusRestorer(),
-            content = content,
-        )
+                .focusGroup(),
+            propagateMinConstraints = true,
+        ) {
+            // Separate focusGroup so focusRestorer's onEnter isn't overwritten by the blocker above.
+            Box(
+                Modifier
+                    .focusRequester(requester)
+                    .focusRestorer()
+                    .focusGroup(),
+                propagateMinConstraints = true,
+                content = content,
+            )
+        }
     }
 }
 
