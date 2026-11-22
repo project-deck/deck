@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             snapshotFlow {
                 val st = vm.settings
-                listOf(vm.screen, vm.idle, st.dimFactor, st.deckBrightnessOn, st.deckBrightness)
+                listOf(vm.screen, vm.idle, st.dimFactor, st.deckBrightnessOn, st.deckBrightness, vm.brightnessPreview)
             }.collect { applyWindow() }
         }
         // System brightness is a StateFlow, not snapshot state; dimming is relative to it.
@@ -202,10 +202,12 @@ class MainActivity : ComponentActivity() {
         val s = vm.settings
         val base = if (deck && s.deckBrightnessOn) s.deckBrightness else vm.device.brightness.value
         fun linear(v: Float) = (v * v).coerceIn(0.002f, 1f)
+        val preview = vm.brightnessPreview
         window.attributes = window.attributes.apply {
             screenBrightness = when {
                 vm.idle == Idle.OFF -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
                 vm.idle == Idle.DIM -> linear(base * s.dimFactor)
+                preview != null -> linear(preview)
                 deck && s.deckBrightnessOn -> linear(base)
                 else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             }

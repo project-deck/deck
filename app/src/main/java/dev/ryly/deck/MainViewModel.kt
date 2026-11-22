@@ -99,6 +99,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var hiddenAppsOpen by mutableStateOf(false)
     var settingsSection by mutableStateOf(SettingsSection.APPEARANCE)
     var idle by mutableStateOf(Idle.AWAKE)
+    var brightnessPreview by mutableStateOf<Float?>(null)
 
     var layout by mutableStateOf(loadLayout()); private set
     var editing by mutableStateOf(false)

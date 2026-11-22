@@ -55,6 +55,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
@@ -425,7 +426,7 @@ fun KeyRecorder(combo: String?, onSet: (String) -> Unit) {
             .onPreviewKeyEvent { e ->
                 if (!focused) return@onPreviewKeyEvent false
                 val mods = buildList { if (e.isCtrlPressed) add("ctrl"); if (e.isShiftPressed) add("shift"); if (e.isAltPressed) add("alt"); if (e.isMetaPressed) add("super") }
-                val name = keyName((e.nativeKeyEvent as KeyEvent).keyCode)
+                val name = keyName(e.key.nativeKeyCode)
                 if (e.type == KeyEventType.KeyDown) {
                     if (name == null) { live = mods.joinToString("+").ifEmpty { null }; return@onPreviewKeyEvent true }
                     if (name == "esc" && mods.isEmpty()) { live = null; focusManager.clearFocus(); return@onPreviewKeyEvent true }

@@ -78,13 +78,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -92,6 +95,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
@@ -205,9 +209,9 @@ fun DeckScreen(vm: MainViewModel) {
         }
     }
 
-    val bottomPad by animateDpAsState(
-        if (vm.editing) BOTTOM_PAD_EDIT else BOTTOM_PAD, tween(220), label = "pad",
-    )
+    // Edit mode makes room for the toolbar by shrinking the grid. The grid snaps to its new size
+    // and the switch is animated as a transform of the pages, so no widget is laid out per frame.
+    val editT = animateFloatAsState(if (vm.editing) 1f else 0f, tween(220), label = "pad")
     val editingWidget = layout.widgets.find { it.id == vm.editingWidget }
     // Sidebar opens on the side away from the widget so edits stay visible.
     val sidebarLeft = editingWidget != null && editingWidget.x + editingWidget.w / 2f >= layout.cols / 2f
@@ -253,9 +257,12 @@ fun DeckScreen(vm: MainViewModel) {
                 }
             },
     ) {
-        val grid = with(d) {
-            DeckGrid.compute(d, maxWidth.toPx(), maxHeight.toPx(), layout.cols, layout.rows, bottomPad, Offset(shift.x.toFloat(), shift.y.toFloat()))
+        fun gridFor(pad: Dp) = with(d) {
+            DeckGrid.compute(d, maxWidth.toPx(), maxHeight.toPx(), layout.cols, layout.rows, pad, Offset(shift.x.toFloat(), shift.y.toFloat()))
         }
+        val gridNormal = gridFor(BOTTOM_PAD)
+        val gridEdit = gridFor(BOTTOM_PAD_EDIT)
+        val grid = if (vm.editing) gridEdit else gridNormal
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
         val removeZone = with(d) { REMOVE_ZONE.toPx() }
@@ -405,7 +412,21 @@ fun DeckScreen(vm: MainViewModel) {
                 // Keep the page a widget was picked up from alive so its drag survives page flips.
                 beyondViewportPageCount = if (moving != null) layout.pages else 1,
                 // Touch-only: the gamepad never focuses widgets (B / Select / shoulders still navigate).
-                modifier = Modifier.fillMaxSize().noFocus(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .noFocus()
+                    .graphicsLayer {
+                        // Maps the laid-out grid onto the one in between normal and edit mode.
+                        val f = editT.value
+                        val pitch = lerp(gridNormal.pitch.toFloat(), gridEdit.pitch.toFloat(), f)
+                        val origin = lerp(gridNormal.origin, gridEdit.origin, f)
+                        val s = pitch / grid.pitch
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = s
+                        scaleY = s
+                        translationX = origin.x - grid.origin.x * s
+                        translationY = origin.y - grid.origin.y * s
+                    },
             ) { page ->
                 PageTheme(vm, page) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -957,9 +978,10 @@ private fun BoxScope.WidgetHost(
     // Edit mode pulls every widget in by the same fixed inset, so edges stay aligned across sizes
     // (a percentage scale shrinks a 3-row slider three times as much as a 1-row button).
     // Only the widget being dragged scales, to lift it.
-    val editInset by animateDpAsState(
-        if (vm.editing && !active) EDIT_INSET else 0.dp, tween(180), label = "inset",
-    )
+    // The padding snaps; the animation runs as a scale (draw only, no relayout of the content).
+    val editInset = if (vm.editing && !active) EDIT_INSET else 0.dp
+    val insetAnim = animateDpAsState(editInset, tween(180), label = "inset")
+    val insetLag = { with(d) { (editInset - insetAnim.value).toPx() } }
     val liftScale by animateFloatAsState(if (active) 1.03f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "lift")
     val fade by animateFloatAsState(if (faded) 0.3f else 1f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fade")
     val minWpx = pitch * w.type.minW - gapPx
@@ -993,6 +1015,13 @@ private fun BoxScope.WidgetHost(
             Modifier
                 .padding(HANDLE_MARGIN + editInset)
                 .fillMaxSize()
+                .graphicsLayer {
+                    val lag = insetLag()
+                    if (size.width > 0f && size.height > 0f) {
+                        scaleX = (size.width + 2 * lag) / size.width
+                        scaleY = (size.height + 2 * lag) / size.height
+                    }
+                }
                 .ring(if (selected) 1f else 0f, focusBrush(), shape, gap = 6.dp, width = 4.dp)
                 // A flat widget has no background of its own; outline it so it can be found and grabbed.
                 .then(
@@ -1045,6 +1074,7 @@ private fun BoxScope.WidgetHost(
                         bottom = HANDLE_MARGIN + editInset + ARC_INSET - HANDLE_TOUCH / 2,
                     )
                     .size(HANDLE_TOUCH)
+                    .graphicsLayer { val lag = insetLag(); translationX = lag; translationY = lag }
                     .pointerInput("press") {
                         // Feedback on touch-down, before the drag slop is crossed. Doesn't consume.
                         awaitEachGesture {

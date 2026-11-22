@@ -5,6 +5,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -520,11 +521,19 @@ fun <T> Choice(
 }
 
 @Composable
-private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+private fun SliderRow(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChangeFinished: () -> Unit = {},
+    onChange: (Float) -> Unit,
+) {
     val step = (range.endInclusive - range.start) / 20f
     SettingRow(title, onStep = { d -> onChange((value + d * step).coerceIn(range)) }) { editing ->
+        LaunchedEffect(editing) { if (!editing) onChangeFinished() }
         Slider(
             value, onChange, valueRange = range,
+            onValueChangeFinished = onChangeFinished,
             modifier = Modifier
                 .width(360.dp)
                 .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
@@ -709,6 +718,7 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
 @Composable
 private fun DeckSection(vm: MainViewModel) {
     val s = vm.settings
+    DisposableEffect(Unit) { onDispose { vm.brightnessPreview = null } }
     Group("Brightness") {
         SwitchRow(
             "Custom deck brightness",
@@ -716,12 +726,19 @@ private fun DeckSection(vm: MainViewModel) {
             description = "Use a separate brightness level while on the deck.",
         ) { vm.updateSettings(s.copy(deckBrightnessOn = it)) }
         if (s.deckBrightnessOn) {
-            SliderRow("Level", s.deckBrightness, 0.02f..1f) { vm.updateSettings(s.copy(deckBrightness = it)) }
+            SliderRow("Level", s.deckBrightness, 0.02f..1f, onChangeFinished = { vm.brightnessPreview = null }) {
+                vm.brightnessPreview = it
+                vm.updateSettings(s.copy(deckBrightness = it))
+            }
         }
         ChoiceRow("Dim after", listOf(0 to "Off", 15 to "15s", 30 to "30s", 60 to "1m", 300 to "5m"), s.dimAfterSec) {
             vm.updateSettings(s.copy(dimAfterSec = it))
         }
-        SliderRow("Dim level", s.dimFactor, 0.05f..0.8f) { vm.updateSettings(s.copy(dimFactor = it)) }
+        SliderRow("Dim level", s.dimFactor, 0.05f..0.8f, onChangeFinished = { vm.brightnessPreview = null }) {
+            val base = if (s.deckBrightnessOn) s.deckBrightness else vm.device.brightness.value
+            vm.brightnessPreview = base * it
+            vm.updateSettings(s.copy(dimFactor = it))
+        }
         ChoiceRow("Screen off after", listOf(0 to "Off", 5 to "5m", 10 to "10m", 30 to "30m", 60 to "1h"), s.offAfterMin) {
             vm.updateSettings(s.copy(offAfterMin = it))
         }

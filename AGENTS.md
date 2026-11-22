@@ -39,6 +39,7 @@ The T3 Code project buttons run these. `deck.sh` finds the RP5 by model (USB fir
 - Screenshot right before every tap (`adb -s <serial> exec-out screencap -p > x.png`): the user may be using the device. The deck dims after 30 s, and the first tap only wakes it.
 - Restore a layout: push the backup, then in a pushed script: `am force-stop dev.ryly.deck`, `cat backup > .../deck.xml` (keeps owner and mode), `am start -n dev.ryly.deck/.MainActivity`. Diff afterwards.
 - Root shell: `adb shell "su -c '...'"` splits arguments and mksh has no brace expansion; push a script to `/data/local/tmp/` and run it with `sh`. Never `pkill -f` (it matches its own shell, on the device and here); kill by PID, or `pgrep -x Deck` on the desktop.
+- Animation smoothness: `scripts/edit-anim-bench.sh [runs]` toggles edit mode (long press on a grid gap, Back) and summarizes HWUI frame stats: stall before the first frame, frames shown, worst gap, per-frame UI/render time (`FRAMES=1` lists every frame). A fresh install runs uncompiled (`cmd package compile -m speed -f dev.ryly.deck`, then restart, to compare fairly). `simpleperf record -p <pid> --call-graph dwarf` as root shows where a frame goes.
 - If the home app crashes, Android forgets it as home: `adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity`.
 
 **Desktop (offscreen, no window)**
