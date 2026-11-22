@@ -233,6 +233,9 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                 if (w.type.hasGraph) Field("Look") {
                     Choice(listOf(false to "Bar", true to "Graph"), w.opt("look") == "graph") { set(w.withOpt("look", if (it) "graph" else null)) }
                 }
+                if (w.type.ai) {
+                    SwitchLine("Pace", w.opt("pace") == "1") { set(w.withOpt("pace", if (it) "1" else null)) }
+                }
 
                 if (w.type.hasColor) Field("Color") {
                     // Web widgets can leave their colors to the endpoint.
@@ -398,31 +401,30 @@ private fun RemoteFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
                 SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
             }
         }
-        else -> if (w.type.obs && conn != null) ObsFields(conn.obs, w, set) else if (w.type.ai && conn != null) AiFields(conn.ai, w, set)
+        else -> if (w.type.obs && conn != null) ObsFields(conn.obs, w, set) else if (w.type.ai) AiFields(vm, conn?.ai, w)
     }
 }
 
-/** An AI usage widget's limit, as named by its desktop ("Claude 5h"). */
+/** An AI usage widget's limit, as named by its desktop ("Claude 5h"), falling back to saved opts. */
 private fun aiName(vm: MainViewModel, w: Widget): String? =
-    if (w.type.ai) vm.link.pc(w.src)?.ai?.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title else null
+    if (!w.type.ai) null
+    else vm.link.pc(w.src)?.ai?.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
+        ?: w.opt("title")
+        ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
 
-/** Which limit an AI usage widget shows, from its desktop's hub. */
+/** Which limit an AI usage widget shows, picked from its desktop's hub in a popup. */
 @Composable
-private fun AiFields(ai: dev.ryly.deck.protocol.AiState, w: Widget, set: (Widget) -> Unit) {
-    if (!ai.configured) Text(ai.error ?: "AI usage isn't set up on this computer", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    val providers = ai.accounts.groupingBy { it.provider }.eachCount()
-    if (ai.accounts.any { it.windows.isNotEmpty() }) Field("Limit") {
-        Column {
-            ai.accounts.forEach { a ->
-                val multi = (providers[a.provider] ?: 0) > 1
-                a.windows.forEach { win ->
-                    val sel = w.opt("ai") == a.provider && w.opt("win") == win.id && (w.opt("acct") == null || w.opt("acct") == a.email)
-                    MenuItem(Res.drawable.ic_g_auto_awesome, if (multi) "${win.title} · ${a.email}" else win.title, selected = sel) {
-                        set(w.withOpt("ai", a.provider).withOpt("win", win.id).withOpt("acct", if (multi) a.email else null))
-                    }
-                }
-            }
-        }
+private fun AiFields(vm: MainViewModel, ai: dev.ryly.deck.protocol.AiState?, w: Widget) {
+    val c = MaterialTheme.colorScheme
+    Field("Limit") {
+        PickerButton(
+            title = aiName(vm, w) ?: "Choose limit",
+            isDefault = false,
+            onClick = { vm.panel = Panel.PickAiLimit(w.id) },
+        ) { Ico(aiProviderIcon(w.opt("ai")), tint = c.onSurface) }
+    }
+    if (ai != null && !ai.configured) {
+        Text(ai.error ?: "AI usage isn't set up on this computer", color = c.onSurfaceVariant)
     }
 }
 

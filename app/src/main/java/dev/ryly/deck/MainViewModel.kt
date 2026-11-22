@@ -74,6 +74,8 @@ sealed interface Panel {
     data class PickApp(val widget: Long) : Panel
     /** Home Assistant entity chooser for an HA widget. */
     data class PickEntity(val widget: Long) : Panel
+    /** AI usage limit chooser for an AI usage widget. */
+    data class PickAiLimit(val widget: Long) : Panel
     /** Connecting Home Assistant (the same steps as Settings → Home Assistant). */
     data object HaSetup : Panel
     /** A new shell command on a command widget's desktop. */

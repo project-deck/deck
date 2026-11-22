@@ -1,6 +1,7 @@
 package dev.ryly.deck.ui.common
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -8,6 +9,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.Series
 
@@ -38,7 +40,32 @@ data class GraphData(
 /** Room left above [GraphData.max], so a full graph's line stays visible. */
 private const val HEADROOM = 0.12f
 
-fun DrawScope.drawGraph(g: GraphData, color: Color, paceColor: Color) {
+/** The filled area under [g]'s line, or null when there's no span to fill (empty or single point). */
+fun graphAreaPath(g: GraphData, size: Size): Path? {
+    val s = g.series
+    if (s.isEmpty()) return null
+    val w = size.width
+    val h = size.height
+    val span = (g.to - g.from).coerceAtLeast(1L).toFloat()
+    val range = (g.max - g.min).takeIf { it > 0f } ?: 1f
+    fun x(t: Long) = (t - g.from) / span * w
+    fun y(v: Float) = h - ((v - g.min) / range).coerceIn(0f, 1f) * h * (1f - HEADROOM)
+    val end = x(minOf(g.now, g.to).coerceAtLeast(s.t[s.size - 1]))
+    if (end - x(s.t[0]) < 1f) return null
+    return Path().apply {
+        for (i in 0 until s.size) {
+            val px = x(s.t[i])
+            val py = y(s.v[i])
+            if (i == 0) moveTo(px, py) else lineTo(px, py)
+        }
+        lineTo(end, y(s.v[s.size - 1]))
+        lineTo(end, h)
+        lineTo(x(s.t[0]), h)
+        close()
+    }
+}
+
+fun DrawScope.drawGraph(g: GraphData, color: Color, paceColor: Color, paceOnFillColor: Color = paceColor) {
     val w = size.width
     val h = size.height
     val span = (g.to - g.from).coerceAtLeast(1L).toFloat()
@@ -46,12 +73,14 @@ fun DrawScope.drawGraph(g: GraphData, color: Color, paceColor: Color) {
     fun x(t: Long) = (t - g.from) / span * w
     fun y(v: Float) = h - ((v - g.min) / range).coerceIn(0f, 1f) * h * (1f - HEADROOM)
 
-    g.pace?.let { (a, b) ->
-        drawLine(
-            paceColor, Offset(0f, y(a)), Offset(w, y(b)), strokeWidth = 1.5.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())),
-        )
+    val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))
+    fun drawPace(c: Color) {
+        g.pace?.let { (a, b) ->
+            drawLine(c, Offset(0f, y(a)), Offset(w, y(b)), strokeWidth = 1.5.dp.toPx(), pathEffect = dash)
+        }
     }
+
+    drawPace(paceColor)
     val s = g.series
     if (s.isEmpty()) return
     val line = Path()
@@ -74,6 +103,9 @@ fun DrawScope.drawGraph(g: GraphData, color: Color, paceColor: Color) {
         lineTo(x(s.t[0]), h)
         close()
     }
-    drawPath(area, color.copy(alpha = 0.3f))
+    drawPath(area, color)
     drawPath(line, color, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    if (g.pace != null) {
+        clipPath(area) { drawPace(paceOnFillColor) }
+    }
 }

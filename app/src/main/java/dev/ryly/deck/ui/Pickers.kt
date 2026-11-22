@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -52,6 +53,11 @@ import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.AppEntry
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.src
+import dev.ryly.deck.protocol.AiAccount
+import dev.ryly.deck.protocol.AiWindow
+import dev.ryly.deck.protocol.aiProviderName
+import kotlin.math.roundToInt
 
 /** Readable name for a glyph key: "power_settings_new" -> "Power settings new". */
 
@@ -299,5 +305,126 @@ fun PickerButton(
         } else {
             Ico(Res.drawable.ic_chevron_right, Modifier.padding(horizontal = 12.dp), tint = c.onSurfaceVariant)
         }
+    }
+}
+
+private data class AiLimitOption(
+    val account: AiAccount,
+    val window: AiWindow,
+    val multi: Boolean,
+)
+
+/** Panel.PickAiLimit: AI usage limits from the widget's desktop, sectioned by provider, with search. */
+@Composable
+fun AiLimitPickerPanel(vm: MainViewModel, w: Widget) {
+    val conn = vm.link.pc(w.src)
+    val ai = conn?.ai
+    var query by remember { mutableStateOf("") }
+    val c = MaterialTheme.colorScheme
+    val providers = ai?.accounts?.groupingBy { it.provider }?.eachCount().orEmpty()
+    val all = ai?.accounts.orEmpty().flatMap { a ->
+        val multi = (providers[a.provider] ?: 0) > 1
+        a.windows.map { win -> AiLimitOption(a, win, multi) }
+    }
+    val results = all.filter { o ->
+        query.isBlank() || matches(query, "${o.window.title} ${aiProviderName(o.account.provider)} ${o.account.email.orEmpty()} ${o.window.id}")
+    }
+    val grouped = results.groupBy { it.account.provider }
+    val problem = when {
+        conn == null -> "Computer isn't paired"
+        ai == null || (!ai.configured && all.isEmpty()) -> ai?.error ?: "AI usage isn't set up on this computer"
+        all.isEmpty() -> ai.error ?: "No limits reported"
+        else -> null
+    }
+    val left = w.opt("show") != "used"
+    fun isSelected(o: AiLimitOption) =
+        w.opt("ai") == o.account.provider && w.opt("win") == o.window.id && (w.opt("acct") == null || w.opt("acct") == o.account.email)
+    fun pick(o: AiLimitOption) {
+        vm.updateWidget(
+            w.withOpt("ai", o.account.provider)
+                .withOpt("win", o.window.id)
+                .withOpt("acct", if (o.multi) o.account.email else null)
+                .withOpt("title", o.window.title),
+        )
+        vm.panel = null
+    }
+    PickerFrame(query, { query = it }, empty = results.isEmpty() && problem == null) {
+        Box(Modifier.fillMaxSize()) {
+            if (results.isEmpty() && problem != null) {
+                Text(problem, color = c.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
+            } else {
+                val flat = grouped.values.flatten()
+                val startKey = flat.firstOrNull { isSelected(it) } ?: flat.firstOrNull()
+                LazyColumn(contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    grouped.forEach { (provider, items) ->
+                        item(key = "provider:$provider") {
+                            Text(
+                                aiProviderName(provider),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.primary,
+                                modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
+                            )
+                        }
+                        items.forEach { o ->
+                            val sel = isSelected(o)
+                            val key = "${o.account.provider}|${o.account.email}|${o.window.id}"
+                            item(key = key) {
+                                AiLimitRow(
+                                    o, left, sel,
+                                    if (o == startKey) Modifier.focusRequester(autoFocus(key = query)) else Modifier,
+                                ) { pick(o) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiLimitRow(o: AiLimitOption, left: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val c = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(18.dp)
+    val pct = (if (left) 100f - o.window.used else o.window.used).roundToInt().coerceIn(0, 100)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clip(shape)
+            .background(if (selected) c.secondaryContainer else c.surfaceContainerHigh)
+            .innerFocusRing(focused, shape)
+            .clickable(interaction, ripple(), onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ico(aiProviderIcon(o.account.provider), tint = if (selected) c.onSecondaryContainer else c.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                o.window.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (selected) c.onSecondaryContainer else c.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (o.multi && !o.account.email.isNullOrBlank()) {
+                Text(
+                    o.account.email!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected) c.onSecondaryContainer.copy(alpha = 0.75f) else c.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            "$pct% ${if (left) "left" else "used"}",
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (selected) c.onSecondaryContainer else c.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }

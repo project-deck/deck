@@ -59,3 +59,34 @@ fun aiProviderName(provider: String) = when (provider) {
     "antigravity" -> "Antigravity"
     else -> provider.replaceFirstChar { it.uppercase() }
 }
+
+/** Fallback limit title from widget opts when the desktop is offline and hasn't sent [AiWindow.title]. */
+fun aiWindowFallbackTitle(provider: String?, window: String?): String? {
+    if (provider.isNullOrBlank() || window.isNullOrBlank()) return null
+    return when (provider) {
+        "claude" -> when {
+            window.startsWith("week:") -> {
+                val name = window.removePrefix("week:")
+                (if (name.startsWith("Claude")) name else "Claude $name") + " week"
+            }
+            else -> "Claude $window"
+        }
+        "codex" -> "Codex $window"
+        "antigravity" -> {
+            val short = when {
+                window.endsWith("-5h") -> "5h"
+                window.endsWith("-weekly") || window.endsWith("-week") -> "week"
+                else -> window.substringAfterLast('-')
+            }
+            val family = when {
+                window.startsWith("3p-") -> "Claude (AG)"
+                window.startsWith("gemini-argon-") -> "Argon"
+                window.startsWith("gemini-carbon-") -> "Carbon"
+                window.startsWith("gemini-") -> "Gemini"
+                else -> "Antigravity"
+            }
+            "$family $short"
+        }
+        else -> "${aiProviderName(provider)} $window"
+    }
+}

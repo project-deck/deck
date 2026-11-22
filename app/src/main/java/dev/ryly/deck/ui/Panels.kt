@@ -140,6 +140,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.PickIcon -> vm.layout.widgets.find { it.id == p.widget }?.let { IconPickerPanel(vm, it, badge = p.badge) }
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
             is Panel.PickEntity -> vm.layout.widgets.find { it.id == p.widget }?.let { EntityPickerPanel(vm, it) }
+            is Panel.PickAiLimit -> vm.layout.widgets.find { it.id == p.widget }?.let { AiLimitPickerPanel(vm, it) }
             Panel.HaSetup -> HaSetupPanel(vm)
             is Panel.NewCommand -> vm.layout.widgets.find { it.id == p.widget }?.let { NewCommandPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)
@@ -459,7 +460,8 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     fun make(t: WidgetType, src: String) = vm.newWidget(t).let { if (src.isEmpty() || t.ha) it else it.withOpt("src", src) }.let { w ->
         // AI usage starts on the desktop's first limit (the sidebar picks another).
         val a = if (t.ai) vm.link.pc(src)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() } else null
-        if (a == null) w else w.withOpt("ai", a.provider).withOpt("win", a.windows.first().id)
+        val first = a?.windows?.firstOrNull()
+        if (a == null || first == null) w else w.withOpt("ai", a.provider).withOpt("win", first.id).withOpt("title", first.title)
     }
     /** Close the panel; if the page was full, overflow mode has taken over. An HA widget asks for its entity next. */
     fun added(w: Widget?) {

@@ -97,6 +97,7 @@ import dev.ryly.deck.protocol.toLook
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.GLYPHS
 import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.aiProviderIcon
 import dev.ryly.deck.ui.common.badgeGlyph
 import dev.ryly.deck.ui.common.defaultBadgeGlyph
 import dev.ryly.deck.ui.common.defaultGlyph
@@ -106,6 +107,7 @@ import dev.ryly.deck.ui.common.iconOr
 import dev.ryly.deck.ui.common.iconRes
 import dev.ryly.deck.ui.common.widgetColors
 import dev.ryly.deck.ui.common.widgetShape
+import kotlin.math.roundToInt
 import java.awt.event.KeyEvent
 import java.util.UUID
 
@@ -200,15 +202,24 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
         // AI usage: one tile per limit the hub reports (or the plain widget until it has read some).
         val ai by hub.ai.state.collectAsState()
         val aiType = WidgetType.AI_USAGE
-        val aiItems = ai.accounts.flatMap { a -> a.windows.map { win -> win.title to mapOf("src" to hub.config.pcId, "ai" to a.provider, "win" to win.id) + (if (ai.accounts.count { it.provider == a.provider } > 1) mapOf("acct" to a.email.orEmpty()) else emptyMap()) } }
-            .ifEmpty { listOf(aiType.title to mapOf("src" to hub.config.pcId)) }
-            .filter { (title, _) -> shown(aiType, title) }
+        val aiItems = ai.accounts.flatMap { a ->
+            val multi = ai.accounts.count { it.provider == a.provider } > 1
+            a.windows.map { win ->
+                Triple(
+                    aiProviderIcon(a.provider),
+                    win.title,
+                    mapOf("src" to hub.config.pcId, "ai" to a.provider, "win" to win.id, "title" to win.title) +
+                        (if (multi) mapOf("acct" to a.email.orEmpty()) else emptyMap()),
+                )
+            }
+        }.ifEmpty { listOf(Triple(aiType.iconRes, aiType.title, mapOf("src" to hub.config.pcId))) }
+            .filter { (_, title, _) -> shown(aiType, title) }
         if (aiItems.isNotEmpty()) Column {
             SectionHeader("AI usage")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                aiItems.forEachIndexed { i, (title, opts) ->
+                aiItems.forEachIndexed { i, (icon, title, opts) ->
                     ShapeTile(
-                        aiType.iconRes, title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer,
+                        icon, title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer,
                         Modifier.dragToDeck(st) {
                             newWidget(aiType, NEW_ID, st.page).let { n -> n.copy(w = n.w.coerceAtMost(layout.maxW(aiType)), h = n.h.coerceAtMost(layout.maxH(aiType)), opts = n.opts + opts) } to Source.NEW
                         },
@@ -387,6 +398,8 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                     val fallback = when {
                         t == WidgetType.PC_COMMAND -> hub.config.commands.find { it.id == w.opt("cmd") }?.name
                         t.ai -> hub.ai.state.value.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
+                            ?: w.opt("title")
+                            ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
                         else -> null
                     }
                     LocalText(null, w.id, w.label, 24, placeholder = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
@@ -398,6 +411,9 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
         }
         if (t.hasGraph) Field("Look") {
             Choice(listOf(false to "Bar", true to "Graph"), w.opt("look") == "graph") { set(w.withOpt("look", if (it) "graph" else null)) }
+        }
+        if (t.ai) {
+            SwitchLine("Pace", w.opt("pace") == "1") { set(w.withOpt("pace", if (it) "1" else null)) }
         }
         if (t.hasColor) Field("Color") {
             Column {
@@ -499,28 +515,128 @@ private fun ObsFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
     if (!obs.connected) Text(if (!hub.config.obs.enabled) "OBS is off in Settings" else problem ?: "Connecting to OBS", color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** Which limit an AI usage widget shows, from this desktop's hub. */
+/** Which limit an AI usage widget shows, picked from this desktop's hub in a popup. */
 @Composable
 private fun AiFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
     val ai by hub.ai.state.collectAsState()
-    // "Claude 5h" (or "Claude 5h · email" with several accounts of a provider) -> opts.
-    val choices = ai.accounts.flatMap { a ->
-        val multi = ai.accounts.count { it.provider == a.provider } > 1
-        a.windows.map { win -> (if (multi) "${win.title} · ${a.email}" else win.title) to Triple(a.provider, win.id, if (multi) a.email else null) }
-    }
-    val current = choices.find { (_, k) -> k.first == w.opt("ai") && k.second == w.opt("win") && (w.opt("acct") == null || k.third == w.opt("acct")) }?.first
-        ?: w.opt("win")?.let { "${w.opt("ai")} $it" }
+    val c = MaterialTheme.colorScheme
+    var picking by remember(w.id) { mutableStateOf(false) }
+    val current = ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
+        ?: w.opt("title")
+        ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
     Field("Limit") {
-        PickMenu(Res.drawable.ic_g_auto_awesome, current, choices.map { it.first }) { title ->
-            val k = choices.first { it.first == title }.second
-            set(w.withOpt("ai", k.first).withOpt("win", k.second).withOpt("acct", k.third))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
+                .clickable { picking = true }.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Ico(aiProviderIcon(w.opt("ai")), tint = c.onSurface)
+            Spacer(Modifier.width(12.dp))
+            Text(current ?: "Choose", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant)
         }
     }
     val problem = when {
         !hub.config.ai.enabled -> "AI usage is off in Settings"
         else -> ai.error ?: ai.accounts.firstNotNullOfOrNull { a -> a.error?.let { "${dev.ryly.deck.protocol.aiProviderName(a.provider)}: $it" } }
     }
-    if (problem != null) Text(problem, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (problem != null) Text(problem, color = c.onSurfaceVariant)
+    if (picking) AiLimitPickerDialog(ai, w, problem, onDismiss = { picking = false }) { provider, winId, acct, title ->
+        set(w.withOpt("ai", provider).withOpt("win", winId).withOpt("acct", acct).withOpt("title", title))
+        picking = false
+    }
+}
+
+@Composable
+private fun AiLimitPickerDialog(
+    ai: dev.ryly.deck.protocol.AiState,
+    w: Widget,
+    problem: String?,
+    onDismiss: () -> Unit,
+    onPick: (provider: String, winId: String, acct: String?, title: String) -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    val q = query.trim()
+    val providers = ai.accounts.groupingBy { it.provider }.eachCount()
+    val all = ai.accounts.flatMap { a ->
+        val multi = (providers[a.provider] ?: 0) > 1
+        a.windows.map { win -> Triple(a, win, multi) }
+    }
+    val results = all.filter { (a, win, _) ->
+        val hay = "${win.title} ${dev.ryly.deck.protocol.aiProviderName(a.provider)} ${a.email.orEmpty()} ${win.id}"
+        q.isEmpty() || q.split(' ').filter { it.isNotEmpty() }.all { hay.contains(it, ignoreCase = true) }
+    }
+    val grouped = results.groupBy { it.first.provider }
+    val left = w.opt("show") != "used"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            OutlinedTextField(
+                query, { query = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("Search") }, leadingIcon = { Ico(Res.drawable.ic_search) }, shape = CircleShape,
+            )
+        },
+        text = {
+            Box(Modifier.width(440.dp).height(380.dp)) {
+                when {
+                    results.isEmpty() && problem != null -> Text(problem, color = c.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
+                    results.isEmpty() -> Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center), tint = c.onSurfaceVariant, size = 48.dp)
+                    else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        grouped.forEach { (provider, items) ->
+                            item(key = "provider:$provider") {
+                                Text(
+                                    dev.ryly.deck.protocol.aiProviderName(provider),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = c.primary,
+                                    modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp),
+                                )
+                            }
+                            items.forEach { (a, win, multi) ->
+                                val sel = w.opt("ai") == a.provider && w.opt("win") == win.id && (w.opt("acct") == null || w.opt("acct") == a.email)
+                                val pct = (if (left) 100f - win.used else win.used).roundToInt().coerceIn(0, 100)
+                                item(key = "${a.provider}|${a.email}|${win.id}") {
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                            .background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
+                                            .clickable { onPick(a.provider, win.id, if (multi) a.email else null, win.title) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Ico(aiProviderIcon(a.provider), tint = if (sel) c.onSecondaryContainer else c.onSurfaceVariant)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                win.title,
+                                                color = if (sel) c.onSecondaryContainer else c.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (multi && !a.email.isNullOrBlank()) {
+                                                Text(
+                                                    a.email!!,
+                                                    color = if (sel) c.onSecondaryContainer.copy(alpha = 0.75f) else c.onSurfaceVariant,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            "$pct% ${if (left) "left" else "used"}",
+                                            color = if (sel) c.onSecondaryContainer else c.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+    )
 }
 
 /** A row showing [current] that opens a menu of [options]. */

@@ -28,8 +28,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -186,9 +190,10 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
     ) {
         // The graph look draws the value over time instead of the fill.
         val graph = live.graph?.takeIf { w.opt("look") == "graph" }
-        val paceColor = c.onSurface.copy(alpha = 0.3f)
+        val paceColor = c.onSurface.copy(alpha = 0.35f)
+        val paceOnFillColor = colors.onFill.copy(alpha = 0.45f)
         Canvas(Modifier.fillMaxSize()) {
-            if (graph != null) drawGraph(graph, colors.fill, paceColor) else {
+            if (graph != null) drawGraph(graph, colors.fill, paceColor, paceOnFillColor) else {
                 drawBatteryFill(level, dir, false, colors.fill)
                 // Where the value should be by now (a usage limit's even pace), on sideways bars.
                 live.graph?.paceNow?.takeIf { dir == "right" || dir == "left" }?.let { f ->
@@ -207,34 +212,67 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
         val caption = live.caption
         val extras = (if (w.showIcon) 1 else 0) + (if (label != null) 1 else 0) + (if (caption != null) 1 else 0)
         val textSize = with(d) { min(maxHeight.toPx() * (0.36f - 0.07f * extras).coerceAtLeast(0.18f), maxWidth.toPx() * 0.22f).toSp() }
-        // The center is covered once the fill passes halfway, whichever way it runs (a graph stays faint).
-        val fg = if (graph == null && level > 0.5f) colors.onFill else c.onSurface
-        val iconSize = (min(maxWidth.value, maxHeight.value) * 0.22f).dp.coerceIn(20.dp, 48.dp)
+        val iconSize = (min(maxWidth.value, maxHeight.value) * if (live.hasValue) 0.22f else 0.28f).dp.coerceIn(20.dp, 48.dp)
         val unit = v?.unit ?: w.opt("unit").orEmpty()
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (w.showIcon) Ico(w.iconOr(w.type.iconRes), tint = fg, size = iconSize)
-            Text(
-                buildAnnotatedString {
-                    append(formatNumber(webValue(w, v, live.level)))
-                    if (unit.isNotEmpty()) withStyle(SpanStyle(fontSize = textSize * 0.5f)) { append(unit) }
-                },
-                fontSize = textSize, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1,
-            )
-            if (label != null) {
-                Text(
-                    label, style = MaterialTheme.typography.labelLarge, color = fg,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
-            if (caption != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
-                    live.captionIcon?.let { Ico(it, tint = fg.copy(alpha = 0.7f), size = 14.dp) }
-                    Text(
-                        caption, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.7f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 3.dp),
-                    )
+        @Composable
+        fun OverlayContent(fg: Color, modifier: Modifier = Modifier) {
+            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (w.showIcon) Ico(w.iconOr(live.icon ?: defaultGlyph(w)), tint = fg, size = iconSize)
+                    if (live.hasValue) {
+                        Text(
+                            buildAnnotatedString {
+                                append(formatNumber(webValue(w, v, live.level)))
+                                if (unit.isNotEmpty()) withStyle(SpanStyle(fontSize = textSize * 0.5f)) { append(unit) }
+                            },
+                            fontSize = textSize, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1,
+                        )
+                    } else if (!w.showIcon && label == null) {
+                        Text("—", fontSize = textSize, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
+                    }
+                    if (label != null) {
+                        Text(
+                            label, style = MaterialTheme.typography.labelLarge, color = fg,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp).padding(top = if (!live.hasValue && w.showIcon) 6.dp else 0.dp),
+                        )
+                    }
+                    if (caption != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            live.captionIcon?.let { Ico(it, tint = fg.copy(alpha = 0.7f), size = 14.dp) }
+                            Text(
+                                caption, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.7f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 3.dp),
+                            )
+                        }
+                    }
                 }
             }
+        }
+        // Drawn twice: in the track's content color, then in the fill's, clipped to the filled
+        // region (bar or graph area), so text and icons invert cleanly right along the edge.
+        OverlayContent(c.onSurface)
+        if (graph != null) {
+            OverlayContent(
+                colors.onFill,
+                Modifier.drawWithContent {
+                    graphAreaPath(graph, size)?.let { area ->
+                        clipPath(area) { this@drawWithContent.drawContent() }
+                    }
+                },
+            )
+        } else if (level > 0f) {
+            OverlayContent(
+                colors.onFill,
+                Modifier.drawWithContent {
+                    when (dir) {
+                        "up" -> clipRect(top = size.height * (1f - level)) { this@drawWithContent.drawContent() }
+                        "down" -> clipRect(bottom = size.height * level) { this@drawWithContent.drawContent() }
+                        "left" -> clipRect(left = size.width * (1f - level)) { this@drawWithContent.drawContent() }
+                        else -> clipRect(right = size.width * level) { this@drawWithContent.drawContent() }
+                    }
+                },
+            )
         }
     }
 }

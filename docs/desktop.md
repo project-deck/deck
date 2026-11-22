@@ -104,7 +104,7 @@ Actions: `audio.volume` / `audio.mute` (`dev` = sink or source), `command.run` (
 | `OBS_TIMER` | Text | Streaming or recording duration: `of` = auto (streaming, else recording), `record` or `stream` |
 | `OBS_VCAM` | Toggle | Virtual camera |
 
-| `AI_USAGE` | Progress | Percent of one AI limit used (`ai` = provider, `win` = window id, `acct` = email when a provider has several accounts), labeled with the limit ("Claude 5h") and the time until it resets. Shows the percent left (`show` = `used` for used). The bar has a pace mark (where an even pace would be now); `look` = `graph` draws the window's history instead, with a dashed pace line |
+| `AI_USAGE` | Progress | Percent of one AI limit used (`ai` = provider, `win` = window id, `acct` = email when a provider has several accounts), with the provider's monochrome logo as default icon, labeled with the limit ("Claude 5h") and the time until it resets. Shows the percent left (`show` = `used` for used). `pace` = `1` (off by default) draws a pace mark on the bar or a dashed pace line on the graph; `look` = `graph` draws the window's history instead. While disconnected, shows the provider icon and limit name dimmed without a zero |
 
 They dim while their desktop is offline (OBS widgets also while OBS is). In the editor, shortcuts are recorded by pressing them. On the deck they're typed as `ctrl+shift+m`, which is clumsy with a gamepad; a gamepad-friendly key picker is still to do. A held key is released if the deck disconnects mid-hold. A hold widget doesn't open edit mode on long press, so long-press the deck somewhere else.
 

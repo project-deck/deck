@@ -117,6 +117,8 @@ data class WidgetLive(
     val meter: (() -> List<Float>?)? = null,
     /** Progress: the value over time, drawn instead of the fill bar with the graph look (opts "look"). */
     val graph: GraphData? = null,
+    /** Progress: false when there's no value yet (e.g. host disconnected), so we don't draw a fake 0. */
+    val hasValue: Boolean = true,
 )
 
 enum class MediaKey { PREVIOUS, PLAY_PAUSE, NEXT }
@@ -178,6 +180,7 @@ fun defaultGlyph(w: Widget): DrawableResource = when (w.type) {
         else -> Res.drawable.ic_power_settings_new
     }
     WidgetType.PC_KEYS -> if (w.opt("mode") == "text") Res.drawable.ic_g_text_fields else w.type.iconRes
+    WidgetType.AI_USAGE -> aiProviderIcon(w.opt("ai"))
     // Web and HA widgets: their plugin's or entity's icon.
     else -> w.opt("defIcon")?.takeIf { w.type.web }?.let { GLYPHS[it] } ?: w.type.iconRes
 }
