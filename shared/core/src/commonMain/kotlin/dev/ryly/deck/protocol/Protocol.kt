@@ -334,7 +334,13 @@ data class DeckInfo(
     val clock24: Boolean = true,
     /** Settings → Rounded text. */
     val roundedText: Boolean = false,
+    /** Desktops paired with the deck, so any editor can offer widgets targeting any of them. */
+    val desktops: List<PairedDesktop> = emptyList(),
 )
+
+/** A desktop paired with the deck, identified for widget targets in remote editors. */
+@Serializable
+data class PairedDesktop(val id: String, val name: String)
 
 /** What the deck's own widgets show right now. */
 @Serializable

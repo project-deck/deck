@@ -1,0 +1,508 @@
+package dev.ryly.deck.keyboard
+
+import android.view.inputmethod.EditorInfo
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInCubic
+import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.zIndex
+import dev.ryly.deck.data.Look
+import dev.ryly.deck.ui.common.AppTheme
+import dev.ryly.deck.ui.common.innerFocusRing
+
+private val GAP = 8.dp
+private val TOP_ROW = 44.dp
+private val PANEL_TOP = 12.dp
+private val PANEL_BOTTOM = 16.dp
+/** Side margin, the same as the bottom one. */
+private val SIDE = PANEL_BOTTOM
+private val FIELD_MIN = 96.dp
+private val FIELD_MAX = 220.dp
+private val FIELD_PAD = 16.dp
+private val MAX_CELL = 76.dp
+private const val OPEN_MS = 220
+private const val CLOSE_MS = 140
+/** How long a key's tap tint flash fades out. */
+private const val FLASH_MS = 130
+
+/** The full-screen keyboard: the app dimmed behind, its own text field, then the keys. */
+@Composable
+fun KeyboardUi(svc: KeyboardService) {
+    AppTheme(dark = true, look = Look(), roundedText = false) {
+        val scheme = MaterialTheme.colorScheme
+        val opened = svc.opened.intValue
+        val closing = svc.closingAnim.value
+        val animate = svc.settings.animations
+        // 0 hidden, 1 open. Opening plays forward; closing plays the same motion in reverse,
+        // faster, and then hides the window.
+        val shown = remember { Animatable(0f) }
+        val composeView = LocalView.current
+        val played = remember { intArrayOf(0) }
+        LaunchedEffect(opened, closing, animate) {
+            // Animation turned off in Settings: KeyboardService.close hides directly, and progress is 1f.
+            if (!animate) {
+                played[0] = opened
+                if (closing) svc.hideNow()
+                return@LaunchedEffect
+            }
+            when {
+                closing -> {
+                    shown.animateTo(0f, tween(CLOSE_MS, easing = EaseInCubic))
+                    svc.hideNow()
+                }
+                opened != played[0] -> {
+                    played[0] = opened
+                    shown.snapTo(0f)
+                    // Android puts the window on screen only once its first frame is drawn,
+                    // which can take longer than the animation: start once one has.
+                    awaitFrameOnScreen(composeView)
+                    shown.animateTo(1f, tween(OPEN_MS, easing = EaseOutCubic))
+                }
+                // Closing called off while still on screen (a new field): open again from here.
+                shown.value > 0f -> shown.animateTo(1f, tween(OPEN_MS, easing = EaseOutCubic))
+            }
+        }
+        // The blur fades out with the closing animation. It can't fade in: changing it makes
+        // Android redraw the window before showing it, so an animated blur keeps the keyboard
+        // off screen until the opening animation is over. It starts at full instead.
+        LaunchedEffect(closing, animate) { if (closing && animate) snapshotFlow { shown.value }.collect(svc::setBlur) }
+        val progress = if (animate) shown.value else 1f
+        val blur = remember(opened) { svc.blurs() }
+        val slide = with(LocalDensity.current) { 32.dp.toPx() }
+        // Button hints show whenever a gamepad is connected, even while typing by touch.
+        val hints = rememberGamepadConnected()
+
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // The dimmed app behind. Tapping it cancels, like a popup's backdrop.
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { alpha = progress }
+                    .background(scheme.scrim.copy(alpha = if (blur) 0.6f else 0.85f))
+                    .pointerInput(Unit) { detectTapGestures { svc.cancel() } },
+            )
+
+            // Keys fill the width; their height is what fits, never taller than wide.
+            val cw = (maxWidth - SIDE * 2 - GAP * (Grid.COLS - 1)) / Grid.COLS
+            // The window covers the system bars too.
+            val bars = with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) + WindowInsets.navigationBars.getBottom(this)).toDp() }
+            val byHeight = (maxHeight - bars - PANEL_TOP - TOP_ROW - GAP - PANEL_BOTTOM - FIELD_MIN - FIELD_PAD * 2 - GAP * (Grid.ROWS - 1)) / Grid.ROWS
+            val ch = min(min(byHeight, MAX_CELL), cw)
+            val gridW = cw * Grid.COLS + GAP * (Grid.COLS - 1)
+            val gridH = ch * Grid.ROWS + GAP * (Grid.ROWS - 1)
+
+            // The text field comes in from the top and the keys from the bottom, both fading.
+            Column(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth()
+                        .graphicsLayer { alpha = progress; translationY = -(1f - progress) * slide }
+                        .windowInsetsPadding(WindowInsets.statusBars).padding(vertical = FIELD_PAD),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    TextBox(svc, Modifier.width(gridW).heightIn(max = FIELD_MAX).fillMaxHeight())
+                }
+                Column(
+                    Modifier.fillMaxWidth()
+                        .graphicsLayer { alpha = progress; translationY = (1f - progress) * slide }
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(scheme.surfaceContainerLow)
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(top = PANEL_TOP, bottom = PANEL_BOTTOM),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    TopRow(svc, hints, Modifier.width(gridW).height(TOP_ROW))
+                    Box(Modifier.padding(top = GAP).size(gridW, gridH)) {
+                        for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch)
+                        svc.state.accents?.let { AccentsPopup(svc, it, cw, ch, gridW) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Text field ---------------------------------------------------------------------------------
+
+/** The keyboard's own text field, with its cursor. Tap to move the cursor. */
+@Composable
+private fun TextBox(svc: KeyboardService, modifier: Modifier) {
+    val s = svc.state
+    val scheme = MaterialTheme.colorScheme
+    val hidden = s.field.password && !s.showPassword
+    val empty = s.text.isEmpty()
+    val shown = when {
+        empty -> s.field.hint
+        hidden -> "•".repeat(s.text.length)
+        else -> s.text
+    }
+    val style = MaterialTheme.typography.headlineSmall.copy(
+        color = if (empty) scheme.onSurfaceVariant.copy(alpha = 0.6f) else scheme.onSurface,
+    )
+    val cursorIdx = if (empty) 0 else s.cursor
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val scroll = rememberScrollState()
+
+    LaunchedEffect(cursorIdx, shown, layout) {
+        val l = layout ?: return@LaunchedEffect
+        val r = l.getCursorRect(cursorIdx.coerceAtMost(l.layoutInput.text.length))
+        val view = scroll.viewportSize
+        if (view == 0) return@LaunchedEffect
+        when {
+            r.top < scroll.value -> scroll.animateScrollTo(r.top.toInt())
+            r.bottom > scroll.value + view -> scroll.animateScrollTo((r.bottom - view).toInt())
+        }
+    }
+
+    Box(
+        modifier.clip(RoundedCornerShape(24.dp)).background(scheme.surfaceContainer)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+    ) {
+        Column(Modifier.verticalScroll(scroll)) {
+            BasicText(
+                shown,
+                style = style,
+                onTextLayout = { layout = it },
+                modifier = Modifier.fillMaxWidth()
+                    .pointerInput(empty) {
+                        detectTapGestures { pos ->
+                            s.usingPad = false
+                            if (!empty) layout?.let { s.placeCursor(it.getOffsetForPosition(pos)) }
+                        }
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val l = layout ?: return@drawWithContent
+                        val r = l.getCursorRect(cursorIdx.coerceAtMost(l.layoutInput.text.length))
+                        val w = 2.dp.toPx()
+                        drawRect(scheme.primary, Offset(r.left - w / 2, r.top), Size(w, r.height))
+                    },
+            )
+        }
+    }
+}
+
+// ---- Suggestions, or the show-password toggle ------------------------------------------------------
+
+@Composable
+private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
+    val s = svc.state
+    val scheme = MaterialTheme.colorScheme
+    // The suggestions button's hint sits on the first item, where it jumps to.
+    val hint = if (hints) svc.settings.padFor(Action.SUGGESTIONS)?.label else null
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(GAP), verticalAlignment = Alignment.CenterVertically) {
+        if (s.field.password && !s.field.visiblePassword) {
+            val on = s.showPassword
+            Chip(
+                focused = s.usingPad && s.topFocus == 0,
+                container = if (on) scheme.secondary else scheme.surfaceContainerHigh,
+                content = if (on) scheme.onSecondary else scheme.onSurfaceVariant,
+                hint = hint,
+                onClick = { s.usingPad = false; svc.pressTop(0) },
+            ) { Icon(painterResource(if (on) R.drawable.ic_show else R.drawable.ic_hide), null, Modifier.size(22.dp)) }
+        } else {
+            s.suggestions.forEachIndexed { i, word ->
+                Chip(
+                    focused = s.usingPad && s.topFocus == i,
+                    container = scheme.surfaceContainerHigh,
+                    content = scheme.onSurface,
+                    hint = hint.takeIf { i == 0 },
+                    onClick = { s.usingPad = false; svc.pickSuggestion(word) },
+                ) { Text(word, style = MaterialTheme.typography.titleMedium) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(focused: Boolean, container: Color, content: Color, hint: String? = null, onClick: () -> Unit, body: @Composable () -> Unit) {
+    val shape = CircleShape
+    Row(
+        Modifier.height(40.dp).clip(shape).background(container)
+            .pointerInput(onClick) { detectTapGestures { onClick() } }
+            .innerFocusRing(focused, shape)
+            .padding(start = 18.dp, end = if (hint != null) 8.dp else 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides content) {
+            body()
+            if (hint != null) Badge(hint, Modifier, inset = 0.dp)
+        }
+    }
+}
+
+// ---- Keys -----------------------------------------------------------------------------------------
+
+private fun keyShape(cell: Dp) = RoundedCornerShape(cell * 0.28f)
+
+@Composable
+private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: Dp) {
+    val cell = min(cw, ch)
+    val s = svc.state
+    val scheme = MaterialTheme.colorScheme
+    val enabled = s.enabled(key)
+    // Flash a slight tint on every tap and repeat instead of bouncing the key's scale.
+    val flash = remember { Animatable(0f) }
+    val tick = s.keyFlashes[key] ?: 0
+    LaunchedEffect(tick) {
+        if (tick == 0) { flash.snapTo(0f); return@LaunchedEffect }
+        flash.snapTo(1f)
+        flash.animateTo(0f, tween(FLASH_MS, easing = EaseOutCubic))
+    }
+    val focused = s.usingPad && s.accents == null && s.focusedKey == key
+    val active = when (key.fn) {
+        Fn.SHIFT -> s.shift != Shift.OFF && enabled
+        Fn.SYMBOLS -> s.layer == Layer.SYMBOLS
+        Fn.ACCENTS -> s.layer == Layer.ACCENTS
+        else -> false
+    }
+    val (container, content) = when {
+        key.fn == Fn.OK -> scheme.primary to scheme.onPrimary
+        active -> scheme.secondary to scheme.onSecondary
+        key.fn == Fn.CHAR || key.fn == Fn.SPACE -> scheme.surfaceContainerHigh to scheme.onSurface
+        else -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+    }
+    val flashColor = if (key.fn == Fn.OK || active) content else scheme.primary
+    val shape = keyShape(cell)
+    Box(
+        Modifier
+            .offset(x = (cw + GAP) * key.col, y = (ch + GAP) * key.row)
+            .size(cw * key.w + GAP * (key.w - 1), ch * key.h + GAP * (key.h - 1))
+            .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+            .clip(shape)
+            .background(container)
+            .drawWithContent {
+                val f = flash.value
+                if (f > 0f) drawRect(flashColor.copy(alpha = 0.25f * f))
+                drawContent()
+            }
+            .pointerInput(key, enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown()
+                    s.usingPad = false
+                    var up: PointerInputChange? = null
+                    val delay = svc.settings.repeatDelay.toLong()
+                    if (svc.repeats(key)) {
+                        svc.press(key)
+                        var wait = delay
+                        val interval = 1000L / svc.settings.repeatRate.coerceAtLeast(1)
+                        while (withTimeoutOrNull(wait) { up = waitForUpOrCancellation(); true } == null) {
+                            svc.press(key)
+                            wait = interval
+                        }
+                    } else {
+                        val quick = withTimeoutOrNull(delay) { up = waitForUpOrCancellation(); true } != null
+                        when {
+                            quick -> if (up != null) svc.press(key)
+                            svc.holdsAccents(key) -> { svc.openAccents(key); waitForUpOrCancellation() }
+                            else -> if (waitForUpOrCancellation() != null) svc.press(key)
+                        }
+                    }
+                }
+            }
+            .innerFocusRing(focused, shape)
+            // OK and active keys (Shift, symbols, accents) are filled with the ring's own colors.
+            .ringGap(focused && (key.fn == Fn.OK || active), cell * 0.28f, scheme.surfaceContainerLow),
+        contentAlignment = Alignment.Center,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides content) {
+            val badge = if (hints) badge(key)?.let { svc.settings.padFor(it)?.label } else null
+            // On one-cell keys, the badge takes the top corner, so the label moves down a little.
+            val nudge = if (badge != null && key.w == 1) cell * 0.12f else 0.dp
+            Box(Modifier.offset(y = nudge), contentAlignment = Alignment.Center) { KeyLabel(svc, key, cell) }
+            badge?.let { Badge(it, Modifier.align(Alignment.TopEnd)) }
+        }
+    }
+}
+
+@Composable
+private fun KeyLabel(svc: KeyboardService, key: Key, cell: Dp) {
+    val s = svc.state
+    val icon = cell * 0.4f
+    val size = with(LocalDensity.current) { (cell * 0.42f).toSp() }
+    val small = with(LocalDensity.current) { (cell * 0.28f).toSp() }
+    when (key.fn) {
+        Fn.CHAR -> Text(s.charOf(key).toString(), style = TextStyle(fontSize = size, fontFamily = MaterialTheme.typography.titleLarge.fontFamily, textAlign = TextAlign.Center))
+        Fn.SYMBOLS -> Text("#+=", style = TextStyle(fontSize = small, fontFamily = MaterialTheme.typography.titleLarge.fontFamily))
+        Fn.ACCENTS -> Text("àá", style = TextStyle(fontSize = small, fontFamily = MaterialTheme.typography.titleLarge.fontFamily))
+        else -> Icon(painterResource(iconOf(key.fn, s)), null, Modifier.size(icon))
+    }
+}
+
+private fun iconOf(fn: Fn, s: KeyboardState): Int = when (fn) {
+    Fn.BACKSPACE -> R.drawable.ic_backspace
+    Fn.RETURN -> R.drawable.ic_return
+    Fn.SHIFT -> if (s.shift == Shift.LOCK) R.drawable.ic_shift_lock else R.drawable.ic_shift
+    Fn.LEFT -> R.drawable.ic_left
+    Fn.RIGHT -> R.drawable.ic_right
+    Fn.SPACE -> R.drawable.ic_space
+    else -> when (s.field.action.takeUnless { s.field.multiLine }) {
+        EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search
+        EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_go
+        EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send
+        else -> R.drawable.ic_check
+    }
+}
+
+/**
+ * On a key filled with an accent color (OK, an active Shift), the focus ring blends into the
+ * fill. A line of the panel's color just inside the ring keeps it visible (gamepad guide, Focus
+ * ring). [radius] is the key's corner radius.
+ */
+private fun Modifier.ringGap(show: Boolean, radius: Dp, color: Color): Modifier = if (!show) this else drawWithContent {
+    drawContent()
+    val ring = 3.dp.toPx()
+    val gap = 3.dp.toPx()
+    val inset = ring + gap / 2
+    val r = (radius.toPx() - inset).coerceAtLeast(0f)
+    translate(inset, inset) {
+        drawRoundRect(color, size = Size(size.width - inset * 2, size.height - inset * 2), cornerRadius = CornerRadius(r), style = Stroke(gap))
+    }
+}
+
+/** The shortcut that does the same as a key; its button shows on the key while using the gamepad. */
+private fun badge(key: Key): Action? = when (key.fn) {
+    Fn.BACKSPACE -> Action.BACKSPACE
+    Fn.SPACE -> Action.SPACE
+    Fn.OK -> Action.OK
+    Fn.SHIFT -> Action.SHIFT
+    Fn.SYMBOLS -> Action.SYMBOLS
+    Fn.LEFT -> Action.CURSOR_LEFT
+    Fn.RIGHT -> Action.CURSOR_RIGHT
+    else -> null
+}
+
+@Composable
+private fun Badge(text: String, modifier: Modifier, inset: Dp = 8.dp) {
+    val color = LocalContentColor.current
+    Box(
+        modifier.padding(inset).heightIn(min = 16.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)).padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.85f)) }
+}
+
+/** A plain focus ring, for the accents popup: it shows at once, without the usual fade and shine. */
+private fun Modifier.staticRing(show: Boolean, radius: Dp, color: Color): Modifier = if (!show) this else drawWithContent {
+    drawContent()
+    val w = 3.dp.toPx()
+    translate(w / 2, w / 2) {
+        drawRoundRect(color, size = Size(size.width - w, size.height - w), cornerRadius = CornerRadius((radius.toPx() - w / 2).coerceAtLeast(0f)), style = Stroke(w))
+    }
+}
+
+// ---- Accents --------------------------------------------------------------------------------------
+
+/** The row of accents for a held key, just above it. Tap outside to close. */
+@Composable
+private fun AccentsPopup(svc: KeyboardService, a: Accents, cw: Dp, ch: Dp, gridW: Dp) {
+    val cell = min(cw, ch)
+    val s = svc.state
+    val scheme = MaterialTheme.colorScheme
+    val pad = 6.dp
+    val n = a.chars.size
+    val w = cw * n + GAP * (n - 1) + pad * 2
+    val h = ch + pad * 2
+    val keyX = (cw + GAP) * a.key.col + cw / 2
+    val x = (keyX - w / 2).coerceIn(0.dp, (gridW - w).coerceAtLeast(0.dp))
+    val y = (ch + GAP) * a.key.row - h - GAP / 2
+    val size = with(LocalDensity.current) { (cell * 0.42f).toSp() }
+
+    Box(Modifier.fillMaxSize().zIndex(1f).pointerInput(Unit) { detectTapGestures { s.closeAccents() } })
+    Surface(
+        Modifier.offset(x, y).size(w, h).zIndex(2f),
+        shape = RoundedCornerShape(cell * 0.28f + pad),
+        color = scheme.surfaceContainerHighest,
+        shadowElevation = 8.dp,
+    ) {
+        Row(Modifier.padding(pad), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            a.chars.forEachIndexed { i, c ->
+                val shape = keyShape(cell)
+                Box(
+                    Modifier.size(cw, ch).clip(shape)
+                        .background(if (i == 0) scheme.surfaceContainerHigh else scheme.surfaceContainer)
+                        .pointerInput(c) { detectTapGestures { s.usingPad = false; svc.pickAccent(c) } }
+                        .staticRing(s.usingPad && a.index == i, cell * 0.28f, scheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) { Text(c.toString(), style = TextStyle(fontSize = size, fontFamily = MaterialTheme.typography.titleLarge.fontFamily), color = scheme.onSurface) }
+            }
+        }
+    }
+}
+
+/**
+ * Suspends until [view]'s window is on screen: its first frame is drawn, then Android keeps the
+ * keyboard hidden for the first moments of its own animation (KeyboardService, Window).
+ */
+private suspend fun awaitFrameOnScreen(view: android.view.View) {
+    kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        view.viewTreeObserver.registerFrameCommitCallback { if (cont.isActive) cont.resumeWith(Result.success(Unit)) }
+        view.invalidate()
+    }
+    repeat(5) { withFrameNanos { } }
+}

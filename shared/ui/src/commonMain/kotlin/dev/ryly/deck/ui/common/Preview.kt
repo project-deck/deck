@@ -50,7 +50,7 @@ class PreviewEnv(private val base: WidgetEnv) : WidgetEnv {
         val real = !t.web && !t.obs && !t.ai && t != WidgetType.PICTURE && t != WidgetType.APP &&
             t != WidgetType.PC_COMMAND && t != WidgetType.PC_KEYS
         val l = if (real) base.live(w) else WidgetLive(level = 0.5f)
-        return l.copy(previewLabel = t.pickerName, label = null, online = true, failedAt = null)
+        return l.copy(previewLabel = w.label.ifBlank { t.pickerName }, label = null, online = true, failedAt = null)
     }
 
     override fun act(w: Widget, a: WidgetAction) {}

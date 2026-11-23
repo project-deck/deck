@@ -3,7 +3,7 @@ package dev.ryly.deck.data
 import dev.ryly.deck.data.WidgetType.*
 
 // What Add widget offers, and how: widgets come in groups of related ones (Playback, OBS…) under
-// each source (Basics, this device, Home Assistant, each desktop).
+// each source (Basics, this deck, Home Assistant, each desktop, Web).
 
 /** Related widgets shown together in Add widget, with one short line saying what they're for. */
 data class WidgetGroup(val name: String, val description: String, val types: List<WidgetType>)
@@ -13,7 +13,7 @@ object WidgetCatalog {
     val basics = WidgetGroup("Basics", "Need no device or service", listOf(CLOCK, TEXT, ICON, PICTURE))
 
     val device = listOf(
-        WidgetGroup("Quick settings", "Adjust this device", listOf(BRIGHTNESS, VOLUME, WIFI, BLUETOOTH, DND, TAP_SOUND)),
+        WidgetGroup("Quick settings", "Adjust this deck", listOf(BRIGHTNESS, VOLUME, WIFI, BLUETOOTH, DND, TAP_SOUND)),
         WidgetGroup("Playback", "Control playing media", listOf(MEDIA, PLAY_PAUSE, MEDIA_PREV, MEDIA_NEXT, MEDIA_SCRUBBER)),
         WidgetGroup("System", "Apps, power and battery", listOf(LAUNCHER, APP, SCREEN_OFF, POWER, BATTERY)),
     )
@@ -22,6 +22,9 @@ object WidgetCatalog {
         WidgetGroup("Controls", "Control your devices", listOf(HA_BUTTON, HA_SLIDER)),
         WidgetGroup("Sensors", "Show sensor readings", listOf(HA_METER, HA_VALUE)),
     )
+
+    /** Web widgets: their URLs are set up in a desktop's editor, so the description sends you there. */
+    val web = WidgetGroup("Web", "Set up from a desktop's editor", listOf(WEB_BUTTON, WEB_TOGGLE, WEB_SLIDER, WEB_PROGRESS, WEB_TEXT))
 
     val desktop = listOf(
         WidgetGroup("Audio", "Speaker and mic levels", listOf(PC_VOLUME, PC_MUTE, PC_MIC, PC_MIC_MUTE)),

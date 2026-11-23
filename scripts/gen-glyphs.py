@@ -19,7 +19,7 @@ music-note library-music queue-music album headphones speaker mic mic-off
 volume-up volume-down volume-mute volume-off
 movie videocam videocam-off live-tv tv cast screen-share photo-camera image subtitles
 brightness-low brightness-medium brightness-high brightness-auto brightness-6 contrast light-mode dark-mode nightlight
-wifi wifi-off bluetooth bluetooth-disabled lan router
+wifi wifi-off bluetooth bluetooth-disabled lan router cable
 notifications notifications-off do-not-disturb-on do-not-disturb-off
 home dashboard apps widgets grid-view grid-on folder settings tune
 sports-esports videogame-asset stadia-controller desktop-windows computer laptop-chromebook desktop-mac phone-android tablet

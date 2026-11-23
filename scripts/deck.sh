@@ -3,6 +3,7 @@
 #
 #   deck            build the dev APK, install it on the RP5 and open Deck
 #   deck-release    the same with the R8-minified release APK
+#   keyboard        build the Deck Keyboard dev APK, install it on the RP5 and make it the default keyboard
 #   desktop         build the desktop app and run it here, in the foreground (Ctrl+C quits)
 #   desktop-install build it and install it for this user: app menu entry, start at login
 #                   (in the tray), then start it
@@ -68,6 +69,20 @@ stop_desktop() {
 case "${1:-}" in
     deck) install_apk dev ;;
     deck-release) install_apk release ;;
+    keyboard)
+        ./gradlew :keyboard:assembleDev
+        take_device "install Deck Keyboard"
+        serial=$(rp5)
+        echo "Installing Deck Keyboard on $serial"
+        adb -s "$serial" install -r keyboard/build/outputs/apk/dev/keyboard-dev.apk
+        ime=dev.ryly.deck.keyboard/.KeyboardService
+        # Android takes a moment to see a freshly installed keyboard ("Unknown input method").
+        for _ in $(seq 10); do
+            adb -s "$serial" shell ime enable "$ime" 2>&1 | grep -q "enabled" && break
+            sleep 0.5
+        done
+        adb -s "$serial" shell ime set "$ime"
+        ;;
     desktop)
         ./gradlew :desktop:createDistributable
         stop_desktop # it holds port 47811
@@ -104,5 +119,5 @@ EOF
         rm -rf "$INSTALL_DIR" "$DESKTOP_FILE" "$ICON_FILE" "$AUTOSTART_FILE"
         echo "Removed. Pairing and commands are kept in ~/.config/deck-desktop."
         ;;
-    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

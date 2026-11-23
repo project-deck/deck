@@ -1,0 +1,4 @@
+keyboard/src/main/assets/words.txt: the 20,000 most common English words, from FrequencyWords by Hermit Dave
+(https://github.com/hermitdave/FrequencyWords, 2018 en_50k list, built from OpenSubtitles),
+filtered against a dictionary. Licensed under CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/). Changes: filtered, contractions restored.

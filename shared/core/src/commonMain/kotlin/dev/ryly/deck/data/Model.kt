@@ -155,7 +155,7 @@ enum class WidgetType(
 
 }
 
-const val LOCAL_SOURCE = "This device"
+const val LOCAL_SOURCE = "This deck"
 
 /** Remote widgets: the paired desktop they act on. */
 val Widget.src: String? get() = opts["src"]

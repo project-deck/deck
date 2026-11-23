@@ -60,12 +60,13 @@ class Mdns {
             }
         }
     }
-
-    private fun lanAddresses(): Set<InetAddress> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback && !it.isVirtual && !it.name.startsWith("docker") && !it.name.startsWith("veth") && !it.name.startsWith("virbr") }
-            .flatMap { it.inetAddresses.toList() }
-            .filter { it is Inet4Address && it.isSiteLocalAddress }
-            .toSet()
-    }.getOrDefault(emptySet())
 }
+
+/** This machine's LAN IPv4 addresses (no loopback, Docker or VM bridges). */
+internal fun lanAddresses(): Set<InetAddress> = runCatching {
+    NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback && !it.isVirtual && !it.name.startsWith("docker") && !it.name.startsWith("veth") && !it.name.startsWith("virbr") }
+        .flatMap { it.inetAddresses.toList() }
+        .filter { it is Inet4Address && it.isSiteLocalAddress }
+        .toSet()
+}.getOrDefault(emptySet())

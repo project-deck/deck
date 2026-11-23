@@ -115,19 +115,21 @@ fun widgetApp(vm: MainViewModel, w: Widget): AppEntry? {
 
 @Composable
 fun SearchField(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = { onChange(it.take(32)) },
-        placeholder = { Text("Search") },
-        leadingIcon = { Ico(Res.drawable.ic_search) },
-        trailingIcon = if (query.isNotEmpty()) {
-            { IconButton({ onChange("") }) { Ico(Res.drawable.ic_close) } }
-        } else null,
-        singleLine = true,
-        shape = CircleShape,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
-        modifier = modifier,
-    )
+    KeyboardField("Search") {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { onChange(it.take(32)) },
+            placeholder = { Text("Search") },
+            leadingIcon = { Ico(Res.drawable.ic_search) },
+            trailingIcon = if (query.isNotEmpty()) {
+                { IconButton({ onChange("") }) { Ico(Res.drawable.ic_close) } }
+            } else null,
+            singleLine = true,
+            shape = CircleShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
+            modifier = modifier,
+        )
+    }
 }
 
 /** Search on top, results below; a fixed size so the panel doesn't jump while filtering. */

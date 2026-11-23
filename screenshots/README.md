@@ -32,6 +32,13 @@ Reference screenshots of every major page across the **Deck** (Android launcher/
       - [Recently removed, all](deck/deck/add-widget-removed.png)
     - [Page settings panel](deck/deck/page-settings.png)
 
+## Deck Keyboard (`keyboard/`)
+
+- [Settings](keyboard/settings.png)
+  - [Feedback and buttons](keyboard/settings-buttons.png)
+- [Keyboard, with suggestions](keyboard/keyboard.png)
+  - [Accents (hold A)](keyboard/accents.png)
+
 ## Desktop App (`desktop/`)
 
 - **Deck (Editor)**

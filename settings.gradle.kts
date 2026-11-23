@@ -18,6 +18,8 @@ rootProject.name = "RetroidDeck"
 include(":app")
 // Desktop companion (Compose Multiplatform, Linux first)
 include(":desktop")
+// Deck Keyboard: standalone gamepad-first keyboard (input method)
+include(":keyboard")
 // Shared by the deck and the desktop (Kotlin Multiplatform: Android + JVM)
 include(":shared:core") // deck model + layout rules, wire protocol (no UI)
 include(":shared:ui")   // theme, widget drawing, grid geometry, icons and font (Compose)

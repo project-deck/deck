@@ -101,7 +101,7 @@ fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
         }
     }
     LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, placeholder = "Authorization: Bearer {secret:token}", singleLine = false) { opt("headers", it) }
-    SecretsRow(hub, deck)
+    SecretsRow(deck)
 }
 
 @Composable
@@ -151,12 +151,12 @@ private fun Dropdown(options: List<Pair<String, String>>, selected: String, empt
     }
 }
 
-/** Secrets stored on the deck: names only come back, values go one way. */
+/** Secrets stored on the deck, as a link to where they're managed (Integrations). */
 @Composable
-private fun SecretsRow(hub: Hub, deck: DeckConn) {
-    var open by remember { mutableStateOf(false) }
+private fun SecretsRow(deck: DeckConn) {
+    val nav = LocalAppNav.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { open = true }.padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { nav.open(Integration.SECRETS) }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Ico(Res.drawable.ic_g_lock)
@@ -164,33 +164,6 @@ private fun SecretsRow(hub: Hub, deck: DeckConn) {
         Text("Secrets", modifier = Modifier.weight(1f))
         Text("${deck.secrets.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (open) SecretsDialog(hub, deck) { open = false }
-}
-
-@Composable
-private fun SecretsDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var value by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Secrets") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                deck.secrets.forEach { s ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("{secret:$s}", fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                        IconAction(Res.drawable.ic_delete, "Delete") { hub.send(deck, PcMsg.SetSecret(s, null)) }
-                    }
-                }
-                OutlinedTextField(name, { name = it.filter { ch -> ch.isLetterOrDigit() || ch in "_-." }.take(64) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Name") }, shape = RoundedCornerShape(20.dp))
-                OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Value") }, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(20.dp))
-            }
-        },
-        confirmButton = {
-            TextButton({ hub.send(deck, PcMsg.SetSecret(name, value)); name = ""; value = "" }, enabled = name.isNotBlank() && value.isNotEmpty()) { Text("Save") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Close") } },
-    )
 }
 
 /** A picture: an uploaded image, or a URL (an image, or JSON with an `image`), and how it fits. */
@@ -213,7 +186,7 @@ fun PictureFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     if (!src.startsWith("file:") && src.isNotBlank()) {
         LocalText("Refresh", w.id, w.opt("poll").orEmpty(), 16, placeholder = "10s") { opt("poll", it) }
         LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, placeholder = "Authorization: Bearer {secret:token}", singleLine = false) { opt("headers", it) }
-        SecretsRow(hub, deck)
+        SecretsRow(deck)
     }
 }
 
@@ -245,42 +218,3 @@ private fun prepareImage(f: File): ByteArray? {
     }
     return ByteArrayOutputStream().also { ImageIO.write(out, if (img.colorModel.hasAlpha()) "png" else "jpg", it) }.toByteArray()
 }
-
-/** Plugins added on the deck: add by URL, see errors, remove, refetch. */
-@Composable
-fun PluginsSection(hub: Hub, deck: DeckConn) {
-    val c = MaterialTheme.colorScheme
-    var url by remember { mutableStateOf("") }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionHeader("Plugins")
-            Spacer(Modifier.weight(1f))
-            if (deck.plugins.isNotEmpty()) IconAction(Res.drawable.ic_g_refresh, "Reload plugins") { hub.send(deck, PcMsg.RefreshPlugins) }
-        }
-        deck.plugins.forEach { p ->
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(p.manifest?.name?.ifBlank { null } ?: p.url.substringAfter("://"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    when {
-                        p.error != null -> Text(p.error!!, color = c.error, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        p.manifest != null -> Text(p.url, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                IconAction(Res.drawable.ic_delete, "Remove") { hub.send(deck, PcMsg.RemovePlugin(p.url)) }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(url, { url = it.trim() }, Modifier.weight(1f), singleLine = true, placeholder = { Text("https://…/deck") }, shape = RoundedCornerShape(20.dp))
-            Spacer(Modifier.width(4.dp))
-            IconAction(Res.drawable.ic_add, "Add plugin", enabled = url.startsWith("http://") || url.startsWith("https://")) {
-                hub.send(deck, PcMsg.AddPlugin(url)); url = ""
-            }
-        }
-    }
-}
-
-/** Widget types for the Web group of Add widget. */
-val WEB_TYPES = WidgetType.entries.filter { it.web && !it.ha }

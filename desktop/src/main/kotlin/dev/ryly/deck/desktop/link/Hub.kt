@@ -75,7 +75,7 @@ class DeckConn(val id: String, name: String, val address: String) {
     internal var session: DefaultWebSocketServerSession? = null
     /** Combos held down by this deck (hold-to-press), released if it disconnects mid-hold. */
     internal val held = mutableSetOf<String>()
-    val viaUsb get() = address == "127.0.0.1" || address == "::1" || address == "0:0:0:0:0:0:0:1"
+    val viaUsb get() = address == "127.0.0.1" || address == "::1" || address == "0:0:0:0:0:0:0:1" || address == "localhost"
 }
 
 class PairRequest(val deckName: String, val code: String) {

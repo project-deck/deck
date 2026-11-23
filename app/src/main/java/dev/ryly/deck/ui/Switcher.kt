@@ -4,7 +4,6 @@ import dev.ryly.deck.res.*
 import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
 
-import android.app.ActivityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -195,21 +194,17 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         }
     }
 
-    val memSnapshot = remember(context) {
-        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(info)
-        val totalKb = (info.totalMem / 1024L).coerceAtLeast(1L)
-        val availKb = (info.availMem / 1024L).coerceIn(0L, totalKb)
-        totalKb to availKb
-    }
-    val totalRamKb = memSnapshot.first
-    val initialAppsKb = remember { items.sumOf { it.rssKb } }
+    val mem = vm.switcherMemory
+    val totalRamKb = mem.totalKb.coerceAtLeast(1L)
     val currentAppsKb = items.sumOf { it.rssKb }
-    val freeRamKb = (memSnapshot.second + (initialAppsKb - currentAppsKb).coerceAtLeast(0L)).coerceAtMost(totalRamKb)
-    // Everything that isn't free or a listed app: Android itself and other processes. Fixed at open;
-    // closing apps moves their memory to free.
-    val systemRamKb = remember { (memSnapshot.first - memSnapshot.second - initialAppsKb).coerceAtLeast(0L) }
+    val reclaimedKb = (mem.initialAppsKb - currentAppsKb).coerceAtLeast(0L)
+    // Everything that isn't free or a listed app: system plus cached processes not shown in the switcher.
+    val otherRamKb = (totalRamKb - mem.availKb - mem.initialAppsKb).coerceAtLeast(0L)
+    val cachedRamKb = mem.cachedKb.coerceIn(0L, otherRamKb)
+    val systemRamKb = (otherRamKb - cachedRamKb).coerceAtLeast(0L)
+    val showCached = vm.settings.switcherCachedRam
+    // Cached apps are freed by Android on demand, so count them as free unless the user asks to show them.
+    val freeRamKb = (mem.availKb + (if (showCached) 0L else cachedRamKb) + reclaimedKb).coerceAtMost(totalRamKb)
 
     BoxWithConstraints(
         Modifier
@@ -265,6 +260,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
             apps = ordered,
             freeRamKb = freeRamKb,
             systemRamKb = if (vm.settings.switcherSystemRam) systemRamKb else 0L,
+            cachedRamKb = if (showCached) cachedRamKb else 0L,
             highlightedPkg = focusedPkg ?: armedPkg,
             width = ramBarWidth,
             modifier = Modifier
@@ -715,6 +711,8 @@ private fun RamUsageBar(
     freeRamKb: Long,
     /** Shown as its own segment after the apps; 0 hides it, and the bar then spans apps plus free. */
     systemRamKb: Long,
+    /** Shown as its own dimmed segment right after system; 0 hides it (counted in free instead). */
+    cachedRamKb: Long,
     highlightedPkg: String?,
     width: Dp,
     modifier: Modifier = Modifier,
@@ -724,12 +722,18 @@ private fun RamUsageBar(
     val density = LocalDensity.current
     val activeApps = remember(apps) { apps.filter { it.rssKb > 0L } }
     val appsTotalKb = remember(activeApps) { activeApps.sumOf { it.rssKb } }
-    // The bar spans apps + system (when shown) + free, so the segments fill it in proportion.
-    val denomKb = maxOf(appsTotalKb + systemRamKb + freeRamKb, 1L)
+    // The bar spans apps + system (when shown) + cached (when shown) + free, so the segments fill it in proportion.
+    val denomKb = maxOf(appsTotalKb + systemRamKb + cachedRamKb + freeRamKb, 1L)
     val gap = 3.dp
     val showSystem = systemRamKb > 0L
-    // Segments in order: each app, then the system one.
-    val segCount = activeApps.size + if (showSystem) 1 else 0
+    val showCached = cachedRamKb > 0L
+    // Segments in order: each app, then system, then cached.
+    val segKbs = buildList {
+        activeApps.forEach { add(it.rssKb) }
+        if (showSystem) add(systemRamKb)
+        if (showCached) add(cachedRamKb)
+    }
+    val segCount = segKbs.size
 
     val hasFreeSpace = segCount == 0 || freeRamKb > 0L
     val initialGapCount = (segCount - 1).coerceAtLeast(0) +
@@ -738,7 +742,7 @@ private fun RamUsageBar(
     val minSeg = if (segCount == 0) 0.dp
         else minOf(6.dp, availableWidth / (segCount + if (hasFreeSpace) 1 else 0))
 
-    val rawWidths = (activeApps.map { it.rssKb } + if (showSystem) listOf(systemRamKb) else emptyList()).map { kb ->
+    val rawWidths = segKbs.map { kb ->
         (availableWidth * (kb.toFloat() / denomKb)).coerceAtLeast(minSeg)
     }
     val rawSum = rawWidths.fold(0.dp) { acc, w -> acc + w }
@@ -752,7 +756,10 @@ private fun RamUsageBar(
     }
     val scale = if (rawSum > 0.dp && (!showFree || rawSum > finalAvailable)) finalAvailable / rawSum else 1f
     val targetWidths = rawWidths.map { it * scale }
-    val systemWidth = if (showSystem) targetWidths.last() else 0.dp
+    val systemIndex = if (showSystem) activeApps.size else -1
+    val cachedIndex = if (showCached) activeApps.size + (if (showSystem) 1 else 0) else -1
+    val systemWidth = if (systemIndex >= 0) targetWidths[systemIndex] else 0.dp
+    val cachedWidth = if (cachedIndex >= 0) targetWidths[cachedIndex] else 0.dp
     val highlightedIndex = activeApps.indexOfFirst { it.pkg == highlightedPkg }.takeIf { it >= 0 }
     val anyHighlighted = highlightedIndex != null
 
@@ -779,9 +786,20 @@ private fun RamUsageBar(
         label = "ramLabelAlpha",
     )
     var appLabelWidthPx by remember { mutableIntStateOf(0) }
+    var sysLabelWidthPx by remember { mutableIntStateOf(0) }
+    var cachedLabelWidthPx by remember { mutableIntStateOf(0) }
     var freeLabelWidthPx by remember { mutableIntStateOf(0) }
     val barWidthPx = with(density) { width.toPx() }
     val labelGapPx = with(density) { 12.dp.toPx() }
+
+    val sysTargetCenter = if (systemIndex >= 0) {
+        targetWidths.take(systemIndex).fold(0.dp) { acc, w -> acc + w } + gap * systemIndex + systemWidth / 2f
+    } else 0.dp
+    val cachedTargetCenter = if (cachedIndex >= 0) {
+        targetWidths.take(cachedIndex).fold(0.dp) { acc, w -> acc + w } + gap * cachedIndex + cachedWidth / 2f
+    } else 0.dp
+    val sysCenter by animateDpAsState(sysTargetCenter, motion.fastEffectsSpec(), label = "ramSysX")
+    val cachedCenter by animateDpAsState(cachedTargetCenter, motion.fastEffectsSpec(), label = "ramCachedX")
 
     Column(modifier.width(width)) {
         Box(
@@ -807,10 +825,10 @@ private fun RamUsageBar(
                         },
                 )
             }
+            val totalRoom = (barWidthPx - freeLabelWidthPx - labelGapPx).coerceAtLeast(0f)
+            val bothLabelsFit = !showSystem || !showCached ||
+                sysLabelWidthPx + labelGapPx + cachedLabelWidthPx <= totalRoom
             if (showSystem) {
-                val sysLeft = targetWidths.dropLast(1).fold(0.dp) { acc, w -> acc + w } + gap * (segCount - 1)
-                val sysCenter by animateDpAsState(sysLeft + systemWidth / 2f, motion.fastEffectsSpec(), label = "ramSysX")
-                var sysLabelWidthPx by remember { mutableIntStateOf(0) }
                 Text(
                     "System ${formatRam(systemRamKb)}",
                     style = MaterialTheme.typography.labelSmall,
@@ -821,10 +839,41 @@ private fun RamUsageBar(
                         .align(Alignment.CenterStart)
                         .onSizeChanged { sysLabelWidthPx = it.width }
                         .graphicsLayer {
-                            val maxX = (barWidthPx - freeLabelWidthPx - labelGapPx - sysLabelWidthPx).coerceAtLeast(0f)
-                            translationX = (sysCenter.toPx() - sysLabelWidthPx / 2f).coerceIn(0f, maxX)
+                            val sysMax = if (showCached && bothLabelsFit) {
+                                val cMax = (totalRoom - cachedLabelWidthPx).coerceAtLeast(0f)
+                                val cX = (cachedCenter.toPx() - cachedLabelWidthPx / 2f).coerceIn(0f, cMax)
+                                (cX - labelGapPx - sysLabelWidthPx).coerceAtLeast(0f)
+                            } else {
+                                (totalRoom - sysLabelWidthPx).coerceAtLeast(0f)
+                            }
+                            translationX = (sysCenter.toPx() - sysLabelWidthPx / 2f).coerceIn(0f, sysMax)
                             // Gives way to a highlighted app's size.
                             alpha = 1f - highlightLabelAlpha
+                        },
+                )
+            }
+            if (showCached) {
+                Text(
+                    "Cached ${formatRam(cachedRamKb)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = c.onSurfaceVariant.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .onSizeChanged { cachedLabelWidthPx = it.width }
+                        .graphicsLayer {
+                            val cMax = (totalRoom - cachedLabelWidthPx).coerceAtLeast(0f)
+                            var cX = (cachedCenter.toPx() - cachedLabelWidthPx / 2f).coerceIn(0f, cMax)
+                            if (showSystem && bothLabelsFit) {
+                                val sysMax = (cX - labelGapPx - sysLabelWidthPx).coerceAtLeast(0f)
+                                val sX = (sysCenter.toPx() - sysLabelWidthPx / 2f).coerceIn(0f, sysMax)
+                                val minCX = sX + sysLabelWidthPx + labelGapPx
+                                if (cX < minCX) cX = minCX.coerceAtMost(cMax)
+                            }
+                            translationX = cX
+                            // Gives way to a highlighted app's size, or hides if too narrow to fit alongside System.
+                            alpha = if (bothLabelsFit) 1f - highlightLabelAlpha else 0f
                         },
                 )
             }
@@ -885,7 +934,17 @@ private fun RamUsageBar(
                         .width(w)
                         .height(8.dp)
                         .clip(CircleShape)
-                        .background(c.onSurfaceVariant.copy(alpha = if (anyHighlighted) 0.28f else 0.42f)),
+                        .background(c.onSurfaceVariant.copy(alpha = if (anyHighlighted) 0.30f else 0.45f)),
+                )
+            }
+            if (showCached) {
+                val w by animateDpAsState(cachedWidth, motion.fastEffectsSpec(), label = "ramCached")
+                Box(
+                    Modifier
+                        .width(w)
+                        .height(8.dp)
+                        .clip(CircleShape)
+                        .background(c.onSurfaceVariant.copy(alpha = if (anyHighlighted) 0.18f else 0.27f)),
                 )
             }
             if (showFree) {

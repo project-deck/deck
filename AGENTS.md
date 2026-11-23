@@ -13,6 +13,7 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **the deck**: the device running Deck ("the deck owns the layout").
 - **Desktop**: the desktop companion app (`desktop/`). **A desktop** is one PC running it, paired with the deck. Always say "desktop" in UI text and docs; code can keep `PC` (`PC_VOLUME`).
 - **Docked**: the deck is on USB power. Docking switches to Deck mode.
+- **Deck Keyboard**: the separate, gamepad-first keyboard app (`keyboard/`, `dev.ryly.deck.keyboard`). It covers the screen and types into its own text field.
 
 **Screens on the deck**
 - **Home** or **Launcher** (the same thing): the console-style home screen (code: `Screen.LAUNCHER`, `Launcher.kt`). It has the status bar, Recents, and the Quick bar.
@@ -30,14 +31,14 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **Page**: one screen of the grid, with its own colors (a page's `Look`).
 - **Edit mode**: entered with a long press in Deck mode. Move, resize, add and remove widgets, and manage pages.
 - **Inspector**: the per-widget editor, in edit mode on the deck and in the desktop's editor. (Older code and docs call the deck's one the sidebar.)
-- **Add widget**: the panel of new widgets, grouped by **source**: Basics (self-contained widgets), then each integration (This device, each desktop, Home Assistant, ...), then Web and Plugins. Within a source, related widgets share a **group** (Playback, OBS), shown as a card of **previews**: each widget drawn small by its real widget code, with its name on it.
+- **Add widget**: the panel of new widgets, grouped by **source**: Basics (self-contained widgets), then each integration (This deck, each desktop, Home Assistant, ...), then Web and Plugins. Within a source, related widgets share a **group** (Playback, OBS), shown as a card of **previews**: each widget drawn small by its real widget code, with its name on it.
 - **Recently removed**: removed or **parked** widgets (ones that no longer fit), kept for 24 hours.
 - **Dim**, **Blank**, **Lock**: idle states of the screen. Blank is pure black with the backlight off, without locking.
 
 **Connections**
 - **Pairing**: linking the deck and a desktop by confirming a 6-digit code on both.
 - **Editor**: the desktop's remote editor for the deck's layout (its "Deck" tab).
-- **Integration**: anything that provides widgets that control or show something: this device's own controls, each desktop, Home Assistant, OBS and AI usage (the last two go through a desktop). Self-contained widgets such as Picture, Clock and Text are not integrations.
+- **Integration**: anything that provides widgets that control or show something: the deck's own controls, each desktop, Home Assistant, OBS and AI usage (the last two go through a desktop). Self-contained widgets such as Picture, Clock and Text are not integrations.
 - **Web widget**: a widget whose state comes from an **endpoint** (a URL that returns state JSON) and whose actions are HTTP requests.
 - **Plugin**: an HTTP server with a manifest that lists web widgets.
 - **Secret**: a token stored only on the deck, used as `{secret:name}`.

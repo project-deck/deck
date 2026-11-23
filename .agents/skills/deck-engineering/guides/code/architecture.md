@@ -6,6 +6,7 @@ One Gradle build, Kotlin and Compose:
 |---|---|
 | `app/` | The deck: Android home app (`dev.ryly.deck`). Launcher plus a paged grid of widgets |
 | `desktop/` | Desktop companion (Compose Multiplatform, Linux first). Runs PC actions for deck widgets and edits the deck remotely |
+| `keyboard/` | Deck Keyboard: a separate app, a full-screen gamepad-first keyboard (input method). Uses `shared/ui` for the theme and focus ring, and nothing else from Deck |
 | `shared/core/` | Model and layout rules (`data/Model.kt`, `DeckLayout`), deck and desktop protocol, web widget JSON and plugin manifests. Android and JVM |
 | `shared/ui/` | Theme, every widget's drawing, grid geometry, editing visuals, icons and font |
 
@@ -29,3 +30,4 @@ One Gradle build, Kotlin and Compose:
 | Widget drawing | `shared/ui/.../ui/common/Widgets.kt` |
 | Deck and desktop link | `app/.../link/DeckLink.kt`, `desktop/.../link/Hub.kt` |
 | Desktop editor | `desktop/.../ui/Editor.kt` |
+| Deck Keyboard | `keyboard/.../KeyboardService.kt` (input and the app's text), `KeyboardState.kt` (editing and focus), `Layout.kt` (the key grid), `Settings.kt` (settings and button bindings), `SettingsActivity.kt` (settings screen) |

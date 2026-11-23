@@ -111,17 +111,18 @@ private val REMOVED_H = 64.dp
 private const val HA_SOURCE = "ha"
 private const val REMOVED = "\u0000removed"
 private const val BASICS = "\u0000basics"
+private const val WEB = "\u0000web"
 
 /** Separates a source's key from a group's name in scroll anchors. */
 private const val SEP = '\n'
 
-/** One source of widgets: Basics, this device, a Home Assistant server, a desktop. */
+/** One source of widgets: Basics, this deck, a Home Assistant server, a desktop, Web. */
 private class Source(
     val key: String,
     val title: String,
     val icon: DrawableResource,
     val groups: List<WidgetGroup>,
-    /** Where new widgets point: "" for this device, a desktop's id, or the Home Assistant key. */
+    /** Where new widgets point: "" for this deck, a desktop's id, or the Home Assistant key. */
     val src: String = key,
     /** Home Assistant before it's connected: offers to connect instead. */
     val connect: Boolean = false,
@@ -144,6 +145,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
             else -> haInstances.forEach { add(Source("$HA_SOURCE:${it.id}", it.displayName, Res.drawable.ic_home, WidgetCatalog.homeAssistant)) }
         }
         vm.link.pcs.forEach { add(Source(it.pc.id, it.pc.name, Res.drawable.ic_g_computer, WidgetCatalog.desktop)) }
+        add(Source(WEB, "Web", Res.drawable.ic_g_link, listOf(WidgetCatalog.web), src = ""))
     }
     fun matches(vararg names: String) = q.isEmpty() || names.any { it.contains(q, ignoreCase = true) }
     // Each source with the groups (and widgets in them) that match the search.
@@ -214,19 +216,21 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
             Modifier.width(240.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it.take(32) },
-                placeholder = { Text("Search") },
-                leadingIcon = { Ico(Res.drawable.ic_search) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    { IconButton({ query = "" }) { Ico(Res.drawable.ic_close) } }
-                } else null,
-                singleLine = true,
-                shape = CircleShape,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-            )
+            KeyboardField("Search") {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(32) },
+                    placeholder = { Text("Search") },
+                    leadingIcon = { Ico(Res.drawable.ic_search) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        { IconButton({ query = "" }) { Ico(Res.drawable.ic_close) } }
+                    } else null,
+                    singleLine = true,
+                    shape = CircleShape,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                )
+            }
             if (removed.isNotEmpty()) {
                 val here = p.allRemoved || current == REMOVED
                 NavItem(Res.drawable.ic_g_undo, "Recently removed", here, if (here) Modifier.bringIntoViewRequester(railShown) else Modifier, selectOnFocus = false) {

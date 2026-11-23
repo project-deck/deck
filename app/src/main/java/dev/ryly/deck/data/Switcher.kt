@@ -1,5 +1,6 @@
 package dev.ryly.deck.data
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -22,6 +23,20 @@ data class SwitcherApp(
     val preview: Bitmap? = null,
 )
 
+/** Memory snapshot taken when the switcher loads; closing apps moves their memory to free. */
+data class SwitcherMemory(
+    val totalKb: Long = 1L,
+    val availKb: Long = 0L,
+    /** PSS of cached (reclaimable) processes not already listed as apps in the switcher. */
+    val cachedKb: Long = 0L,
+    val initialAppsKb: Long = 0L,
+)
+
+data class SwitcherSnapshot(
+    val apps: List<SwitcherApp>,
+    val memory: SwitcherMemory,
+)
+
 object SwitcherRepository {
     private val RECENT_HEADER = Regex("""\* Recent #\d+: Task\{\S+ #(\d+) type=(\w+)""")
     private val ACTIVITY_CMP = Regex("""mActivityComponent=([^\s}]+)""")
@@ -39,28 +54,46 @@ object SwitcherRepository {
         "com.android.se",
     )
 
+    fun readMemoryInfo(context: Context): Pair<Long, Long> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(info)
+        val totalKb = (info.totalMem / 1024L).coerceAtLeast(1L)
+        val availKb = (info.availMem / 1024L).coerceIn(0L, totalKb)
+        return totalKb to availKb
+    }
+
     /**
      * Loads running/loaded recent tasks, active foreground-service ("X apps are active") apps,
-     * and per-package RSS/CPU usage via one root shell call. Previews are loaded afterwards with
-     * [loadPreview] so the list can appear immediately.
+     * per-package RSS/CPU usage, and cached-app PSS via one root shell call. Previews are loaded
+     * afterwards with [loadPreview] so the list can appear immediately.
      */
-    suspend fun load(context: Context): List<SwitcherApp> = withContext(Dispatchers.IO) {
+    suspend fun load(context: Context): SwitcherSnapshot = withContext(Dispatchers.IO) {
         val raw = Root.output(
-            "dumpsys activity recents; echo __FGS_SPLIT__; dumpsys activity services; echo __PS_SPLIT__; ps -A -o RSS,PCPU,NAME",
-        ) ?: return@withContext emptyList()
+            "dumpsys activity recents; echo __FGS_SPLIT__; dumpsys activity services; echo __PS_SPLIT__; ps -A -o PID,RSS,PCPU,NAME; echo __CACHED_SPLIT__; " +
+                "files=\"\"; for p in /proc/[0-9]*; do read a < \"\$p/oom_score_adj\" 2>/dev/null || continue; [ \"\$a\" -ge 900 ] && files=\"\$files \$p/smaps_rollup\"; done; " +
+                "[ -n \"\$files\" ] && awk 'FNR==1{f=FILENAME; sub(/^\\/proc\\//,\"\",f); sub(/\\/.*/,\"\",f)} /^Pss:/{print f, \$2; nextfile}' \$files 2>/dev/null; true",
+        )
+        val (totalKb, availKb) = readMemoryInfo(context)
+        if (raw == null) {
+            return@withContext SwitcherSnapshot(emptyList(), SwitcherMemory(totalKb = totalKb, availKb = availKb))
+        }
         val fgsParts = raw.split("__FGS_SPLIT__", limit = 2)
         val recentsText = fgsParts.getOrElse(0) { "" }
         val rest = fgsParts.getOrElse(1) { "" }
         val psParts = rest.split("__PS_SPLIT__", limit = 2)
         val servicesText = psParts.getOrElse(0) { "" }
-        val psText = psParts.getOrElse(1) { "" }
+        val psAndCached = psParts.getOrElse(1) { "" }
+        val cachedParts = psAndCached.split("__CACHED_SPLIT__", limit = 2)
+        val psText = cachedParts.getOrElse(0) { "" }
+        val cachedText = cachedParts.getOrElse(1) { "" }
 
         val selfPkg = context.packageName
         val pm = context.packageManager
 
         val bgPkgs = parseForegroundServicePackages(servicesText, selfPkg)
         val recents = parseLoadedRecents(recentsText, selfPkg)
-        val usage = parseProcessUsage(psText)
+        val (usage, pidToPkg) = parseProcessUsage(psText)
 
         fun resolve(pkg: String, taskId: Int?, component: String?, bg: Boolean): SwitcherApp? = runCatching {
             val ai = pm.getApplicationInfo(pkg, 0)
@@ -88,7 +121,17 @@ object SwitcherRepository {
             if (!seen.add(pkg)) continue
             resolve(pkg, taskId = null, component = null, bg = true)?.let(result::add)
         }
-        result
+        val cachedKb = parseCachedRamKb(cachedText, pidToPkg, seen)
+        val initialAppsKb = result.sumOf { it.rssKb }
+        SwitcherSnapshot(
+            apps = result,
+            memory = SwitcherMemory(
+                totalKb = totalKb,
+                availKb = availKb,
+                cachedKb = cachedKb,
+                initialAppsKb = initialAppsKb,
+            ),
+        )
     }
 
     /** Loads the saved Android task snapshot for [taskId], preferring the smaller reduced copy. */
@@ -112,22 +155,41 @@ object SwitcherRepository {
     private data class RawRecent(val taskId: Int, val pkg: String, val component: String?)
     private data class ProcUsage(var rssKb: Long = 0L, var cpuPct: Float = 0f)
 
-    private fun parseProcessUsage(text: String): Map<String, ProcUsage> {
+    private fun parseProcessUsage(text: String): Pair<Map<String, ProcUsage>, Map<Int, String>> {
         val map = HashMap<String, ProcUsage>()
+        val pidToPkg = HashMap<Int, String>()
         for (raw in text.lineSequence()) {
             val line = raw.trim()
             if (line.isEmpty()) continue
-            val cols = line.split(WS, limit = 3)
-            if (cols.size < 3) continue
-            val rss = cols[0].toLongOrNull() ?: continue
-            val cpu = cols[1].toFloatOrNull() ?: 0f
-            val pkg = cols[2].substringBefore(':')
+            val cols = line.split(WS, limit = 4)
+            if (cols.size < 4) continue
+            val pid = cols[0].toIntOrNull() ?: continue
+            val rss = cols[1].toLongOrNull() ?: continue
+            val cpu = cols[2].toFloatOrNull() ?: 0f
+            val pkg = cols[3].substringBefore(':')
             if ('.' !in pkg) continue
+            pidToPkg[pid] = pkg
             val acc = map.getOrPut(pkg) { ProcUsage() }
             acc.rssKb += rss
             acc.cpuPct += cpu
         }
-        return map
+        return map to pidToPkg
+    }
+
+    private fun parseCachedRamKb(text: String, pidToPkg: Map<Int, String>, listedPkgs: Set<String>): Long {
+        var total = 0L
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val cols = line.split(WS, limit = 2)
+            if (cols.size < 2) continue
+            val pid = cols[0].toIntOrNull() ?: continue
+            val pssKb = cols[1].toLongOrNull() ?: continue
+            val pkg = pidToPkg[pid]
+            if (pkg != null && pkg in listedPkgs) continue
+            total += pssKb
+        }
+        return total
     }
 
     private fun parseLoadedRecents(text: String, selfPkg: String): List<RawRecent> {

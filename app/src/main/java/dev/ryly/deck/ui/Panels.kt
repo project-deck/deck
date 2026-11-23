@@ -323,32 +323,34 @@ private fun EditAppPanel(vm: MainViewModel, p: Panel.EditApp) {
     val c = MaterialTheme.colorScheme
     Column(Modifier.width(400.dp)) {
         AppHeader(app) {
-            BasicTextField(
-                field, { field = it.copy(text = it.text.take(60).replace("\n", "")) },
-                Modifier
-                    .fillMaxWidth()
-                    .focusRequester(titleFocus)
-                    .focusProperties { canFocus = editing }
-                    .onFocusChanged { if (!it.isFocused && editing) finish(refocus = false) }
-                    // Gamepad B arrives as Back through the activity, not the keyboard; it would close
-                    // the whole panel. Here it confirms the name and returns to the rows instead.
-                    .onPreviewKeyEvent {
-                        if (editing && it.key == Key.Back) { if (it.type == KeyEventType.KeyUp) finish(); true } else false
+            KeyboardField(app.originalLabel) {
+                BasicTextField(
+                    field, { field = it.copy(text = it.text.take(60).replace("\n", "")) },
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(titleFocus)
+                        .focusProperties { canFocus = editing }
+                        .onFocusChanged { if (!it.isFocused && editing) finish(refocus = false) }
+                        // Gamepad B arrives as Back through the activity, not the keyboard; it would close
+                        // the whole panel. Here it confirms the name and returns to the rows instead.
+                        .onPreviewKeyEvent {
+                            if (editing && it.key == Key.Back) { if (it.type == KeyEventType.KeyUp) finish(); true } else false
+                        },
+                    enabled = editing,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.titleLarge.copy(color = c.onSurface),
+                    cursorBrush = SolidColor(c.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { finish() }),
+                    decorationBox = { inner ->
+                        Box(
+                            Modifier
+                                .then(if (editing) Modifier.border(2.dp, c.primary, RoundedCornerShape(10.dp)) else Modifier)
+                                .padding(horizontal = if (editing) 8.dp else 0.dp, vertical = if (editing) 4.dp else 0.dp),
+                        ) { inner() }
                     },
-                enabled = editing,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.titleLarge.copy(color = c.onSurface),
-                cursorBrush = SolidColor(c.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { finish() }),
-                decorationBox = { inner ->
-                    Box(
-                        Modifier
-                            .then(if (editing) Modifier.border(2.dp, c.primary, RoundedCornerShape(10.dp)) else Modifier)
-                            .padding(horizontal = if (editing) 8.dp else 0.dp, vertical = if (editing) 4.dp else 0.dp),
-                    ) { inner() }
-                },
-            )
+                )
+            }
         }
         MenuItem(Res.drawable.ic_g_edit, "Edit name", Modifier.focusRequester(editBtn).focusRequester(autoFocus())) { editing = true }
         MenuItem(Res.drawable.ic_g_image, "Choose icon") {
@@ -407,15 +409,19 @@ private fun NewCommandPanel(vm: MainViewModel, w: Widget) {
     var command by remember { mutableStateOf("") }
     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("New command", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp))
-        OutlinedTextField(
-            name, { name = it.take(40) }, Modifier.fillMaxWidth().focusRequester(autoFocus()),
-            placeholder = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(20.dp),
-        )
-        OutlinedTextField(
-            command, { command = it.take(2000) }, Modifier.fillMaxWidth(),
-            placeholder = { Text("Command") }, minLines = 3, shape = RoundedCornerShape(20.dp),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-        )
+        KeyboardField("Name") {
+            OutlinedTextField(
+                name, { name = it.take(40) }, Modifier.fillMaxWidth().focusRequester(autoFocus()),
+                placeholder = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(20.dp),
+            )
+        }
+        KeyboardField("Command") {
+            OutlinedTextField(
+                command, { command = it.take(2000) }, Modifier.fillMaxWidth(),
+                placeholder = { Text("Command") }, minLines = 3, shape = RoundedCornerShape(20.dp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+            )
+        }
         MenuItem(Res.drawable.ic_check, "Save") {
             val src = w.src ?: return@MenuItem
             if (command.isBlank()) return@MenuItem

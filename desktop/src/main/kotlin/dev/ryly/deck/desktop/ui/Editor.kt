@@ -29,11 +29,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -129,9 +126,6 @@ import kotlin.math.roundToInt
 /** True in offscreen test renders (`--snapshot-input`): edits are logged, never sent to the deck. */
 val LocalDryRun = androidx.compose.runtime.staticCompositionLocalOf { false }
 
-/** Which side panel is open next to the page. */
-enum class Side { PAGE, WIDGET, ADD }
-
 /** Where a carried widget comes from. */
 enum class Source { DECK, PARKED, NEW }
 
@@ -157,7 +151,8 @@ class EditorState {
     var selected by mutableStateOf<Long?>(null)
     /** Empty cell clicked last; Add widget puts new widgets there. */
     var cell by mutableStateOf<Pair<Int, Int>?>(null)
-    var side by mutableStateOf(Side.PAGE)
+    /** Inside the Add widget shelf: showing every recently removed widget. */
+    var allRemoved by mutableStateOf(false)
     /** Geometry asked of the deck but not yet seen in a layout, so drops don't snap back meanwhile. */
     val pending = mutableStateMapOf<Long, Widget>()
 
@@ -187,7 +182,7 @@ class EditorState {
 
     fun goTo(p: Int, pages: Int) {
         val n = p.coerceIn(0, (pages - 1).coerceAtLeast(0))
-        if (n != page) { page = n; selected = null; cell = null; if (side == Side.WIDGET) side = Side.PAGE }
+        if (n != page) { page = n; selected = null; cell = null }
     }
 
     /** The carried widget's top-left corner in deck screen px (may be off the screen). */
@@ -261,10 +256,9 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
         val before = seenIds[0]
         seenIds[0] = ids
         if (before == null || !st.awaitHa) return@LaunchedEffect
-        layout.widgets.firstOrNull { it.id !in before && it.type.ha }?.let { st.awaitHa = false; st.selected = it.id; st.side = Side.WIDGET; st.pickEntity = it.id }
+        layout.widgets.firstOrNull { it.id !in before && it.type.ha }?.let { st.awaitHa = false; st.selected = it.id; st.pickEntity = it.id }
     }
     val selected = layout.widgets.find { it.id == st.selected }
-    LaunchedEffect(selected == null) { if (selected == null && st.side == Side.WIDGET) st.side = Side.PAGE }
     val dryRun = LocalDryRun.current
     fun op(o: EditOp) = if (dryRun) println("dry run, not sent: $o") else hub.edit(deck, o)
     val focus = remember { FocusRequester() }
@@ -281,12 +275,14 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
 
     var overlay by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { overlay = it }) {
-        Row(
+        Column(
             // onKeyEvent, not preview: a focused text field (search, labels) gets Ctrl+Z and PgUp first.
             Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when {
                     e.key == Key.Escape && st.carry != null -> { st.carry = null; true }
+                    e.key == Key.Escape && st.allRemoved -> { st.allRemoved = false; true }
+                    e.key == Key.Escape && (st.selected != null || st.cell != null) -> { st.selected = null; st.cell = null; true }
                     e.isCtrlPressed && e.key == Key.Z && e.isShiftPressed -> { op(EditOp.Redo); true }
                     e.isCtrlPressed && e.key == Key.Z -> { op(EditOp.Undo); true }
                     e.isCtrlPressed && e.key == Key.Y -> { op(EditOp.Redo); true }
@@ -296,33 +292,23 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
                 }
             },
         ) {
-            Column(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
-                // Toolbar: history on the left, Add widget on the right.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconAction(Res.drawable.ic_g_undo, "Undo", enabled = msg.canUndo) { op(EditOp.Undo) }
-                    IconAction(Res.drawable.ic_g_redo, "Redo", enabled = msg.canRedo) { op(EditOp.Redo) }
-                    Spacer(Modifier.weight(1f))
-                    Button({ st.side = Side.ADD; st.selected = null }, shapes = ButtonDefaults.shapes()) {
-                        Ico(Res.drawable.ic_add, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Add widget")
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.weight(1f).fillMaxHeight().padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        DeckCanvas(env, info, layout, current, lookOf, st)
                     }
+                    Spacer(Modifier.size(8.dp))
+                    PageBar(layout, msg.canUndo, msg.canRedo, st, ::op)
                 }
-                Spacer(Modifier.size(16.dp))
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    DeckCanvas(env, info, layout, current, lookOf, st)
-                }
-                Spacer(Modifier.size(16.dp))
-                PageBar(layout, st, ::op)
-            }
-            Surface(
-                Modifier.width(380.dp).fillMaxHeight().padding(top = 16.dp, end = 16.dp, bottom = 16.dp),
-                shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                when {
-                    st.side == Side.ADD -> AddWidgetPanel(hub, deck, layout, st, ::op)
-                    st.side == Side.WIDGET && selected != null -> Inspector(hub, deck, selected, st, ::op)
-                    else -> PagePanel(info, layout, msg.home, st, ::op)
+                Surface(
+                    Modifier.width(380.dp).fillMaxHeight().padding(top = 8.dp, end = 16.dp, bottom = 12.dp),
+                    shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    if (selected != null) Inspector(hub, deck, selected, st, ::op)
+                    else PagePanel(info, layout, msg.home, st, ::op)
                 }
             }
+            AddWidgetShelf(hub, deck, info, layout, env, lookOf(st.page), st, ::op)
         }
 
         // The carried widget follows the pointer over the whole window (so it can come from the
@@ -397,13 +383,16 @@ fun Modifier.dragToDeck(st: EditorState, make: () -> Pair<Widget, Source>): Modi
 }
 
 @Composable
-private fun PageBar(layout: DeckLayout, st: EditorState, op: (EditOp) -> Unit) {
+private fun PageBar(layout: DeckLayout, canUndo: Boolean, canRedo: Boolean, st: EditorState, op: (EditOp) -> Unit) {
     val n = layout.pages
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        IconAction(Res.drawable.ic_g_undo, "Undo", enabled = canUndo) { op(EditOp.Undo) }
+        IconAction(Res.drawable.ic_g_redo, "Redo", enabled = canRedo) { op(EditOp.Redo) }
+        Spacer(Modifier.width(24.dp))
         IconAction(Res.drawable.ic_g_chevron_left, "Previous page", enabled = st.page > 0) { st.goTo(st.page - 1, n) }
         PageDots(n, st.page, Modifier.padding(horizontal = 16.dp)) { st.goTo(it, n) }
         IconAction(Res.drawable.ic_chevron_right, "Next page", enabled = st.page < n - 1) { st.goTo(st.page + 1, n) }
-        Spacer(Modifier.width(32.dp))
+        Spacer(Modifier.width(24.dp))
         // The editor stays on the moved page when the deck's new layout comes back.
         IconAction(Res.drawable.ic_g_chevron_left, "Move page left", enabled = st.page > 0) { op(EditOp.MovePage(st.page, -1)) }
         IconAction(Res.drawable.ic_chevron_right, "Move page right", enabled = st.page < n - 1) { op(EditOp.MovePage(st.page, 1)) }
@@ -643,12 +632,10 @@ private fun DeckScreen(env: WidgetEnv, info: DeckInfo, layout: DeckLayout, curre
                     if (w == null) {
                         st.selected = null
                         st.cell = g.cellAt(down.position)
-                        if (st.side == Side.WIDGET) st.side = Side.PAGE
                         return@awaitEachGesture
                     }
                     st.selected = w.id
                     st.cell = null
-                    st.side = Side.WIDGET
                     var started = false
                     var dropped = false
                     try {
@@ -724,8 +711,8 @@ private fun PageArea(
     if (onPage.isEmpty() && proposal?.page != page) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { EmptyState("This page is empty") }
     }
-    // The empty cell new widgets go to, while Add widget is open.
-    st.cell?.takeIf { st.side == Side.ADD && page == st.page && st.carry == null }?.let { (x, y) ->
+    // The empty cell new widgets go to when picked from Add widget.
+    st.cell?.takeIf { page == st.page && st.carry == null }?.let { (x, y) ->
         Box(Modifier.fillMaxSize().drawBehind {
             drawRoundRect(
                 c.primary, grid.topLeft(x, y), Size(grid.cell.toFloat(), grid.cell.toFloat()), CornerRadius(EditSpec.CORNER.toPx()),

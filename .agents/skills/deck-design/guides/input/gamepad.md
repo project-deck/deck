@@ -57,3 +57,4 @@ Back and close (X) buttons are for touch only. The gamepad uses B, so they never
 - **Fit the shape.** For rounded shapes, the ring's radius is the control's radius plus the gap (`focusRing` does this for corner-based shapes). For complex shapes, follow the outline with a gap.
 - **Ring the main control only,** not floating extras. An app tile rings its icon, not its name label.
 - **Never clipped.** Leave room around focusable items so a parent's bounds or a scroll edge never cuts the ring off.
+- **Visible on accent fills.** The ring is drawn in the primary and tertiary colors, so an inner ring disappears on a control filled with an accent color (`primary`, `secondary`), such as a submit button or an active toggle. Draw a line of the surrounding surface color just inside the ring, or use the outer ring. Deck Keyboard's OK and active Shift keys do this (`ringGap` in `KeyboardUi.kt`). Check every filled state of a control, not just its default one.

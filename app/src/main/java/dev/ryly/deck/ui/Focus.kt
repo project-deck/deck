@@ -3,10 +3,14 @@ package dev.ryly.deck.ui
 import androidx.compose.ui.unit.Dp
 import dev.ryly.deck.ui.common.*
 
+import android.provider.Settings
 import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -25,9 +29,12 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.platform.WindowInfo
 import kotlinx.coroutines.delay
 
 /** Whether anything inside the enclosing [FocusLayer] has focus. */
@@ -133,6 +140,42 @@ fun InlineKeyboard(content: @Composable () -> Unit) {
             )
         },
         content = content,
+    )
+}
+
+/**
+ * Wraps a text field so Deck Keyboard receives its [hint] (Compose doesn't set
+ * EditorInfo.hintText) and Compose hides its touch cursor handle while Deck Keyboard is open
+ * (otherwise its sub-panel popup draws on top of the keyboard).
+ */
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun KeyboardField(hint: String? = null, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val imeOpen = WindowInsets.isImeVisible
+    val hideHandles = imeOpen && remember(imeOpen) {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/') == "dev.ryly.deck.keyboard"
+    }
+    val real = LocalWindowInfo.current
+    val info = remember(real, hideHandles) {
+        if (!hideHandles) real else object : WindowInfo by real {
+            override val isWindowFocused: Boolean get() = false
+        }
+    }
+    val body: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalWindowInfo provides info, content = content)
+    }
+    if (hint.isNullOrEmpty()) body()
+    else InterceptPlatformTextInput(
+        interceptor = { request, next ->
+            next.startInputMethod(
+                PlatformTextInputMethodRequest { ei ->
+                    request.createInputConnection(ei).also { ei.hintText = hint }
+                },
+            )
+        },
+        content = body,
     )
 }
 

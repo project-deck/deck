@@ -27,6 +27,7 @@ import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Settings
 import dev.ryly.deck.data.SettingsStore
 import dev.ryly.deck.data.SwitcherApp
+import dev.ryly.deck.data.SwitcherMemory
 import dev.ryly.deck.data.SwitcherRepository
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
@@ -130,6 +131,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var allApps by mutableStateOf(false)
     var switcherOpen by mutableStateOf(false)
     var switcherItems by mutableStateOf<List<SwitcherApp>>(emptyList())
+    var switcherMemory by mutableStateOf(SwitcherMemory())
     var notificationsOpen by mutableStateOf(false)
     /** 0 = Games, 1 = Software. */
     var allAppsTab by mutableStateOf(0)
@@ -256,7 +258,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         link.start()
         startWeb()
         viewModelScope.launch {
-            snapshotFlow { Triple(settings.uiScale, settings.clock, settings.roundedText) }.collect { (scale, clock, round) -> link.setInfo(DeckMsg.Info(deckInfo(app, scale, clock, round))) }
+            snapshotFlow {
+                Triple(settings.uiScale, settings.clock, settings.roundedText) to
+                    link.pcs.map { dev.ryly.deck.protocol.PairedDesktop(it.pc.id, it.pc.name) }
+            }.collect { (s, pcs) ->
+                link.setInfo(DeckMsg.Info(deckInfo(app, s.first, s.second, s.third, pcs)))
+            }
         }
         // The deck's own widget state, so desktop editors draw them as they look here.
         viewModelScope.launch {
@@ -389,12 +396,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSwitcher(open: Boolean = false) {
         if (open && switcherJob?.isActive == true) { switcherOpen = true; return }
         switcherJob?.cancel()
+        val ctx = getApplication<Application>()
+        if (switcherMemory.totalKb <= 1L) {
+            val (t, a) = SwitcherRepository.readMemoryInfo(ctx)
+            switcherMemory = SwitcherMemory(totalKb = t, availKb = a)
+        }
         switcherJob = viewModelScope.launch {
-            val ctx = getApplication<Application>()
-            val list = SwitcherRepository.load(ctx)
-            switcherItems = list
+            val snap = SwitcherRepository.load(ctx)
+            switcherItems = snap.apps
+            switcherMemory = snap.memory
             if (open) switcherOpen = true
-            for (app in list) {
+            for (app in snap.apps) {
                 val tid = app.taskId ?: continue
                 val bmp = SwitcherRepository.loadPreview(tid) ?: continue
                 switcherItems = switcherItems.map { if (it.pkg == app.pkg) it.copy(preview = bmp) else it }

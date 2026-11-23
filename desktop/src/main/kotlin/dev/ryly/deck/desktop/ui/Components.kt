@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -53,12 +53,18 @@ fun Field(title: String, content: @Composable () -> Unit) {
 
 /** A titled on/off row; the whole row toggles. */
 @Composable
-fun SwitchLine(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+fun SwitchLine(title: String, checked: Boolean, enabled: Boolean = true, description: String? = null, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(enabled) { onChange(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (description != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Switch(checked, null, enabled = enabled)
     }
 }
@@ -131,19 +137,6 @@ fun IconAction(icon: DrawableResource, label: String, enabled: Boolean = true, t
         } else {
             androidx.compose.material3.IconButton(onClick, enabled = enabled, shapes = IconButtonDefaults.shapes()) { Ico(icon) }
         }
-    }
-}
-
-/** Big shaped tile: icon in an expressive shape with a caption (Add widget, like the deck's panel). */
-@Composable
-fun ShapeTile(icon: DrawableResource, label: String, shape: Shape, container: Color, content: Color, modifier: Modifier = Modifier, size: Dp = 64.dp, onClick: () -> Unit) {
-    Column(
-        modifier.width(size + 28.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.size(size).clip(shape).background(container), contentAlignment = Alignment.Center) { Ico(icon, tint = content, size = size * 0.4f) }
-        Spacer(Modifier.size(6.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

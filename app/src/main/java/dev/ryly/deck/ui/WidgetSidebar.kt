@@ -141,14 +141,16 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                 if (w.type.ha) Field("Entity") { HaEntityField(vm, w) }
                 if (w.type == WidgetType.TEXT) {
                     Field("Text") {
-                        OutlinedTextField(
-                            value = w.label,
-                            onValueChange = { set(w.copy(label = it.take(40))) },
-                            placeholder = { Text(w.type.title) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        KeyboardField(w.type.title) {
+                            OutlinedTextField(
+                                value = w.label,
+                                onValueChange = { set(w.copy(label = it.take(40))) },
+                                placeholder = { Text(w.type.title) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                     Field("Size") {
                         Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") {
@@ -215,14 +217,17 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     Column {
                         SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
                         AnimatedVisibility(w.showLabel) {
-                            OutlinedTextField(
-                                value = w.label,
-                                onValueChange = { set(w.copy(label = it.take(24))) },
-                                placeholder = { Text(if (w.type.ha) "From Home Assistant" else if (w.type.web) "From the endpoint" else obsName(w) ?: aiName(vm, w) ?: w.type.title) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            )
+                            val labelHint = if (w.type.ha) "From Home Assistant" else if (w.type.web) "From the endpoint" else obsName(w) ?: aiName(vm, w) ?: w.type.title
+                            KeyboardField(labelHint) {
+                                OutlinedTextField(
+                                    value = w.label,
+                                    onValueChange = { set(w.copy(label = it.take(24))) },
+                                    placeholder = { Text(labelHint) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -382,25 +387,29 @@ private fun RemoteFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
             Field("Sends") { Choice(listOf(false to "Shortcut", true to "Text"), text) { set(w.withOpt("mode", if (it) "text" else null)) } }
             if (text) {
                 var value by remember(w.id) { mutableStateOf(w.opt("text").orEmpty()) }
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it.take(2000); set(w.withOpt("text", value.ifEmpty { null })) },
-                    placeholder = { Text("Text") },
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                KeyboardField("Text") {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it.take(2000); set(w.withOpt("text", value.ifEmpty { null })) },
+                        placeholder = { Text("Text") },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             } else {
                 var value by remember(w.id) { mutableStateOf(w.opt("keys").orEmpty()) }
                 val valid = value.isBlank() || KeyNames.normalize(value) != null
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it.take(60); KeyNames.normalize(value)?.let { k -> set(w.withOpt("keys", k)) } },
-                    placeholder = { Text("ctrl+shift+m") },
-                    isError = !valid,
-                    singleLine = true,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                KeyboardField("ctrl+shift+m") {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it.take(60); KeyNames.normalize(value)?.let { k -> set(w.withOpt("keys", k)) } },
+                        placeholder = { Text("ctrl+shift+m") },
+                        isError = !valid,
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
             }
         }

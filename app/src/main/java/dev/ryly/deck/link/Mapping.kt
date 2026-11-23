@@ -5,10 +5,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.ui.graphics.toArgb
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.protocol.DeckInfo
+import dev.ryly.deck.protocol.PairedDesktop
 import kotlin.math.roundToInt
 
 /** [uiScale] (Settings → Appearance) shrinks the deck's dp screen, so editors must know it. */
-fun deckInfo(context: Context, uiScale: Float, clock: ClockFormat, roundedText: Boolean): DeckInfo {
+fun deckInfo(context: Context, uiScale: Float, clock: ClockFormat, roundedText: Boolean, desktops: List<PairedDesktop> = emptyList()): DeckInfo {
     val m = context.resources.displayMetrics
     return DeckInfo(
         systemSeed = runCatching { dynamicDarkColorScheme(context).primary.toArgb() }.getOrDefault(0xFF6750A4.toInt()),
@@ -21,6 +22,7 @@ fun deckInfo(context: Context, uiScale: Float, clock: ClockFormat, roundedText: 
             ClockFormat.H24 -> true
         },
         roundedText = roundedText,
+        desktops = desktops,
     )
 }
 

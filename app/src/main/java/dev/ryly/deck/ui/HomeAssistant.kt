@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.ui.common.WizardSteps
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.*
 
@@ -169,13 +170,15 @@ private fun HaSetup(
                     var text by remember { mutableStateOf(url?.substringAfter("://").orEmpty()) }
                     Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         InlineKeyboard {
-                            OutlinedTextField(
-                                text, { text = it.take(200).trim() }, Modifier.weight(1f),
-                                placeholder = { Text("homeassistant.local:8123") },
-                                singleLine = true, shape = RoundedCornerShape(20.dp),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(onGo = { begin(text) }),
-                            )
+                            KeyboardField("homeassistant.local:8123") {
+                                OutlinedTextField(
+                                    text, { text = it.take(200).trim() }, Modifier.weight(1f),
+                                    placeholder = { Text("homeassistant.local:8123") },
+                                    singleLine = true, shape = RoundedCornerShape(20.dp),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                    keyboardActions = KeyboardActions(onGo = { begin(text) }),
+                                )
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
                         FilledTonalButton({ begin(text) }, ButtonDefaults.shapes(), enabled = text.isNotBlank() && !checking) {

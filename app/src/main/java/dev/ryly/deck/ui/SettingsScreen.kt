@@ -106,6 +106,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
+import dev.ryly.deck.ui.common.WizardSteps
 import dev.ryly.deck.Panel
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
@@ -946,6 +947,11 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             s.switcherSystemRam,
             description = "Also show the memory Android and other processes use, out of all memory.",
         ) { vm.updateSettings(s.copy(switcherSystemRam = it)) }
+        SwitchRow(
+            "Show cached memory",
+            s.switcherCachedRam,
+            description = "Show paused apps Android keeps in memory instead of counting them as free.",
+        ) { vm.updateSettings(s.copy(switcherCachedRam = it)) }
     }
     Group("When idle") {
         ScreenOffRows(
@@ -1312,7 +1318,7 @@ fun AddDesktopPanel(vm: MainViewModel) {
                             found.forEachIndexed { i, f ->
                                 SettingRow(
                                     f.name,
-                                    icon = if (f.usb) Res.drawable.ic_g_link else Res.drawable.ic_g_computer,
+                                    icon = if (f.usb) Res.drawable.ic_g_cable else Res.drawable.ic_wifi,
                                     description = if (f.usb) "Connected over USB" else f.host,
                                     modifier = if (i == 0) Modifier.focusRequester(autoFocus()) else Modifier,
                                     onClick = { startPair(f) },
@@ -1326,16 +1332,18 @@ fun AddDesktopPanel(vm: MainViewModel) {
                     Group("Connect by address") {
                         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             InlineKeyboard {
-                                OutlinedTextField(
-                                    address,
-                                    { address = it.take(120).trim(); addressError = null },
-                                    Modifier.weight(1f),
-                                    placeholder = { Text("192.168.1.10") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(20.dp),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                                    keyboardActions = KeyboardActions(onGo = { connectAddress() }),
-                                )
+                                KeyboardField("192.168.1.10") {
+                                    OutlinedTextField(
+                                        address,
+                                        { address = it.take(120).trim(); addressError = null },
+                                        Modifier.weight(1f),
+                                        placeholder = { Text("192.168.1.10") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(20.dp),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                        keyboardActions = KeyboardActions(onGo = { connectAddress() }),
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             FilledTonalButton(
@@ -1446,38 +1454,6 @@ fun AddDesktopPanel(vm: MainViewModel) {
         }
     }
 }
-
-/** Compact step pills for setup wizards (Desktop and Home Assistant). */
-@Composable
-internal fun WizardSteps(labels: List<String>, active: Int) {
-    val c = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        labels.forEachIndexed { i, label ->
-            val current = i == active
-            val done = i < active
-            val bg = when {
-                current -> c.primaryContainer
-                done -> c.secondaryContainer
-                else -> c.surfaceContainerHighest
-            }
-            val fg = when {
-                current -> c.onPrimaryContainer
-                done -> c.onSecondaryContainer
-                else -> c.onSurfaceVariant
-            }
-            Row(
-                Modifier.clip(CircleShape).background(bg).padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (done) Ico(Res.drawable.ic_check, tint = fg, size = 14.dp)
-                else Text("${i + 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fg)
-                Text(label, style = MaterialTheme.typography.labelMedium, color = fg)
-            }
-        }
-    }
-}
-
 
 @Composable
 private fun AboutSection(vm: MainViewModel) {

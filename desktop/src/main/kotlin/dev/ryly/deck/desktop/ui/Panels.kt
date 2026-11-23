@@ -34,12 +34,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -66,9 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.AUTO_COLOR
 import dev.ryly.deck.data.COLOR_PRESETS
-import dev.ryly.deck.web.pluginOpts
-import dev.ryly.deck.protocol.PcMsg
-import dev.ryly.deck.web.viewType
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Kind
 import dev.ryly.deck.data.Look
@@ -81,10 +75,9 @@ import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.src
 import dev.ryly.deck.ui.common.obsName
 import org.jetbrains.compose.resources.DrawableResource
-import dev.ryly.deck.data.newWidget
-import dev.ryly.deck.data.src
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.CommandDto
@@ -104,17 +97,10 @@ import dev.ryly.deck.ui.common.defaultGlyph
 import dev.ryly.deck.ui.common.glyphName
 import dev.ryly.deck.ui.common.hex
 import dev.ryly.deck.ui.common.iconOr
-import dev.ryly.deck.ui.common.iconRes
 import dev.ryly.deck.ui.common.widgetColors
-import dev.ryly.deck.ui.common.widgetShape
 import kotlin.math.roundToInt
 import java.awt.event.KeyEvent
 import java.util.UUID
-
-private val TILE_SHAPES = listOf(
-    MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf, MaterialShapes.SoftBurst,
-    MaterialShapes.Cookie6Sided, MaterialShapes.Pill, MaterialShapes.Sunny,
-)
 
 @Composable
 private fun PanelColumn(title: String, onClose: (() -> Unit)? = null, content: @Composable () -> Unit) {
@@ -124,181 +110,6 @@ private fun PanelColumn(title: String, onClose: (() -> Unit)? = null, content: @
             if (onClose != null) IconAction(Res.drawable.ic_close, "Close", onClick = onClose)
         }
         content()
-    }
-}
-
-// --- Add widget ----------------------------------------------------------------------------------
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState, op: (EditOp) -> Unit) {
-    val c = MaterialTheme.colorScheme
-    fun spot(w: Int, h: Int, probe: Widget) = st.cell ?: layout.firstFree(st.page, w, h, probe)
-    // Search matches what the deck's own Add widget search does: the shown name or the type.
-    var query by remember { mutableStateOf("") }
-    val q = query.trim()
-    fun shown(t: WidgetType, name: String) = q.isEmpty() || name.contains(q, ignoreCase = true) || t.title.contains(q, ignoreCase = true)
-    fun parkedName(w: Widget) = w.label.ifBlank { if (w.type == WidgetType.APP) deck.live?.apps?.get(w.opt("app"))?.label ?: w.type.title else w.type.title }
-    PanelColumn("Add widget", onClose = { st.side = Side.PAGE }) {
-        OutlinedTextField(
-            query, { query = it.take(32) }, Modifier.fillMaxWidth(),
-            placeholder = { Text("Search") },
-            leadingIcon = { Ico(Res.drawable.ic_search) },
-            trailingIcon = if (query.isNotEmpty()) { { IconAction(Res.drawable.ic_close, "Clear") { query = "" } } } else null,
-            singleLine = true, shape = CircleShape,
-        )
-        val parked = layout.pruned().parked.filter { shown(it.type, parkedName(it)) }
-        val groups = listOf(deck.name to WidgetType.entries.filter { !it.remote && !it.web }, "Web" to WEB_TYPES, hub.config.name to WidgetType.entries.filter { it.remote && !it.obs && !it.ai }, "OBS" to WidgetType.entries.filter { it.obs })
-            .map { (title, types) -> title to types.filter { shown(it, it.title) } }
-            .filter { it.second.isNotEmpty() }
-        // Home Assistant is a source of its own, like a desktop: its widget types, or Connect.
-        val haTypes = WidgetType.entries.filter { it.ha && shown(it, it.title) }
-        val haShown = haTypes.isNotEmpty() || q.isEmpty() || "home assistant".contains(q, ignoreCase = true)
-        var haSetup by remember { mutableStateOf(false) }
-        if (parked.isEmpty() && groups.isEmpty() && !haShown) {
-            Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
-                Ico(Res.drawable.ic_search, Modifier.alpha(0.3f), size = 56.dp)
-            }
-        }
-        if (parked.isNotEmpty()) {
-            Column {
-                SectionHeader("Recently removed")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    parked.forEach { w ->
-                        ShapeTile(
-                            w.iconOr(defaultGlyph(w)), parkedName(w), widgetShape(2, preview = true), c.tertiaryContainer, c.onTertiaryContainer,
-                            Modifier.dragToDeck(st) { w to Source.PARKED },
-                        ) {
-                            val (x, y) = spot(w.w, w.h, w) ?: (0 to 0)
-                            op(EditOp.Place(w.copy(page = st.page, x = x.coerceAtMost(layout.cols - w.w), y = y.coerceAtMost(layout.rows - w.h)).toDto()))
-                            st.cell = null
-                        }
-                    }
-                }
-            }
-        }
-        for ((title, types) in groups) {
-            Column {
-                SectionHeader(title)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    types.forEachIndexed { i, t ->
-                        val opts = if (t.remote) mapOf("src" to hub.config.pcId) else emptyMap()
-                        ShapeTile(
-                            t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer,
-                            // Dragged, it's shown at the size the deck will give it.
-                            Modifier.dragToDeck(st) {
-                                newWidget(t, NEW_ID, st.page).let { n -> n.copy(w = n.w.coerceAtMost(layout.maxW(t)), h = n.h.coerceAtMost(layout.maxH(t)), opts = n.opts + opts) } to Source.NEW
-                            },
-                        ) {
-                            val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
-                            val at = spot(t.defW, t.defH, probe)
-                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts))
-                            st.cell = null
-                        }
-                    }
-                }
-            }
-        }
-        // AI usage: one tile per limit the hub reports (or the plain widget until it has read some).
-        val ai by hub.ai.state.collectAsState()
-        val aiType = WidgetType.AI_USAGE
-        val aiItems = ai.accounts.flatMap { a ->
-            val multi = ai.accounts.count { it.provider == a.provider } > 1
-            a.windows.map { win ->
-                Triple(
-                    aiProviderIcon(a.provider),
-                    win.title,
-                    mapOf("src" to hub.config.pcId, "ai" to a.provider, "win" to win.id, "title" to win.title) +
-                        (if (multi) mapOf("acct" to a.email.orEmpty()) else emptyMap()),
-                )
-            }
-        }.ifEmpty { listOf(Triple(aiType.iconRes, aiType.title, mapOf("src" to hub.config.pcId))) }
-            .filter { (_, title, _) -> shown(aiType, title) }
-        if (aiItems.isNotEmpty()) Column {
-            SectionHeader("AI usage")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                aiItems.forEachIndexed { i, (icon, title, opts) ->
-                    ShapeTile(
-                        icon, title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.secondaryContainer, c.onSecondaryContainer,
-                        Modifier.dragToDeck(st) {
-                            newWidget(aiType, NEW_ID, st.page).let { n -> n.copy(w = n.w.coerceAtMost(layout.maxW(aiType)), h = n.h.coerceAtMost(layout.maxH(aiType)), opts = n.opts + opts) } to Source.NEW
-                        },
-                    ) {
-                        val probe = Widget(0, aiType, st.page, 0, 0, aiType.defW, aiType.defH)
-                        val at = spot(aiType.defW, aiType.defH, probe)
-                        op(EditOp.Add(aiType.name, st.page, at?.first, at?.second, opts))
-                        st.cell = null
-                    }
-                }
-            }
-        }
-        // Each plugin's widgets: ordinary web widgets with the plugin's endpoints in their opts.
-        for (p in deck.plugins) {
-            val m = p.manifest ?: continue
-            val items = m.widgets.mapNotNull { pw -> viewType(pw.view)?.let { pw to it } }.filter { (pw, t) -> shown(t, pw.title) }
-            if (items.isEmpty()) continue
-            Column {
-                SectionHeader(m.name.ifBlank { p.url.substringAfter("://").substringBefore('/') })
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items.forEachIndexed { i, (pw, t) ->
-                        val opts = pluginOpts(p.url, pw)
-                        val pw0 = (pw.w ?: t.defW).coerceIn(t.minW, layout.maxW(t))
-                        val ph0 = (pw.h ?: t.defH).coerceIn(t.minH, layout.maxH(t))
-                        ShapeTile(
-                            pw.icon?.let { GLYPHS[it] } ?: t.iconRes, pw.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.tertiaryContainer, c.onTertiaryContainer,
-                            Modifier.dragToDeck(st) { newWidget(t, NEW_ID, st.page).let { n -> n.copy(w = pw0, h = ph0, opts = n.opts + opts) } to Source.NEW },
-                        ) {
-                            val probe = Widget(0, t, st.page, 0, 0, pw0, ph0)
-                            val at = spot(pw0, ph0, probe)
-                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts, w = pw0, h = ph0))
-                            st.cell = null
-                        }
-                    }
-                }
-            }
-        }
-        if (haShown) {
-            val haInstances = deck.ha.allInstances
-            if (haInstances.isEmpty()) {
-                Column {
-                    SectionHeader("Home Assistant")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShapeTile(Res.drawable.ic_home, "Connect", TILE_SHAPES[0].toShape(), c.tertiaryContainer, c.onTertiaryContainer, Modifier) { haSetup = true }
-                    }
-                }
-            } else {
-                haInstances.forEachIndexed { idx, inst ->
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            SectionHeader(if (haInstances.size == 1) "Home Assistant" else inst.displayName)
-                            Spacer(Modifier.weight(1f))
-                            if (idx == 0) IconAction(Res.drawable.ic_settings, "Home Assistant") { haSetup = true }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val opts = mapOf("ha" to inst.id)
-                            haTypes.forEachIndexed { i, t ->
-                                ShapeTile(
-                                    t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.tertiaryContainer, c.onTertiaryContainer,
-                                    Modifier.dragToDeck(st) {
-                                        newWidget(t, NEW_ID, st.page).let { n ->
-                                            n.copy(w = n.w.coerceAtMost(layout.maxW(t)), h = n.h.coerceAtMost(layout.maxH(t)), opts = n.opts + opts)
-                                        } to Source.NEW
-                                    },
-                                ) {
-                                    val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
-                                    val at = spot(t.defW, t.defH, probe)
-                                    st.awaitHa = true
-                                    op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts))
-                                    st.cell = null
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (q.isEmpty()) PluginsSection(hub, deck)
-        if (haSetup) HaSetupDialog(hub, deck) { haSetup = false }
     }
 }
 
@@ -353,16 +164,16 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
     var picking by remember(w.id) { mutableStateOf(false) }
     var pickingBadge by remember(w.id) { mutableStateOf(false) }
 
-    PanelColumn(t.title, onClose = { st.selected = null; st.side = Side.PAGE }) {
+    PanelColumn(t.title, onClose = { st.selected = null }) {
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
             LocalText("Text", w.id, w.label, 40, placeholder = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
         }
         // What it acts on: this desktop, an endpoint, Home Assistant.
         when (t) {
-            WidgetType.PC_COMMAND -> CommandField(hub, w, ::set)
+            WidgetType.PC_COMMAND -> CommandField(hub, deck, w, ::set)
             WidgetType.PC_KEYS -> KeysFields(w, ::set)
             WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
-            else -> if (t.obs) ObsFields(hub, w, ::set) else if (t.ai) AiFields(hub, w, ::set) else if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
+            else -> if (t.obs) ObsFields(hub, deck, w, ::set) else if (t.ai) AiFields(hub, deck, w, ::set) else if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
         }
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE) {
             Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
@@ -472,7 +283,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             else -> {}
         }
         FilledTonalButton(
-            { op(EditOp.Remove(w.id)); st.selected = null; st.side = Side.PAGE },
+            { op(EditOp.Remove(w.id)); st.selected = null },
             shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer),
         ) { Ico(Res.drawable.ic_delete, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Remove") }
@@ -496,7 +307,13 @@ internal fun LocalText(title: String?, key: Long, initial: String, max: Int, pla
 
 /** What an OBS widget acts on, picked from this desktop's OBS. */
 @Composable
-private fun ObsFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
+private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
+    if (w.src != null && w.src != hub.config.pcId) {
+        val other = deck.info?.desktops?.find { it.id == w.src }?.name
+        Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val nav = LocalAppNav.current
     val obs by hub.obs.state.collectAsState()
     val problem by hub.obs.problem.collectAsState()
     val scene = w.opt("scene")
@@ -528,12 +345,24 @@ private fun ObsFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
         }
         else -> {}
     }
-    if (!obs.connected) Text(if (!hub.config.obs.enabled) "OBS is off in Settings" else problem ?: "Connecting to OBS", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (!hub.config.obs.enabled) {
+        FilledTonalButton({ nav.open(Integration.OBS) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+            Ico(Res.drawable.ic_g_videocam, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Turn on OBS in Integrations")
+        }
+    } else if (!obs.connected) {
+        Text(problem ?: "Connecting to OBS", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /** Which limit an AI usage widget shows, picked from this desktop's hub in a popup. */
 @Composable
-private fun AiFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
+private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
+    if (w.src != null && w.src != hub.config.pcId) {
+        val other = deck.info?.desktops?.find { it.id == w.src }?.name
+        Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val nav = LocalAppNav.current
     val ai by hub.ai.state.collectAsState()
     val c = MaterialTheme.colorScheme
     var picking by remember(w.id) { mutableStateOf(false) }
@@ -553,10 +382,16 @@ private fun AiFields(hub: Hub, w: Widget, set: (Widget) -> Unit) {
         }
     }
     val problem = when {
-        !hub.config.ai.enabled -> "AI usage is off in Settings"
+        !hub.config.ai.enabled -> "AI usage is off in Integrations"
         else -> ai.error ?: ai.accounts.firstNotNullOfOrNull { a -> a.error?.let { "${dev.ryly.deck.protocol.aiProviderName(a.provider)}: $it" } }
     }
-    if (problem != null) Text(problem, color = c.onSurfaceVariant)
+    if (!hub.config.ai.enabled) {
+        FilledTonalButton({ nav.open(Integration.AI) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+            Ico(Res.drawable.ic_g_auto_awesome, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Turn on AI usage in Integrations")
+        }
+    } else if (problem != null) {
+        Text(problem, color = c.onSurfaceVariant)
+    }
     if (picking) AiLimitPickerDialog(ai, w, problem, onDismiss = { picking = false }) { provider, winId, acct, title ->
         set(w.withOpt("ai", provider).withOpt("win", winId).withOpt("acct", acct).withOpt("title", title))
         picking = false
@@ -682,7 +517,12 @@ private fun PickMenu(icon: DrawableResource, current: String?, options: List<Str
 }
 
 @Composable
-private fun CommandField(hub: Hub, w: Widget, set: (Widget) -> Unit) {
+private fun CommandField(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
+    if (w.src != null && w.src != hub.config.pcId) {
+        val other = deck.info?.desktops?.find { it.id == w.src }?.name
+        Field("Command") { Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        return
+    }
     val commands = hub.config.commands
     val current = commands.find { it.id == w.opt("cmd") }
     var open by remember { mutableStateOf(false) }

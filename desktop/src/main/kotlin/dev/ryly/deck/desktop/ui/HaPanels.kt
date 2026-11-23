@@ -77,18 +77,19 @@ private sealed interface HaStep {
     data class Waiting(val url: String, val targetId: String?, val prevCount: Int) : HaStep
 }
 
-/** Managing and adding Home Assistant instances on the deck. */
+/** Managing and adding Home Assistant servers on the deck: the Integrations tab's Home Assistant page. */
 @Composable
-fun HaSetupDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
+fun HaSetup(hub: Hub, deck: DeckConn) {
     val s = deck.ha
     val instances = s.allInstances
     val scope = rememberCoroutineScope()
     val c = MaterialTheme.colorScheme
-    var step by remember { mutableStateOf<HaStep>(if (instances.isNotEmpty()) HaStep.Manage else HaStep.Choose()) }
+    var step by remember(deck.id) { mutableStateOf<HaStep>(if (instances.isNotEmpty()) HaStep.Manage else HaStep.Choose()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
+    fun back() { error = null; busy = false; step = if (instances.isNotEmpty()) HaStep.Manage else HaStep.Choose() }
 
     fun next(input: String, targetId: String?) {
         val base = haBaseUrl(input) ?: run { error = "That isn't an address"; return }
@@ -113,106 +114,80 @@ fun HaSetupDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Home Assistant") },
-        text = {
-            Column(Modifier.width(440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (val st = step) {
-                    HaStep.Manage -> {
-                        if (instances.isEmpty()) {
-                            Text("No Home Assistant servers connected.", color = c.onSurfaceVariant)
-                        } else {
-                            instances.forEach { inst ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Ico(Res.drawable.ic_home)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(inst.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            when (inst.state) {
-                                                "connected" -> inst.url.substringAfter("://")
-                                                "connecting" -> "Connecting"
-                                                else -> inst.error ?: "Not connected"
-                                            },
-                                            color = if (inst.state == "error") c.error else c.onSurfaceVariant,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (inst.state == "error") {
-                                        IconAction(Res.drawable.ic_g_sync, "Sign in again") {
-                                            address = inst.url.substringAfter("://")
-                                            error = null
-                                            step = HaStep.SignIn(inst.url, inst.id)
-                                        }
-                                    }
-                                    IconAction(Res.drawable.ic_delete, "Sign out") {
-                                        hub.send(deck, PcMsg.HaSignOut(inst.id))
-                                    }
-                                }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        when (val st = step) {
+            HaStep.Manage -> {
+                instances.forEach { inst ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(inst.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                when (inst.state) {
+                                    "connected" -> inst.url.substringAfter("://")
+                                    "connecting" -> "Connecting"
+                                    else -> inst.error ?: "Not connected"
+                                },
+                                color = if (inst.state == "error") c.error else c.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (inst.state == "error") {
+                            IconAction(Res.drawable.ic_g_sync, "Sign in again") {
+                                address = inst.url.substringAfter("://")
+                                error = null
+                                step = HaStep.SignIn(inst.url, inst.id)
                             }
                         }
-                        FilledTonalButton(
-                            { address = ""; error = null; step = HaStep.Choose() },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Ico(Res.drawable.ic_add, size = 18.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Add Home Assistant")
-                        }
+                        IconAction(Res.drawable.ic_delete, "Sign out") { hub.send(deck, PcMsg.HaSignOut(inst.id)) }
                     }
-                    is HaStep.Choose -> {
-                        val configuredUrls = instances.map { it.url.lowercase() }.toSet()
-                        s.found.filter { it.url.lowercase() !in configuredUrls }.forEach { f ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable(enabled = !busy) { next(f.url, st.targetId) }.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Ico(Res.drawable.ic_home)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(f.name)
-                                    Text(f.url, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                        OutlinedTextField(
-                            address, { address = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
-                            placeholder = { Text("homeassistant.local:8123") }, shape = RoundedCornerShape(20.dp),
-                        )
-                    }
-                    is HaStep.SignIn -> {
-                        Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
-                        if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text("Sign in in your browser", color = c.onSurfaceVariant)
-                        }
-                    }
-                    is HaStep.Token -> {
-                        Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
-                        OutlinedTextField(
-                            token, { token = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
-                            placeholder = { Text("Long-lived access token") },
-                            visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(20.dp),
-                        )
-                    }
-                    is HaStep.Waiting -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
-                error?.let { Text(it, color = c.error) }
+                Row {
+                    FilledTonalButton({ address = ""; error = null; step = HaStep.Choose() }, shapes = ButtonDefaults.shapes()) {
+                        Ico(Res.drawable.ic_add, size = 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add server")
+                    }
+                }
             }
-        },
-        confirmButton = {
-            when (val st = step) {
-                HaStep.Manage -> TextButton(onDismiss) { Text("Done") }
-                is HaStep.Choose -> TextButton({ next(address, st.targetId) }, enabled = address.isNotBlank() && !busy) { Text("Next") }
-                is HaStep.SignIn -> {
+            is HaStep.Choose -> {
+                SectionHeader("Add a server")
+                val configuredUrls = instances.map { it.url.lowercase() }.toSet()
+                s.found.filter { it.url.lowercase() !in configuredUrls }.forEach { f ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable(enabled = !busy) { next(f.url, st.targetId) }.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Ico(Res.drawable.ic_home)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(f.name)
+                            Text(f.url, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        address, { address = it.trim() }, Modifier.weight(1f), singleLine = true,
+                        placeholder = { Text("homeassistant.local:8123") }, shape = RoundedCornerShape(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton({ next(address, st.targetId) }, enabled = address.isNotBlank() && !busy, shapes = ButtonDefaults.shapes()) { Text("Next") }
+                }
+                if (instances.isNotEmpty()) Row { TextButton(::back) { Text("Back") } }
+            }
+            is HaStep.SignIn -> {
+                Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
+                if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Sign in in your browser", color = c.onSurfaceVariant)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
                         {
                             error = null; busy = true
@@ -228,36 +203,38 @@ fun HaSetupDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
                         },
                         enabled = !busy, shapes = ButtonDefaults.shapes(),
                     ) { Text("Sign in with browser") }
-                }
-                is HaStep.Token -> TextButton(
-                    {
-                        hub.send(deck, PcMsg.SetHa(st.url, token, st.targetId))
-                        token = ""; error = null
-                        step = HaStep.Waiting(st.url, st.targetId, instances.size)
-                    },
-                    enabled = token.isNotEmpty(),
-                ) { Text("Connect") }
-                is HaStep.Waiting -> {}
-            }
-        },
-        dismissButton = {
-            Row {
-                when (val st = step) {
-                    HaStep.Manage -> {}
-                    is HaStep.Choose -> {
-                        if (instances.isNotEmpty()) TextButton({ error = null; step = HaStep.Manage }) { Text("Back") }
-                        else TextButton(onDismiss) { Text("Cancel") }
-                    }
-                    is HaStep.SignIn -> {
-                        TextButton({ step = HaStep.Token(st.url, st.targetId) }) { Text("Use a token") }
-                        TextButton({ step = if (st.targetId != null) HaStep.Manage else HaStep.Choose(st.targetId); busy = false }) { Text("Back") }
-                    }
-                    is HaStep.Token -> TextButton({ step = HaStep.SignIn(st.url, st.targetId) }) { Text("Back") }
-                    is HaStep.Waiting -> TextButton(onDismiss) { Text("Cancel") }
+                    TextButton({ step = HaStep.Token(st.url, st.targetId) }) { Text("Use a token") }
+                    TextButton(::back) { Text("Back") }
                 }
             }
-        },
-    )
+            is HaStep.Token -> {
+                Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    token, { token = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("Long-lived access token") },
+                    visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(20.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        {
+                            hub.send(deck, PcMsg.SetHa(st.url, token, st.targetId))
+                            token = ""; error = null
+                            step = HaStep.Waiting(st.url, st.targetId, instances.size)
+                        },
+                        enabled = token.isNotEmpty(), shapes = ButtonDefaults.shapes(),
+                    ) { Text("Connect") }
+                    TextButton({ step = HaStep.SignIn(st.url, st.targetId) }) { Text("Back") }
+                }
+            }
+            is HaStep.Waiting -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("The deck is signing in", color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(::back) { Text("Cancel") }
+            }
+        }
+        error?.let { Text(it, color = c.error) }
+    }
 }
 
 /** Checks from here that [base] is a Home Assistant (its login providers answer). */
@@ -330,11 +307,11 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
     fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
     val c = MaterialTheme.colorScheme
     val view = w.type.haView ?: return
-    var setup by remember { mutableStateOf(false) }
+    val nav = LocalAppNav.current
     var picking by remember(w.id) { mutableStateOf(false) }
-    LaunchedEffect(st.pickEntity) { if (st.pickEntity == w.id) { st.pickEntity = null; if (deck.ha.configured) picking = true else setup = true } }
+    LaunchedEffect(st.pickEntity) { if (st.pickEntity == w.id) { st.pickEntity = null; if (deck.ha.configured) picking = true } }
     if (!deck.ha.configured) {
-        FilledTonalButton({ setup = true }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+        FilledTonalButton({ nav.open(Integration.HA) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
             Ico(Res.drawable.ic_home, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Connect Home Assistant")
         }
     } else {
@@ -397,7 +374,6 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
         }
         LocalText("Template", w.id, w.opt("template").orEmpty(), 4000, placeholder = "{{ {\"label\": states('sensor.x')} | tojson }}", singleLine = false) { opt("template", it) }
     }
-    if (setup) HaSetupDialog(hub, deck) { setup = false }
     if (picking) EntityPickerDialog(hub, deck, w, onDismiss = { picking = false }) { instanceId, e ->
         val updated = w.let { if (instanceId != null) it.withOpt("ha", instanceId) else it }
             .withOpt("entity", e.id)

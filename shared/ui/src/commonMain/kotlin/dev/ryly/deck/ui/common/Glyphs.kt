@@ -65,6 +65,7 @@ val GLYPHS: Map<String, DrawableResource> = linkedMapOf(
     "bluetooth_disabled" to Res.drawable.ic_bluetooth_disabled,
     "lan" to Res.drawable.ic_lan,
     "router" to Res.drawable.ic_g_router,
+    "cable" to Res.drawable.ic_g_cable,
     "notifications" to Res.drawable.ic_g_notifications,
     "notifications_off" to Res.drawable.ic_g_notifications_off,
     "do_not_disturb_on" to Res.drawable.ic_do_not_disturb_on,
