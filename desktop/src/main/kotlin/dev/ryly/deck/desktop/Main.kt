@@ -211,7 +211,7 @@ private fun NoDeck() {
                 Ico(Res.drawable.ic_sports_esports, size = 52.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text("No deck connected", style = MaterialTheme.typography.titleLarge)
-            Text("On the deck: Settings → Computers", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("On the deck: Settings → Integrations", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

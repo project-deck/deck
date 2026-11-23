@@ -16,9 +16,9 @@ Bugs we've already hit. Check for these when touching state, gestures or input.
 
 ## Gamepad and keyboard
 
-- **The bare deck ignores the gamepad** except B and Home (`isPadKey` in `MainActivity`). Held-A repeats are dropped (`CONFIRM_KEYS`).
-- **Overlays need a `FocusLayer`** (`ui/Focus.kt`) to keep gamepad focus inside them. The deck grid is touch-only (`noFocus`).
-- **Before a focused element disappears** (a row that hides itself, a keyboard closing, a panel swapping content), move focus somewhere sensible first, usually to the control that opened it.
+- **Deck mode ignores the gamepad** except B and Home (`isPadKey` in `MainActivity`). Held-A repeats are dropped (`CONFIRM_KEYS`).
+- **Overlays need a `FocusLayer`** (`ui/Focus.kt`) to keep gamepad focus inside them. Deck mode is touch-only (`noFocus`).
+- **Moving focus before something disappears** (a row that hides itself, a keyboard closing, a panel swapping content): call `requestFocus()` on the new target before the old one leaves, or focus falls to nothing ([gamepad](../../../deck-design/guides/input/gamepad.md) rule 4).
 - **Gboard ignores `IME_FLAG_NO_FULLSCREEN`.** Use `InlineKeyboard` from `ui/Focus.kt`, which adds `IME_FLAG_NO_EXTRACT_UI`.
 
 ## Drawing and motion

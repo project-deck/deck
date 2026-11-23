@@ -1,3 +1,26 @@
-# Popups and dialogs
+# Popups
 
-<!-- When to use one, dismissal, no X buttons, no redundant rows. -->
+## Closing
+
+- Small popups have no close (X) button: the user taps the backdrop, or presses B.
+- Only show an X when the popup fills most of the screen and leaves little backdrop to tap. Put it at the top right of the popup.
+
+## Header
+
+- Use vertical space efficiently. Don't stack two rows, such as a row with the close button above a row with the title or search field.
+- Align the items in the header with each other and with the rest of the popup.
+
+## Content
+
+- **No redundant rows.** Don't add a row that does what tapping the item already does (an "Open" row in an app's options).
+- **Destructive actions confirm first,** or go somewhere they can be undone (Recently removed).
+- Don't make popups too wide if not needed. The wider the more difficult to read.
+
+## Pickers
+
+A picker is a popup for choosing from a long list: icons, apps, Home Assistant entities, AI usage limits. Build it with `PickerFrame` (`Pickers.kt`).
+
+- **Grouped** by what makes sense for the list (provider, area, category), with headers.
+- **Icons** on every item where the items have one.
+- **Searchable** when the list is long.
+- **The current choice is marked** and focused when the picker opens, and a default choice says it's the default.

@@ -7,48 +7,39 @@ description: |
 
 # Deck design
 
-Small guides, one topic each. Read the ones that match the task before writing code, and check the result against them before you call it done. When they disagree with the code, they win. When the user gives a new design rule, add it to the matching guide.
+Small guides. Before writing UI code, read `principles` and every guide that matches the task, and check the result against them before you call it done. When a guide disagrees with the code, the guide wins.
 
-## Foundations
+## Where a rule lives
 
-| Guide | Read when |
-|---|---|
-| [principles](guides/foundations/principles.md) | Any UI change |
-| [copy](guides/foundations/copy.md) | Adding or changing any text |
-| [color-and-shape](guides/foundations/color-and-shape.md) | Picking colors, surfaces, shapes, states |
-| [spacing-and-layout](guides/foundations/spacing-and-layout.md) | Positioning, sizing, alignment, hit areas |
-| [icons](guides/foundations/icons.md) | Adding or choosing icons |
-| [motion](guides/foundations/motion.md) | Any animation or transition |
+Each rule lives in exactly one guide, so guides never repeat each other:
 
-## Input
+- **`input/` and `style/`** hold rules that apply across the app: how gamepad and touch work, and how text, color, layout, icons and motion look.
+- **`components/` and `widgets/`** hold only what's specific to that thing. They link to the general rules instead of restating them.
+
+When the user gives a new design rule, add it to the most specific guide it fits. If it applies to two or more components, it goes in `input/` or `style/`.
+
+## Guides
 
 | Guide | Read when |
 |---|---|
-| [gamepad-focus](guides/input/gamepad-focus.md) | Anything focusable, any overlay, anything that hides or swaps content |
-| [touch-and-gestures](guides/input/touch-and-gestures.md) | Taps, long press, drag, resize, swipe |
-
-## Components
-
-| Guide | Read when |
-|---|---|
-| [settings](guides/components/settings.md) | Adding or changing a setting |
-| [menus-and-tabs](guides/components/menus-and-tabs.md) | Menus, tabs, lists of actions |
-| [pickers](guides/components/pickers.md) | Choosing from more than a few options |
-| [popups](guides/components/popups.md) | Dialogs, sheets, confirmations |
-| [text-entry](guides/components/text-entry.md) | Names, URLs, any typing |
-| [sliders](guides/components/sliders.md) | Sliders and continuous values |
-| [empty-and-offline](guides/components/empty-and-offline.md) | Empty screens, disconnected PCs or services |
-
-## Widgets
-
-| Guide | Read when |
-|---|---|
-| [widget-design](guides/widgets/widget-design.md) | Adding a widget kind or changing how one looks |
-| [live-controls](guides/widgets/live-controls.md) | Widgets that control something and show its state |
-| [integrations](guides/widgets/integrations.md) | Adding an integration (Home Assistant, OBS, ...) or its setup |
-
-## Desktop
-
-| Guide | Read when |
-|---|---|
-| [desktop-app](guides/desktop/desktop-app.md) | Desktop-only screens, tray, the remote editor |
+| [principles](guides/principles.md) | Always |
+| **Input** | |
+| [gamepad](guides/input/gamepad.md) | Anything focusable or navigable, any new screen or popup, anything that hides or swaps content |
+| [touch](guides/input/touch.md) | Taps, long press, drag, swipe |
+| **Style** | |
+| [copy](guides/style/copy.md) | Adding or changing any text |
+| [color-and-shape](guides/style/color-and-shape.md) | Colors, surfaces, shapes, selected and disabled states |
+| [layout](guides/style/layout.md) | Spacing, sizing, alignment, grids, hit areas |
+| [icons](guides/style/icons.md) | Adding or choosing icons |
+| [motion](guides/style/motion.md) | Any animation or transition |
+| **Components** | |
+| [controls](guides/components/controls.md) | Buttons, switches, choices, sliders, steppers |
+| [text-fields](guides/components/text-fields.md) | Any typing |
+| [popups](guides/components/popups.md) | Popups, pickers, confirmations |
+| [settings](guides/components/settings.md) | Adding, moving or grouping a setting |
+| **Widgets** | |
+| [widgets](guides/widgets/widgets.md) | Adding a widget type, changing how one looks, edit mode |
+| [live-state](guides/widgets/live-state.md) | Widgets that show or change something outside the deck |
+| [integrations](guides/widgets/integrations.md) | Adding an integration or its setup |
+| **Desktop** | |
+| [desktop](guides/desktop.md) | Desktop-only screens, the tray, the editor |

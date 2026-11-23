@@ -845,7 +845,7 @@ private fun IntegrationsSection(vm: MainViewModel) {
         ActionRow(
             Res.drawable.ic_add,
             "Add desktop",
-            description = if (link.pcs.isEmpty()) "Pair a computer running Deck" else null,
+            description = if (link.pcs.isEmpty()) "Pair a desktop running Deck" else null,
         ) { vm.panel = Panel.AddDesktop }
     }
 
@@ -959,7 +959,7 @@ fun AddDesktopPanel(vm: MainViewModel) {
                             SettingRow(
                                 "Searching",
                                 icon = Res.drawable.ic_search,
-                                description = "Open Deck on your computer (same Wi-Fi or USB)",
+                                description = "Open Deck on your desktop (same Wi-Fi or USB)",
                             ) {
                                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                             }
@@ -1042,7 +1042,7 @@ fun AddDesktopPanel(vm: MainViewModel) {
                         p?.code == null -> {
                             CircularProgressIndicator(Modifier.size(40.dp))
                             Text("Connecting to ${p?.pcName ?: st.target.name}", style = MaterialTheme.typography.titleLarge)
-                            Text("Make sure Deck is running on the computer", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            Text("Make sure Deck is running on the desktop", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.height(4.dp))
                             TextButton(
                                 { link.cancelPairing(); step = DesktopWizardStep.Find },
@@ -1064,7 +1064,7 @@ fun AddDesktopPanel(vm: MainViewModel) {
                                     color = c.onPrimaryContainer,
                                 )
                             }
-                            Text("Accept the pairing request in Deck on your computer", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            Text("Accept the pairing request in Deck on your desktop", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.height(4.dp))
                             TextButton(
                                 { link.cancelPairing(); step = DesktopWizardStep.Find },

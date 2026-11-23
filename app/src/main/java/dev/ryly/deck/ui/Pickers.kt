@@ -331,8 +331,8 @@ fun AiLimitPickerPanel(vm: MainViewModel, w: Widget) {
     }
     val grouped = results.groupBy { it.account.provider }
     val problem = when {
-        conn == null -> "Computer isn't paired"
-        ai == null || (!ai.configured && all.isEmpty()) -> ai?.error ?: "AI usage isn't set up on this computer"
+        conn == null -> "Desktop isn't paired"
+        ai == null || (!ai.configured && all.isEmpty()) -> ai?.error ?: "AI usage isn't set up on this desktop"
         all.isEmpty() -> ai.error ?: "No limits reported"
         else -> null
     }

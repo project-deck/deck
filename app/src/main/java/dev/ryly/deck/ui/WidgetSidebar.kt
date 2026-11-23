@@ -360,8 +360,8 @@ private fun RemoteFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
     val pcs = vm.link.pcs
     val conn = vm.link.pc(w.src)
     if (pcs.size > 1 || conn == null) {
-        Field("Computer") {
-            if (pcs.isEmpty()) Text("Pair a computer in Settings", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Field("Desktop") {
+            if (pcs.isEmpty()) Text("Pair a desktop in Settings", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Choice(pcs.map { it.pc.id to it.pc.name }, w.src.orEmpty()) { set(w.withOpt("src", it)) }
         }
     }
@@ -424,7 +424,7 @@ private fun AiFields(vm: MainViewModel, ai: dev.ryly.deck.protocol.AiState?, w: 
         ) { Ico(aiProviderIcon(w.opt("ai")), tint = c.onSurface) }
     }
     if (ai != null && !ai.configured) {
-        Text(ai.error ?: "AI usage isn't set up on this computer", color = c.onSurfaceVariant)
+        Text(ai.error ?: "AI usage isn't set up on this desktop", color = c.onSurfaceVariant)
     }
 }
 
