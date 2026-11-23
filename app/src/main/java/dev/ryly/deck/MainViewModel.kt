@@ -70,6 +70,8 @@ sealed interface Panel {
     data class DeletePhotos(val ids: List<Long>) : Panel
     /** Settings -> Screenshot albums: which albums Gallery shows. */
     data object GalleryAlbums : Panel
+    /** Settings -> Quick bar buttons: which buttons the Quick bar shows. */
+    data object QuickButtons : Panel
     data class AppOptions(val app: AppEntry) : Panel
     data class HideApp(val app: AppEntry) : Panel
     data class EditApp(val app: AppEntry) : Panel
@@ -130,6 +132,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var panel by mutableStateOf<Panel?>(null)
     var settingsOpen by mutableStateOf(false)
     var hiddenAppsOpen by mutableStateOf(false)
+    /** Which list the hidden apps picker edits: Recents only (true) or everywhere (false). */
+    var hiddenAppsRecents by mutableStateOf(false)
     val photos = PhotoRepository(app)
     var galleryOpen by mutableStateOf(false)
     /** Every non-camera image, hidden albums included; refreshed each time Gallery opens. */
@@ -151,6 +155,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Bumped whenever the launcher should scroll back to its first tile. */
     var resetTick by mutableStateOf(0); private set
+
+    /** Whether anything on Home has focus; the launcher keeps this current. */
+    var homeHasFocus = false
+    /** Bumped to put focus on the first recent app right away. */
+    /** Home has focused its first app once since Deck started (see LauncherScreen). */
+    var startFocused = false
+    var focusFirstTick by mutableStateOf(0); private set
+    fun focusFirstRecent() { focusFirstTick++ }
     /** Bumped when MainActivity handles a gamepad shortcut directly, so Compose leaves touch mode. */
     var gamepadTick by mutableStateOf(0); private set
     fun onGamepadKey() { gamepadTick++ }
@@ -306,6 +318,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         resetTick++
     }
 
+    /** Pulls down Android's Quick Settings. Uses the hidden StatusBarManager API, with root as a fallback. */
+    fun openQuickSettings() {
+        val ok = runCatching {
+            val sb = getApplication<Application>().getSystemService("statusbar")
+            sb!!.javaClass.getMethod("expandSettingsPanel").invoke(sb)
+        }.isSuccess
+        if (!ok) viewModelScope.launch { dev.ryly.deck.sys.Root.run("cmd statusbar expand-settings") }
+    }
+
     fun openDeck() {
         allApps = false
         switcherOpen = false
@@ -317,13 +338,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.DECK
     }
 
-    fun openSwitcher() {
+    fun openSwitcher() = loadSwitcher(open = true)
+
+    /** Drops a load started by a Home swipe that didn't open the switcher. */
+    fun cancelSwitcher() { if (!switcherOpen) switcherJob?.cancel() }
+
+    /** Loads the switcher's apps; a Home swipe starts this before the switcher opens. */
+    fun loadSwitcher(open: Boolean = false) {
+        if (open && switcherJob?.isActive == true) { switcherOpen = true; return }
         switcherJob?.cancel()
         switcherJob = viewModelScope.launch {
             val ctx = getApplication<Application>()
             val list = SwitcherRepository.load(ctx)
             switcherItems = list
-            switcherOpen = true
+            if (open) switcherOpen = true
             for (app in list) {
                 val tid = app.taskId ?: continue
                 val bmp = SwitcherRepository.loadPreview(tid) ?: continue
@@ -426,6 +454,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleHidden(a: AppEntry) = if (a.prefKey in appPrefs.hideAll || a.prefKey in appPrefs.hideRecent) unhide(a) else hideEverywhere(a)
 
     fun unhideAll() = commitApps(appPrefs.copy(hideRecent = emptySet(), hideAll = emptySet()))
+
+    /** Hidden apps picker: toggles one list only, [recents] or everywhere. */
+    fun toggleHiddenIn(a: AppEntry, recents: Boolean) = commitApps(
+        if (recents) appPrefs.copy(hideRecent = appPrefs.hideRecent.let { if (a.prefKey in it) it - a.prefKey else it + a.prefKey })
+        else appPrefs.copy(hideAll = appPrefs.hideAll.let { if (a.prefKey in it) it - a.prefKey else it + a.prefKey }),
+    )
+    fun unhideAllIn(recents: Boolean) =
+        commitApps(if (recents) appPrefs.copy(hideRecent = emptySet()) else appPrefs.copy(hideAll = emptySet()))
 
     // --- settings -----------------------------------------------------------
 
@@ -718,6 +754,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTapSounds(on: Boolean) = updateSettings(settings.copy(tapSounds = on))
+
+    fun setShowResourceUsage(on: Boolean) = updateSettings(settings.copy(showResourceUsage = on))
 
     fun setGrid(cols: Int, rows: Int) {
         if (cols == layout.cols && rows == layout.rows) return

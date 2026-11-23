@@ -8,6 +8,11 @@ enum class ClockFormat { AUTO, H12, H24 }
 enum class AppSort { RECENT, MOST_USED, LEAST_USED, NAME, NEWEST }
 enum class AppFilter { ALL, INSTALLED, SYSTEM, HIDDEN }
 enum class ScreenOffMethod { BLANK, LOCK }
+enum class SwipeUp { NONE, DECK, SWITCHER }
+enum class SwipeDown { NONE, NOTIFICATIONS, QUICK_SETTINGS }
+
+/** Quick bar buttons that can be hidden. Settings and Power always show. */
+enum class QuickButton { DECK, SWITCHER, GALLERY, FILES, WIFI, BLUETOOTH, BRIGHTNESS, VOLUME }
 
 val UI_SCALES = listOf(0.8f, 0.9f, 1f, 1.1f, 1.25f)
 
@@ -19,6 +24,11 @@ data class Settings(
     val home: Look = Look(),
     val recentCount: Int = 12,
     val colorfulButtons: Boolean = true,
+    val hiddenQuickButtons: Set<QuickButton> = emptySet(),
+    /** What swiping up on Home opens. */
+    val swipeUp: SwipeUp = SwipeUp.DECK,
+    /** What swiping down on Home opens. */
+    val swipeDown: SwipeDown = SwipeDown.NOTIFICATIONS,
     val clock: ClockFormat = ClockFormat.AUTO,
     val batteryPercent: Boolean = true,
     val sort: AppSort = AppSort.RECENT,
@@ -47,6 +57,9 @@ data class Settings(
     val pixelShift: Boolean = true,
     /** The deck's own tap sounds; off is handy while streaming the screen with audio. */
     val tapSounds: Boolean = true,
+    // About
+    /** Debug overlay with Deck's own CPU, memory and frame stats. */
+    val showResourceUsage: Boolean = false,
 )
 
 class SettingsStore(context: Context) {
@@ -76,6 +89,11 @@ class SettingsStore(context: Context) {
             home = o.optJSONObject("home")?.let { lookFromJson(it) } ?: legacy("launcherTheme"),
             recentCount = o.optInt("recentCount", d.recentCount),
             colorfulButtons = o.optBoolean("colorfulButtons", d.colorfulButtons),
+            hiddenQuickButtons = o.optJSONArray("hiddenQuickButtons")?.let { a ->
+                (0 until a.length()).mapNotNull { i -> QuickButton.entries.firstOrNull { it.name == a.optString(i) } }.toSet()
+            } ?: d.hiddenQuickButtons,
+            swipeUp = e("swipeUp", d.swipeUp, SwipeUp.entries.toTypedArray()),
+            swipeDown = e("swipeDown", d.swipeDown, SwipeDown.entries.toTypedArray()),
             clock = e("clock", d.clock, ClockFormat.entries.toTypedArray()),
             batteryPercent = o.optBoolean("batteryPercent", d.batteryPercent),
             sort = e("sort", d.sort, AppSort.entries.toTypedArray()),
@@ -97,6 +115,7 @@ class SettingsStore(context: Context) {
             sleepAfterMin = o.optInt("sleepAfterMin", d.sleepAfterMin),
             pixelShift = o.optBoolean("pixelShift", d.pixelShift),
             tapSounds = o.optBoolean("tapSounds", d.tapSounds),
+            showResourceUsage = o.optBoolean("showResourceUsage", d.showResourceUsage),
         )
     }
 
@@ -113,6 +132,8 @@ class SettingsStore(context: Context) {
             .put("uiScale", s.uiScale.toDouble()).put("roundedText", s.roundedText)
             .put("home", s.home.toJson())
             .put("recentCount", s.recentCount).put("colorfulButtons", s.colorfulButtons)
+            .put("hiddenQuickButtons", org.json.JSONArray(s.hiddenQuickButtons.map { it.name }))
+            .put("swipeUp", s.swipeUp.name).put("swipeDown", s.swipeDown.name)
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
             .put("closeAllBackground", s.closeAllBackground)
@@ -127,6 +148,7 @@ class SettingsStore(context: Context) {
             .put("screenOffMethod", s.screenOffMethod.name).put("sleepAfterMin", s.sleepAfterMin)
             .put("pixelShift", s.pixelShift)
             .put("tapSounds", s.tapSounds)
+            .put("showResourceUsage", s.showResourceUsage)
         prefs.edit { putString("v1", o.toString()) }
     }
 }

@@ -6,15 +6,19 @@ import dev.ryly.deck.ui.common.*
 
 import android.app.ActivityManager
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import kotlin.math.abs
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -102,7 +106,11 @@ import kotlin.math.roundToInt
 private const val SEPARATOR_KEY = "__bg_separator__"
 
 @Composable
-fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
+/**
+ * [progress] (0 hidden, 1 open) is owned by App so the Home swipe-up can drive it 1:1.
+ * Swiping down anywhere outside a card's own upward drag closes it 1:1; [onRelease] finishes the drag.
+ */
+fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVector1D>, onRelease: (velocity: Float) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -200,7 +208,39 @@ fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
     val currentAppsKb = items.sumOf { it.rssKb }
     val freeRamKb = (memSnapshot.second + (initialAppsKb - currentAppsKb).coerceAtLeast(0L)).coerceAtMost(totalRamKb)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(Unit) {
+                // Runs before the children (Initial pass) but only claims drags that start downward,
+                // so the row still scrolls sideways and cards still swipe up to close.
+                val travel = size.height * 0.5f
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var total = Offset.Zero
+                    var claimed = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val d = change.positionChange()
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        if (!claimed) {
+                            total += d
+                            if (total.getDistance() < viewConfiguration.touchSlop) continue
+                            if (total.y <= 0f || abs(total.y) < abs(total.x)) return@awaitEachGesture
+                            claimed = true
+                        }
+                        change.consume()
+                        scope.launch { progress.snapTo((progress.value - d.y / travel).coerceIn(0f, 1f)) }
+                    }
+                    if (claimed) onRelease(-tracker.calculateVelocity().y / travel)
+                }
+            },
+    ) {
         val side = maxWidth * 0.06f
         val cardWidth = (maxWidth * 0.34f).coerceIn(320.dp, 460.dp)
         val ramBarWidth = (maxWidth * 0.48f).coerceIn(240.dp, 480.dp)
@@ -230,14 +270,11 @@ fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
         )
 
         // Full-screen horizontal list layered above the header; slides in/out with fade simultaneously with the background.
-        with(visibility) {
+        run {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .animateEnterExit(
-                        enter = slideInVertically(motion.fastEffectsSpec()) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
-                        exit = slideOutVertically(motion.fastEffectsSpec()) { it / 2 } + fadeOut(motion.fastEffectsSpec()),
-                    ),
+                    .graphicsLayer { translationY = (1f - progress.value) * size.height / 2f },
                 contentAlignment = Alignment.Center,
             ) {
                 if (ordered.isEmpty()) {

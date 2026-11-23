@@ -100,6 +100,9 @@ import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.data.Look
+import dev.ryly.deck.data.QuickButton
+import dev.ryly.deck.data.SwipeDown
+import dev.ryly.deck.data.SwipeUp
 import dev.ryly.deck.data.PALETTE_STYLES
 import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
@@ -277,10 +280,10 @@ fun SettingsScreen(vm: MainViewModel) {
                         ) {
                             when (sec) {
                                 SettingsSection.APPEARANCE -> AppearanceSection(vm)
-                                SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { vm.hiddenAppsOpen = true })
+                                SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { recents -> vm.hiddenAppsRecents = recents; vm.hiddenAppsOpen = true })
                                 SettingsSection.DECK -> DeckSection(vm)
                                 SettingsSection.INTEGRATIONS -> IntegrationsSection(vm)
-                                SettingsSection.ABOUT -> AboutSection()
+                                SettingsSection.ABOUT -> AboutSection(vm)
                             }
                         }
                     }
@@ -303,14 +306,15 @@ fun SettingsScreen(vm: MainViewModel) {
 
 @Composable
 private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
-    val hiddenPkgs = vm.appPrefs.hideAll + vm.appPrefs.hideRecent
+    val recents = vm.hiddenAppsRecents
+    val hiddenPkgs = if (recents) vm.appPrefs.hideRecent else vm.appPrefs.hideAll
     val c = MaterialTheme.colorScheme
     AppBrowserScreen(
         vm = vm,
         includeHidden = true,
         twoTapTouch = false,
         isDim = { it.prefKey in hiddenPkgs },
-        onAppClick = { vm.toggleHidden(it) },
+        onAppClick = { vm.toggleHiddenIn(it, recents) },
         onBack = onBack,
         badge = { app ->
             if (app.prefKey in hiddenPkgs) {
@@ -345,7 +349,7 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
                                 else -> false
                             }
                         }
-                        .clickable(interaction, ripple()) { vm.unhideAll() }
+                        .clickable(interaction, ripple()) { vm.unhideAllIn(recents) }
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -641,7 +645,7 @@ private fun StepperRow(title: String, value: Int, min: Int, max: Int, onChange: 
 
 @Composable
 private fun ActionRow(
-    icon: DrawableResource,
+    icon: DrawableResource?,
     title: String,
     description: String? = null,
     detail: String? = null,
@@ -741,27 +745,64 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
     }
 }
 
+/** Quick bar buttons in bar order; Settings and Power always show. */
+internal val QUICK_BUTTONS = listOf(
+    QuickButton.DECK to "Deck mode",
+    QuickButton.SWITCHER to "App switcher",
+    QuickButton.GALLERY to "Gallery",
+    QuickButton.FILES to "Files",
+    QuickButton.WIFI to "Wi-Fi",
+    QuickButton.BLUETOOTH to "Bluetooth",
+    QuickButton.BRIGHTNESS to "Brightness",
+    QuickButton.VOLUME to "Volume",
+)
+
 @Composable
-private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
+private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) -> Unit) {
     val s = vm.settings
     val context = LocalContext.current
-    val hidden = (vm.appPrefs.hideAll + vm.appPrefs.hideRecent).size
     Group("Home") {
         ChoiceRow("Recent apps", listOf(8, 12, 16, 24).map { it to "$it" }, s.recentCount) {
             vm.updateSettings(s.copy(recentCount = it))
         }
+        fun count(n: Int) = if (n > 0) "$n hidden" else "None"
         ActionRow(
-            Res.drawable.ic_visibility_off,
-            "Hidden apps",
-            description = "Choose which apps are hidden from Home and All apps.",
-            detail = if (hidden > 0) "$hidden hidden" else "None",
-            onClick = onOpenHiddenApps,
+            null,
+            "Hidden from Recents",
+            description = "Choose which apps never show in Recents. They stay in All apps.",
+            detail = count(vm.appPrefs.hideRecent.size),
+            onClick = { onOpenHiddenApps(true) },
         )
+        ActionRow(
+            null,
+            "Hidden everywhere",
+            description = "Choose which apps are hidden from both Recents and All apps.",
+            detail = count(vm.appPrefs.hideAll.size),
+            onClick = { onOpenHiddenApps(false) },
+        )
+        ChoiceRow("Swipe up", listOf(SwipeUp.NONE to "None", SwipeUp.DECK to "Deck mode", SwipeUp.SWITCHER to "App switcher"), s.swipeUp) {
+            vm.updateSettings(s.copy(swipeUp = it))
+        }
+        ChoiceRow(
+            "Swipe down",
+            listOf(SwipeDown.NONE to "None", SwipeDown.NOTIFICATIONS to "Notifications", SwipeDown.QUICK_SETTINGS to "Quick Settings"),
+            s.swipeDown,
+        ) { vm.updateSettings(s.copy(swipeDown = it)) }
+    }
+    Group("Quick bar") {
         SwitchRow("Colorful Quick bar", s.colorfulButtons) { vm.updateSettings(s.copy(colorfulButtons = it)) }
+        // Counts only the buttons that can be hidden; Settings and Power always show.
+        val total = QUICK_BUTTONS.size
+        ActionRow(
+            null,
+            "Buttons",
+            description = "Choose which buttons the Quick bar shows. Settings and Power always show.",
+            detail = "${total - s.hiddenQuickButtons.size}/$total",
+        ) { vm.panel = Panel.QuickButtons }
     }
     Group("Gallery") {
         ActionRow(
-            Res.drawable.ic_g_image,
+            null,
             "Screenshot albums",
             description = "Choose which albums Gallery shows. Camera photos are never shown.",
             detail = s.galleryAlbums?.size?.let { if (it > 0) "$it shown" else "None" } ?: "Default",
@@ -1214,12 +1255,15 @@ internal fun WizardSteps(labels: List<String>, active: Int) {
 
 
 @Composable
-private fun AboutSection() {
+private fun AboutSection(vm: MainViewModel) {
     val context = LocalContext.current
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
     Group("Deck") {
-        ActionRow(Res.drawable.ic_info, "Version", detail = version) {}
+        ActionRow(null, "Version", detail = version) {}
+    }
+    Group("Debug") {
+        SwitchRow("Show resource usage", vm.settings.showResourceUsage) { vm.setShowResourceUsage(it) }
     }
 }

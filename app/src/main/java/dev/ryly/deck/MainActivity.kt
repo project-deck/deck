@@ -295,6 +295,12 @@ class MainActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && event.keyCode in CONFIRM_KEYS) return true
 
         val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        // Nothing focused on Home (startup, or touch left none): the first d-pad press focuses
+        // the first recent app instead of whatever Android would pick.
+        if (event.keyCode in DPAD_KEYS && vm.onPlainHome && !vm.homeHasFocus && vm.recents.isNotEmpty()) {
+            if (down) { vm.onGamepadKey(); vm.focusFirstRecent(); swallowKey = event.keyCode }
+            return true
+        }
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_DPAD_CENTER))
             KeyEvent.KEYCODE_BUTTON_B -> {
@@ -386,6 +392,10 @@ class MainActivity : ComponentActivity() {
         fun overrideAnimatorDurationScale() {
             runCatching { setDurationScale?.invoke(null, 1f) }
         }
+
+        val DPAD_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        )
 
         val CONFIRM_KEYS = setOf(
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,

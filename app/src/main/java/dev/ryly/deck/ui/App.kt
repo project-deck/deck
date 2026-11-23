@@ -33,11 +33,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import dev.ryly.deck.Idle
+import dev.ryly.deck.data.SwipeDown
+import dev.ryly.deck.data.SwipeUp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Screen
 
@@ -68,6 +73,9 @@ fun App(vm: MainViewModel) = ScaledDensity(vm.settings.uiScale) {
 private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.0005f)
 
 /** Ease for the cross-fade, so neither screen lingers half-transparent. */
+/** Which gesture a Home swipe turned into. */
+private enum class Swipe { NONE, IGNORED, NOTIFICATIONS, QUICK_SETTINGS, SWITCHER, DECK }
+
 private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
 
 @Composable
@@ -121,43 +129,109 @@ private fun AppContent(vm: MainViewModel) {
     }
     val showHome by remember { derivedStateOf { progress.value < 1f } }
     val showDeck by remember { derivedStateOf { progress.value > 0f } }
-    // Swiping up on Home pulls the deck up 1:1. There's no swipe back down.
+    // App switcher: 0 hidden, 1 open. Swiping up on Home can pull it in 1:1.
+    val sw = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
+    val swFling = remember { FloatArray(1) }
+    LaunchedEffect(vm.switcherOpen) {
+        val v = swFling[0]
+        swFling[0] = 0f
+        sw.animateTo(if (vm.switcherOpen) 1f else 0f, SCREEN_SPRING, initialVelocity = v)
+    }
+    /** Finishes a drag of the switcher; [v] is progress per second (positive = opening). */
+    fun releaseSwitcher(v: Float) {
+        val target = if (v > 1.2f) true else if (v < -1.2f) false else sw.value > 0.6f
+        swFling[0] = v
+        if (target == vm.switcherOpen) {
+            swFling[0] = 0f
+            scope.launch { sw.animateTo(if (target) 1f else 0f, SCREEN_SPRING, initialVelocity = v) }
+        } else vm.switcherOpen = target
+    }
+
+    // Home swipes, per the Swipe up and Swipe down settings. Up pulls the deck or the App switcher in 1:1;
+    // down pulls the Notifications panel in 1:1, or opens Android's Quick Settings. There's no swipe back.
     val swipe = vm.screen == Screen.LAUNCHER && !overlay
+    val up = s.swipeUp
+    val down = s.swipeDown
 
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(swipe) {
+            .pointerInput(swipe, up, down) {
                 if (!swipe) return@pointerInput
                 val tracker = VelocityTracker()
                 val h = size.height.toFloat()
-                // Direction is locked by the first movement: down = notifications, up = deck.
-                var mode = 0
+                val swH = h * 0.6f
+                // Locked by the first movement.
+                var mode = Swipe.NONE
+                // Quick Settings: how far down the finger has gone, and whether the shade was pulled yet.
+                var pulled = 0f
+                var fired = false
                 detectVerticalDragGestures(
-                    onDragStart = { tracker.resetTracking(); mode = 0 },
+                    onDragStart = { tracker.resetTracking(); mode = Swipe.NONE; pulled = 0f; fired = false },
                     onDragEnd = {
-                        if (mode > 0) { releaseNotif(tracker.calculateVelocity().y / (h * 0.6f)); return@detectVerticalDragGestures }
-                        val v = -tracker.calculateVelocity().y / h
-                        if (progress.value > 0.35f || (v > 1.2f && progress.value > 0.02f)) {
-                            fling[0] = v.coerceAtLeast(0f)
-                            vm.openDeck()
-                        } else {
-                            scope.launch { progress.animateTo(0f, SCREEN_SPRING, initialVelocity = v.coerceAtMost(0f)) }
+                        val vy = tracker.calculateVelocity().y
+                        when (mode) {
+                            Swipe.NOTIFICATIONS -> releaseNotif(vy / (h * 0.6f))
+                            Swipe.QUICK_SETTINGS -> if (!fired && vy / h > 1.2f) vm.openQuickSettings()
+                            Swipe.SWITCHER -> {
+                                val v = -vy / swH
+                                if (sw.value > 0.35f || (v > 1.2f && sw.value > 0.02f)) {
+                                    swFling[0] = v.coerceAtLeast(0f)
+                                    vm.openSwitcher()
+                                } else {
+                                    vm.cancelSwitcher()
+                                    scope.launch { sw.animateTo(0f, SCREEN_SPRING, initialVelocity = v.coerceAtMost(0f)) }
+                                }
+                            }
+                            Swipe.DECK -> {
+                                val v = -vy / h
+                                if (progress.value > 0.35f || (v > 1.2f && progress.value > 0.02f)) {
+                                    fling[0] = v.coerceAtLeast(0f)
+                                    vm.openDeck()
+                                } else {
+                                    scope.launch { progress.animateTo(0f, SCREEN_SPRING, initialVelocity = v.coerceAtMost(0f)) }
+                                }
+                            }
+                            Swipe.NONE, Swipe.IGNORED -> {}
                         }
                     },
                     onDragCancel = {
-                        if (mode > 0) releaseNotif(0f) else scope.launch { progress.animateTo(0f, SCREEN_SPRING) }
+                        when (mode) {
+                            Swipe.NOTIFICATIONS -> releaseNotif(0f)
+                            Swipe.SWITCHER -> { vm.cancelSwitcher(); scope.launch { sw.animateTo(0f, SCREEN_SPRING) } }
+                            Swipe.DECK -> scope.launch { progress.animateTo(0f, SCREEN_SPRING) }
+                            else -> {}
+                        }
                     },
                 ) { change, dy ->
                     tracker.addPosition(change.uptimeMillis, change.position)
                     change.consume()
-                    if (mode == 0) mode = if (dy > 0 && progress.value == 0f) 1 else -1
-                    if (mode > 0) {
-                        scope.launch { notif.snapTo((notif.value + dy / (h * 0.6f)).coerceIn(0f, 1f)) }
-                        return@detectVerticalDragGestures
+                    if (mode == Swipe.NONE) {
+                        mode = when {
+                            dy > 0 && progress.value == 0f -> when (down) {
+                                SwipeDown.NOTIFICATIONS -> Swipe.NOTIFICATIONS
+                                SwipeDown.QUICK_SETTINGS -> Swipe.QUICK_SETTINGS
+                                SwipeDown.NONE -> Swipe.IGNORED
+                            }
+                            else -> when (up) {
+                                SwipeUp.SWITCHER -> Swipe.SWITCHER.also { vm.loadSwitcher() }
+                                SwipeUp.DECK -> Swipe.DECK
+                                SwipeUp.NONE -> Swipe.IGNORED
+                            }
+                        }
                     }
-                    scope.launch { progress.snapTo((progress.value - dy / h).coerceIn(0f, 1f)) }
+                    when (mode) {
+                        Swipe.NOTIFICATIONS -> scope.launch { notif.snapTo((notif.value + dy / (h * 0.6f)).coerceIn(0f, 1f)) }
+                        Swipe.QUICK_SETTINGS -> {
+                            // Android's shade can't follow the finger, so it opens once the swipe is clearly meant.
+                            pulled += dy
+                            if (!fired && pulled > h * 0.12f) { fired = true; vm.openQuickSettings() }
+                        }
+                        Swipe.SWITCHER -> scope.launch { sw.snapTo((sw.value - dy / swH).coerceIn(0f, 1f)) }
+                        Swipe.DECK -> scope.launch { progress.snapTo((progress.value - dy / h).coerceIn(0f, 1f)) }
+                        else -> {}
+                    }
                 }
             },
     ) {
@@ -207,13 +281,12 @@ private fun AppContent(vm: MainViewModel) {
                     FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { GalleryScreen(vm) }
                 }
 
-                AnimatedVisibility(
-                    vm.switcherOpen,
-                    enter = fadeIn(motion.fastEffectsSpec()),
-                    exit = fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    FocusLayer(blocked = !vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
-                        SwitcherScreen(vm, this@AnimatedVisibility)
+                if (sw.value > 0f || vm.switcherOpen) {
+                    FocusLayer(
+                        blocked = !vm.switcherOpen || vm.settingsOpen || panelOpen,
+                        Modifier.fillMaxSize().graphicsLayer { alpha = smooth(sw.value) },
+                    ) {
+                        SwitcherScreen(vm, sw, ::releaseSwitcher)
                     }
                 }
 
@@ -233,6 +306,13 @@ private fun AppContent(vm: MainViewModel) {
 
                 Panels(vm)
                 ChoicePopupHost()
+            }
+        }
+
+        // Settings → About → Show resource usage. Not focusable and ignores touches.
+        if (s.showResourceUsage) {
+            Themed(vm.screen == Screen.DECK) {
+                ResourceOverlay(Modifier.align(Alignment.BottomStart).padding(12.dp))
             }
         }
 

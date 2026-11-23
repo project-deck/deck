@@ -138,6 +138,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
             }
             Panel.Power -> PowerPanel(vm)
             Panel.GalleryAlbums -> GalleryAlbumsPanel(vm)
+            Panel.QuickButtons -> QuickButtonsPanel(vm)
             is Panel.DeletePhotos -> DeletePhotosPanel(vm, p.ids)
             is Panel.AppOptions -> AppOptionsPanel(vm, p)
             is Panel.HideApp -> HideAppPanel(vm, p)
@@ -652,6 +653,27 @@ private fun parkedIcon(w: Widget): DrawableResource = w.glyph ?: defaultGlyph(w)
 
 /** Add widget's Home Assistant source key (desktops use their ids). */
 private const val HA_SOURCE = "ha"
+
+/** Settings -> Quick bar -> Buttons: one switch per button that can be hidden. */
+@Composable
+private fun QuickButtonsPanel(vm: MainViewModel) {
+    Column(Modifier.width(560.dp)) {
+        Text("Quick bar buttons", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
+        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            QUICK_BUTTONS.forEachIndexed { i, (q, label) ->
+                val s = vm.settings
+                val shown = q !in s.hiddenQuickButtons
+                SettingRow(
+                    label,
+                    modifier = if (i == 0) Modifier.focusRequester(autoFocus()) else Modifier,
+                    onClick = {
+                        vm.updateSettings(s.copy(hiddenQuickButtons = if (shown) s.hiddenQuickButtons + q else s.hiddenQuickButtons - q))
+                    },
+                ) { Switch(shown, null) }
+            }
+        }
+    }
+}
 
 /** Settings -> Screenshot albums: one switch per album Gallery can show. */
 @Composable

@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
@@ -97,6 +98,7 @@ import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
+import dev.ryly.deck.data.QuickButton
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.sys.NetType
 import kotlinx.coroutines.delay
@@ -123,7 +125,8 @@ fun LauncherScreen(vm: MainViewModel) {
     var buttonLabel by remember { mutableStateOf<String?>(null) }
     var buttonX by remember { mutableFloatStateOf(0f) }
     var touchedKey by remember { mutableStateOf<String?>(null) }
-    val inputMode = LocalInputModeManager.current.inputMode
+    val inputModes = LocalInputModeManager.current
+    val inputMode = inputModes.inputMode
     LaunchedEffect(inputMode, vm.allApps, vm.settingsOpen, vm.panel) {
         if (inputMode != InputMode.Touch || vm.allApps || vm.settingsOpen || vm.panel != null) touchedKey = null
     }
@@ -138,13 +141,29 @@ fun LauncherScreen(vm: MainViewModel) {
         listState.scrollToItem(0)
         // Land after FocusLayer's own restore (80 ms) when an overlay just closed.
         delay(120)
-        if (recents.isNotEmpty()) runCatching { firstTile.requestFocus() }
+        if (recents.isEmpty()) return@LaunchedEffect
+        // Android starts the window in touch mode, where tiles can't take focus. Leave it once,
+        // on start, so the first recent app shows as focused.
+        if (!vm.startFocused) { vm.startFocused = true; inputModes.requestInputMode(InputMode.Keyboard) }
+        runCatching { firstTile.requestFocus() }
+    }
+    // A d-pad press with nothing focused (MainActivity) lands on the first recent app.
+    val layer = LocalFocusLayer.current
+    LaunchedEffect(layer?.hasFocus) { vm.homeHasFocus = layer?.hasFocus == true }
+    LaunchedEffect(vm.focusFirstTick) {
+        if (vm.focusFirstTick == 0 || recents.isEmpty()) return@LaunchedEffect
+        listState.scrollToItem(0)
+        runCatching { firstTile.requestFocus() }
     }
 
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            // Focus entering Home with nothing to restore goes to the first recent app, not to
+            // whatever comes first in the tree (the notifications icon in the status bar).
+            .focusRestorer(firstTile)
+            .focusGroup()
             .pointerInput(Unit) { detectTapGestures { touchedKey = null } },
     ) {
         val h = maxHeight
@@ -415,14 +434,28 @@ private fun SystemDock(
         val volume by vm.device.volume.collectAsState()
         val brightness by vm.device.brightness.collectAsState()
 
-        Box(Modifier.focusProperties { left = FocusRequester.Cancel }) {
+        val hidden = vm.settings.hiddenQuickButtons
+        fun shown(q: QuickButton) = q !in hidden
+        // The first button left can't move focus further left.
+        val first = QuickButton.entries.firstOrNull(::shown)
+        @Composable
+        fun Edge(q: QuickButton, content: @Composable () -> Unit) =
+            if (q == first) Box(Modifier.focusProperties { left = FocusRequester.Cancel }) { content() } else content()
+
+        if (shown(QuickButton.DECK)) Edge(QuickButton.DECK) {
             B(Res.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
         }
-        B(Res.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
-        B(Res.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
-        B(Res.drawable.ic_g_image, "Gallery", Hue.PINK) { vm.openGallery() }
+        if (shown(QuickButton.SWITCHER)) Edge(QuickButton.SWITCHER) {
+            B(Res.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
+        }
+        if (shown(QuickButton.GALLERY)) Edge(QuickButton.GALLERY) {
+            B(Res.drawable.ic_g_image, "Gallery", Hue.GREEN) { vm.openGallery() }
+        }
+        if (shown(QuickButton.FILES)) Edge(QuickButton.FILES) {
+            B(Res.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
+        }
         // Wi-Fi, Bluetooth and Volume show live status; long-press toggles the radios.
-        when {
+        if (shown(QuickButton.WIFI)) Edge(QuickButton.WIFI) { when {
             net.type == NetType.ETHERNET -> B(
                 Res.drawable.ic_lan,
                 "Ethernet",
@@ -446,8 +479,8 @@ private fun SystemDock(
                 Hue.CYAN,
                 dim = true,
                 onLong = { scope.launch { vm.device.setWifi(!wifiOn) } }) { start(AppRepository.WIFI) }
-        }
-        B(
+        } }
+        if (shown(QuickButton.BLUETOOTH)) Edge(QuickButton.BLUETOOTH) { B(
             when {
                 !btOn -> Res.drawable.ic_bluetooth_disabled; btConnected -> Res.drawable.ic_bluetooth_connected; else -> Res.drawable.ic_bluetooth
             },
@@ -458,17 +491,20 @@ private fun SystemDock(
             },
             Hue.BLUE, dim = !btOn,
             onLong = { scope.launch { vm.device.setBluetooth(!btOn) } },
-        ) { start(AppRepository.BLUETOOTH) }
-        B(Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) { vm.panel = Panel.Brightness }
-        B(
+        ) { start(AppRepository.BLUETOOTH) } }
+        if (shown(QuickButton.BRIGHTNESS)) Edge(QuickButton.BRIGHTNESS) {
+            B(Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) { vm.panel = Panel.Brightness }
+        }
+        if (shown(QuickButton.VOLUME)) Edge(QuickButton.VOLUME) { B(
             when {
                 volume <= 0f -> Res.drawable.ic_volume_off; volume < 0.5f -> Res.drawable.ic_g_volume_down; else -> Res.drawable.ic_volume_up
             },
-            "Volume ${(volume * 100).roundToInt()}%", Hue.GREEN, dim = volume <= 0f,
-        ) { vm.panel = Panel.Volume }
-        B(Res.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
+            "Volume ${(volume * 100).roundToInt()}%", Hue.PINK, dim = volume <= 0f,
+        ) { vm.panel = Panel.Volume } }
+        // Settings and Power always show. Long-press Settings opens Android's settings.
+        Box(if (first == null) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier) { B(Res.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
             vm.openSettings(SettingsSection.APPEARANCE)
-        }
+        } }
         B(Res.drawable.ic_power_settings_new, "Power", null) { vm.panel = Panel.Power }
     }
 }

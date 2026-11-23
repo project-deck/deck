@@ -136,7 +136,23 @@ fun NotificationsPanel(vm: MainViewModel, progress: Animatable<Float, AnimationV
 
     BackHandler(open) { vm.notificationsOpen = false }
 
-    Box(Modifier.fillMaxSize()) {
+    // The drag lives on this full-screen box, which doesn't move: on the panel itself, the panel sliding
+    // under the finger skewed each step, so it didn't track 1:1. Lists inside scroll first.
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            val tracker = VelocityTracker()
+            val travel = { panelPx + 24.dp.toPx() }
+            detectVerticalDragGestures(
+                onDragStart = { tracker.resetTracking() },
+                onDragEnd = { onRelease(tracker.calculateVelocity().y / travel()) },
+                onDragCancel = { onRelease(0f) },
+            ) { change, dy ->
+                tracker.addPosition(change.uptimeMillis, change.position)
+                change.consume()
+                scope.launch { progress.snapTo((progress.value + dy / travel()).coerceIn(0f, 1f)) }
+            }
+        },
+    ) {
         // Scrim: tap to close.
         Box(
             Modifier
@@ -160,18 +176,6 @@ fun NotificationsPanel(vm: MainViewModel, progress: Animatable<Float, AnimationV
                     }
                     .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
                     .background(if (c.isDark) c.surfaceContainer else c.surfaceContainerLowest)
-                    .pointerInput(Unit) {
-                        val tracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = { tracker.resetTracking() },
-                            onDragEnd = { onRelease(tracker.calculateVelocity().y / panelPx) },
-                            onDragCancel = { onRelease(0f) },
-                        ) { change, dy ->
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            change.consume()
-                            scope.launch { progress.snapTo((progress.value + dy / panelPx).coerceIn(0f, 1f)) }
-                        }
-                    }
                     .padding(top = 20.dp, bottom = 12.dp),
             ) {
                 // Header: DND, sound, vibration, Clear all.

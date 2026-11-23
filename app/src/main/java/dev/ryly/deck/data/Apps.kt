@@ -79,7 +79,24 @@ class AppRepository(private val context: Context) {
                     autoGame = isGameLike(ai, cn.packageName, label, homes),
                 )
             }
-        (list + pinnedShortcuts(homes, density)).map(custom::apply).sortedByDescending { it.lastUsed }
+        creditShortcuts(list + pinnedShortcuts(homes, density)).map(custom::apply).sortedByDescending { it.lastUsed }
+    }
+
+    /**
+     * A running shortcut shows as its host app in usage stats, so the host's last-visible time
+     * passes the shortcut's launch time. When a shortcut was the last thing launched from its
+     * package, it takes the package's latest time and sits just ahead of the host.
+     */
+    private fun creditShortcuts(entries: List<AppEntry>): List<AppEntry> {
+        val credited = HashMap<String, AppEntry>()
+        entries.groupBy { it.pkg }.values.forEach { group ->
+            if (group.none { it.isShortcut }) return@forEach
+            val last = group.maxBy { prefs.getLong(it.key, 0L) }
+            if (!last.isShortcut || prefs.getLong(last.key, 0L) == 0L) return@forEach
+            val top = group.maxOf { it.lastUsed }
+            if (top > last.lastUsed) credited[last.key] = last.copy(lastUsed = top + 1)
+        }
+        return if (credited.isEmpty()) entries else entries.map { credited[it.key] ?: it }
     }
 
     /** Shortcuts other apps pinned to this launcher; needs Deck to be the default home app. */
