@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,14 +48,18 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -361,6 +364,7 @@ fun toneColors(w: Widget, base: AccentColors): AccentColors = if (!w.type.toned)
 @Composable
 private fun TextWidget(w: Widget, colors: AccentColors, icon: DrawableResource? = null) {
     val center = w.opt("align") == "center"
+    val measurer = rememberTextMeasurer()
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container)) {
         BoxWithConstraints(
             Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 10.dp),
@@ -368,27 +372,81 @@ private fun TextWidget(w: Widget, colors: AccentColors, icon: DrawableResource? 
         ) {
             val d = LocalDensity.current
             val factor = when (w.opt("size")) { "s" -> 0.3f; "l" -> 0.62f; else -> 0.44f }
-            // Sized from the height (one row reads as a title), shrunk to fit the width.
+            // Sized from the height (one row reads as a title), shrunk together with its icon to fit the width.
             val max = with(d) { (minOf(maxHeight, 200.dp) * factor).toSp() }
-            var actual by remember(max) { mutableStateOf(max) }
             val base = MaterialTheme.typography.headlineLarge
+            // Web text shows an icon only when it has one (its own or the endpoint's).
+            val hasIcon = w.showIcon && (w.type != WidgetType.WEB_TEXT || w.glyph != null)
+            val label = w.displayLabel
+            val maxW = constraints.maxWidth
+            val maxH = constraints.maxHeight
+            val fontSize = remember(label, maxW, maxH, max, hasIcon, base, d) {
+                fitTextWithIcon(measurer, label, base, max, maxW, maxH, hasIcon, d)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Web text shows an icon only when it has one (its own or the endpoint's).
-                if (w.showIcon && (w.type != WidgetType.WEB_TEXT || w.glyph != null)) {
-                    Ico(w.iconOr(icon ?: w.type.iconRes), tint = colors.onContainer, size = with(d) { actual.toDp() } * 1.15f)
-                    Spacer(Modifier.width(with(d) { actual.toDp() } * 0.4f))
+                if (hasIcon) {
+                    val dp = with(d) { fontSize.toDp() }
+                    Ico(w.iconOr(icon ?: w.type.iconRes), tint = colors.onContainer, size = dp * 1.15f)
+                    Spacer(Modifier.width(dp * 0.4f))
                 }
                 BasicText(
-                    w.displayLabel,
-                    style = base.copy(color = colors.onContainer, fontSize = max, lineHeight = max * 1.15f, fontWeight = FontWeight.Medium),
+                    label,
+                    style = base.copy(color = colors.onContainer, fontSize = fontSize, lineHeight = fontSize * 1.15f, fontWeight = FontWeight.Medium),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = max),
-                    onTextLayout = { actual = it.layoutInput.style.fontSize },
                 )
             }
         }
     }
+}
+
+/**
+ * Largest font size in [10.sp..max] where the optional leading icon (1.15× + 0.4× gap) and [text]
+ * fit inside [maxW]×[maxH] px on a single line. Computed up front rather than via onTextLayout so
+ * shrinking the icon can't enlarge the text and oscillate.
+ */
+private fun fitTextWithIcon(
+    measurer: TextMeasurer,
+    text: String,
+    base: TextStyle,
+    max: TextUnit,
+    maxW: Int,
+    maxH: Int,
+    hasIcon: Boolean,
+    density: Density,
+): TextUnit {
+    val hiStart = max.value
+    val loStart = min(10f, hiStart)
+    if (maxW <= 0 || maxH <= 0 || hiStart <= loStart) return loStart.sp
+
+    fun fits(sp: Float): Boolean {
+        val fs = sp.sp
+        val iconPx = if (hasIcon) {
+            with(density) {
+                val dp = fs.toDp()
+                (dp * 1.15f).roundToPx() + (dp * 0.4f).roundToPx()
+            }
+        } else 0
+        val availW = maxW - iconPx
+        if (availW < 0) return false
+        if (text.isEmpty()) return true
+        val layout = measurer.measure(
+            text = text,
+            style = base.copy(fontSize = fs, lineHeight = fs * 1.15f, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            softWrap = false,
+        )
+        return layout.size.width <= availW && layout.size.height <= maxH
+    }
+
+    if (fits(hiStart)) return max
+    var lo = loStart
+    var hi = hiStart
+    while (hi - lo > 0.5f) {
+        val mid = (lo + hi) * 0.5f
+        if (fits(mid)) lo = mid else hi = mid
+    }
+    return lo.sp
 }
 
 /** A big icon with optional text centered underneath. */

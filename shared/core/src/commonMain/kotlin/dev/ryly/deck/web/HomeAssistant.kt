@@ -21,9 +21,14 @@ import kotlinx.serialization.json.put
 // "data" replace the default action, "template" (an HA template rendering state JSON) is merged
 // over the state, "min"/"max"/"unit" set a meter's range.
 
-/** Secrets holding the deck's HA credentials: a long-lived token, or a sign-in's refresh token. */
+/** Secrets holding a deck's HA credentials: a long-lived token, or a sign-in's refresh token. */
 const val HA_SECRET_TOKEN = "homeassistant"
 const val HA_SECRET_REFRESH = "homeassistant.refresh"
+/** Instance id assigned to a migrated single-instance setup (keeps the legacy secret names). */
+const val HA_DEFAULT_ID = "default"
+
+fun haTokenSecret(id: String): String = if (id == HA_DEFAULT_ID) HA_SECRET_TOKEN else "$HA_SECRET_TOKEN.$id"
+fun haRefreshSecret(id: String): String = if (id == HA_DEFAULT_ID) HA_SECRET_REFRESH else "$HA_SECRET_TOKEN.$id.refresh"
 
 /** What each HA widget type can show. */
 enum class HaView(val key: String, val type: WidgetType) {
@@ -35,7 +40,24 @@ enum class HaView(val key: String, val type: WidgetType) {
 
 val WidgetType.haView: HaView? get() = HaView.entries.find { it.type == this }
 
-/** The deck's HA connection, for desktops and the deck's own setup screens. */
+/** One configured Home Assistant instance. */
+@Serializable
+data class HaInstanceStatus(
+    val id: String,
+    val url: String,
+    /** HA's location name ("Home"), once connected. */
+    val name: String? = null,
+    /** connecting, connected or error. */
+    val state: String = "connecting",
+    val error: String? = null,
+    /** Signed in through HA's login page (true) or with a pasted token. */
+    val login: Boolean = false,
+) {
+    val connected get() = state == "connected"
+    val displayName get() = name?.takeIf { it.isNotBlank() } ?: url.substringAfter("://")
+}
+
+/** The deck's HA connections, for desktops and the deck's own setup screens. */
 @Serializable
 data class HaStatus(
     val url: String? = null,
@@ -46,11 +68,22 @@ data class HaStatus(
     val error: String? = null,
     /** Signed in through HA's login page (true) or with a pasted token. */
     val login: Boolean = false,
-    /** Home Assistant servers found on the network while not set up. */
+    /** Home Assistant servers found on the network. */
     val found: List<HaFound> = emptyList(),
+    /** All configured Home Assistant instances (multi-instance; empty on older decks). */
+    val instances: List<HaInstanceStatus> = emptyList(),
 ) {
-    val configured get() = url != null && state != "off"
-    val connected get() = state == "connected"
+    /** All configured instances, synthesizing the legacy single instance when talking to an older deck. */
+    val allInstances: List<HaInstanceStatus>
+        get() = when {
+            instances.isNotEmpty() -> instances
+            url != null && state != "off" -> listOf(HaInstanceStatus(HA_DEFAULT_ID, url, name, state, error, login))
+            else -> emptyList()
+        }
+    val configured get() = allInstances.isNotEmpty()
+    val connected get() = allInstances.any { it.connected }
+    fun instance(id: String?): HaInstanceStatus? =
+        if (id == null) allInstances.firstOrNull() else allInstances.find { it.id == id }
 }
 
 @Serializable
@@ -65,9 +98,12 @@ data class HaEntity(
     val unit: String? = null,
     val area: String? = null,
     val views: List<String> = emptyList(),
+    /** Which Home Assistant instance this entity belongs to (optional for older builds). */
+    val instanceId: String? = null,
 )
 
 val Widget.isHa: Boolean get() = type.ha
+val Widget.haInstance: String? get() = if (type.ha) opt("ha")?.trim()?.takeIf { it.isNotEmpty() } else null
 val Widget.haEntity: String? get() = if (type.ha) opt("entity")?.trim()?.takeIf { it.isNotEmpty() } else null
 val Widget.haTemplate: String? get() = if (type.ha) opt("template")?.takeIf { it.isNotBlank() } else null
 

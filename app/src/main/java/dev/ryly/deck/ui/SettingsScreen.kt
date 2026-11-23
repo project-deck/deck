@@ -43,14 +43,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ripple
@@ -83,8 +90,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
+import dev.ryly.deck.Panel
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.COLOR_PRESETS
@@ -96,7 +106,9 @@ import dev.ryly.deck.data.SEED_WHITE
 import dev.ryly.deck.data.ScreenOffMethod
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.UI_SCALES
+import dev.ryly.deck.link.FoundPc
 import dev.ryly.deck.link.LinkStatus
+import dev.ryly.deck.protocol.DEFAULT_PORT
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -104,8 +116,7 @@ private val SECTIONS = listOf(
     Triple(SettingsSection.APPEARANCE, Res.drawable.ic_palette, "Appearance"),
     Triple(SettingsSection.HOME, Res.drawable.ic_home, "Home"),
     Triple(SettingsSection.DECK, Res.drawable.ic_dashboard, "Deck"),
-    Triple(SettingsSection.COMPUTERS, Res.drawable.ic_g_computer, "Computers"),
-    Triple(SettingsSection.HOME_ASSISTANT, Res.drawable.ic_g_lightbulb, "Home Assistant"),
+    Triple(SettingsSection.INTEGRATIONS, Res.drawable.ic_g_extension, "Integrations"),
     Triple(SettingsSection.SETUP, Res.drawable.ic_tune, "Setup"),
     Triple(SettingsSection.ABOUT, Res.drawable.ic_info, "About"),
 )
@@ -220,8 +231,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                 SettingsSection.APPEARANCE -> AppearanceSection(vm)
                                 SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { vm.hiddenAppsOpen = true })
                                 SettingsSection.DECK -> DeckSection(vm)
-                                SettingsSection.COMPUTERS -> ComputersSection(vm)
-                                SettingsSection.HOME_ASSISTANT -> HomeAssistantSection(vm)
+                                SettingsSection.INTEGRATIONS -> IntegrationsSection(vm)
                                 SettingsSection.SETUP -> SetupSection()
                                 SettingsSection.ABOUT -> AboutSection()
                             }
@@ -782,58 +792,316 @@ private fun DeckSection(vm: MainViewModel) {
     }
 }
 
-/** Paired desktops (companion app), pairing, and desktops found on the network or over USB. */
+/** Connected desktops and Home Assistant instances, with wizards to add more. */
 @Composable
-private fun ComputersSection(vm: MainViewModel) {
+private fun IntegrationsSection(vm: MainViewModel) {
     val link = vm.link
-    link.pairing?.let { p ->
-        Group("Pairing") {
-            SettingRow(
-                p.pcName,
-                icon = Res.drawable.ic_g_link,
-                description = when {
-                    p.error != null -> p.error
-                    p.done -> "Paired"
-                    p.code == null -> "Connecting"
-                    else -> "Confirm the code on the computer"
+    val ha = vm.web.ha
+    val instances = ha.status.allInstances
+
+    Group("Desktops") {
+        link.pcs.forEach { c ->
+            // Unpairing takes a second press within 3 s.
+            var armed by remember(c.pc.id) { mutableStateOf(false) }
+            LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(3000); armed = false } }
+            ActionRow(
+                if (armed) Res.drawable.ic_delete else Res.drawable.ic_g_computer,
+                c.pc.name,
+                description = if (armed) "Press again to unpair" else c.pc.host,
+                detail = when (c.status) {
+                    LinkStatus.ONLINE -> if (c.viaUsb) "USB" else "Online"
+                    LinkStatus.CONNECTING -> "Connecting"
+                    LinkStatus.OFFLINE -> "Offline"
                 },
-            ) {
-                p.code?.takeIf { p.error == null }?.let { code ->
-                    Text(code.chunked(3).joinToString(" "), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+            ) { if (armed) link.unpair(c.pc.id) else armed = true }
+        }
+        ActionRow(
+            Res.drawable.ic_add,
+            "Add desktop",
+            description = if (link.pcs.isEmpty()) "Pair a computer running Deck" else null,
+        ) { vm.panel = Panel.AddDesktop }
+    }
+
+    Group("Home Assistant") {
+        instances.forEach { inst ->
+            // Signing out takes a second press within 3 s.
+            var armed by remember(inst.id) { mutableStateOf(false) }
+            LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(3000); armed = false } }
+            ActionRow(
+                if (armed) Res.drawable.ic_delete else Res.drawable.ic_home,
+                inst.displayName,
+                description = when {
+                    armed -> "Press again to sign out"
+                    inst.state == "error" -> inst.error ?: "Not connected"
+                    else -> inst.url.substringAfter("://")
+                },
+                detail = when (inst.state) {
+                    "connected" -> "Connected"
+                    "connecting" -> "Connecting"
+                    else -> "Error"
+                },
+            ) { if (armed) ha.signOut(inst.id) else armed = true }
+            if (inst.state == "error") {
+                ActionRow(
+                    Res.drawable.ic_g_sync,
+                    "Sign in again",
+                    description = inst.displayName,
+                ) { vm.panel = Panel.HaSetup(instanceId = inst.id, url = inst.url) }
+            }
+        }
+        ActionRow(
+            Res.drawable.ic_add,
+            "Add Home Assistant",
+            description = if (instances.isEmpty()) "Connect a Home Assistant server" else null,
+        ) { vm.panel = Panel.HaSetup() }
+    }
+}
+
+private sealed interface DesktopWizardStep {
+    data object Find : DesktopWizardStep
+    data class Confirm(val target: FoundPc) : DesktopWizardStep
+    data class Done(val name: String) : DesktopWizardStep
+}
+
+/** Step-by-step wizard for pairing a new desktop companion (USB, Wi-Fi mDNS, or manual address). */
+@Composable
+fun AddDesktopPanel(vm: MainViewModel) {
+    val link = vm.link
+    val c = MaterialTheme.colorScheme
+    var step by remember { mutableStateOf<DesktopWizardStep>(DesktopWizardStep.Find) }
+    var address by remember { mutableStateOf("") }
+    var addressError by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { if (link.pairing?.done != true) link.cancelPairing() }
+    }
+
+    val pairing = link.pairing
+    LaunchedEffect(pairing?.done) {
+        if (pairing?.done == true && step is DesktopWizardStep.Confirm) {
+            step = DesktopWizardStep.Done(pairing.pcName)
+        }
+    }
+
+    fun startPair(target: FoundPc) {
+        addressError = null
+        link.pair(target)
+        step = DesktopWizardStep.Confirm(target)
+    }
+
+    fun connectAddress() {
+        val raw = address.trim().removePrefix("wss://").removePrefix("https://").removePrefix("http://").substringBefore('/')
+        if (raw.isBlank() || ' ' in raw) { addressError = "Enter a host or IP address"; return }
+        val (host, port) = if (':' in raw && !raw.startsWith("[")) {
+            val h = raw.substringBeforeLast(':')
+            val p = raw.substringAfterLast(':').toIntOrNull()
+            if (p == null || p !in 1..65535) { addressError = "Invalid port"; return }
+            h to p
+        } else {
+            raw.removePrefix("[").removeSuffix("]") to DEFAULT_PORT
+        }
+        if (host.isBlank()) { addressError = "Enter a host or IP address"; return }
+        startPair(FoundPc(null, host, host, port, usb = false))
+    }
+
+    val stepIndex = when (step) {
+        DesktopWizardStep.Find -> 0
+        is DesktopWizardStep.Confirm -> 1
+        is DesktopWizardStep.Done -> 2
+    }
+
+    Column(Modifier.width(720.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Ico(Res.drawable.ic_g_computer, tint = c.primary, size = 28.dp)
+            Text("Add desktop", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            WizardSteps(listOf("Find", "Confirm", "Done"), stepIndex)
+        }
+
+        when (val st = step) {
+            DesktopWizardStep.Find -> {
+                val pairedIds = link.pcs.map { it.pc.id }.toSet()
+                val usbBusy = link.pcs.any { it.status == LinkStatus.ONLINE && it.viaUsb }
+                val found = link.found.filter { if (it.usb) !usbBusy else it.id !in pairedIds }
+
+                Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    Group("Nearby") {
+                        if (found.isEmpty()) {
+                            SettingRow(
+                                "Searching",
+                                icon = Res.drawable.ic_search,
+                                description = "Open Deck on your computer (same Wi-Fi or USB)",
+                            ) {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            }
+                        } else {
+                            found.forEachIndexed { i, f ->
+                                SettingRow(
+                                    f.name,
+                                    icon = if (f.usb) Res.drawable.ic_g_link else Res.drawable.ic_g_computer,
+                                    description = if (f.usb) "Connected over USB" else f.host,
+                                    modifier = if (i == 0) Modifier.focusRequester(autoFocus()) else Modifier,
+                                    onClick = { startPair(f) },
+                                ) {
+                                    Ico(Res.drawable.ic_g_arrow_forward, tint = c.onSurfaceVariant, size = 20.dp)
+                                }
+                            }
+                        }
+                    }
+
+                    Group("Connect by address") {
+                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            InlineKeyboard {
+                                OutlinedTextField(
+                                    address,
+                                    { address = it.take(120).trim(); addressError = null },
+                                    Modifier.weight(1f),
+                                    placeholder = { Text("192.168.1.10") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(20.dp),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                    keyboardActions = KeyboardActions(onGo = { connectAddress() }),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            FilledTonalButton(
+                                { connectAddress() },
+                                ButtonDefaults.shapes(),
+                                enabled = address.isNotBlank(),
+                            ) { Text("Connect") }
+                        }
+                        addressError?.let {
+                            Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
+                        }
+                    }
                 }
             }
-            ActionRow(Res.drawable.ic_close, if (p.done || p.error != null) "Close" else "Cancel") { link.cancelPairing() }
-        }
-    }
-    if (link.pcs.isNotEmpty()) {
-        Group("Paired") {
-            link.pcs.forEach { c ->
-                // Unpairing takes a second press within 3 s.
-                var armed by remember(c.pc.id) { mutableStateOf(false) }
-                LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(3000); armed = false } }
-                ActionRow(
-                    if (armed) Res.drawable.ic_delete else Res.drawable.ic_g_computer,
-                    c.pc.name,
-                    description = if (armed) "Press again to unpair" else null,
-                    detail = when (c.status) {
-                        LinkStatus.ONLINE -> if (c.viaUsb) "USB" else "Online"
-                        LinkStatus.CONNECTING -> "Connecting"
-                        LinkStatus.OFFLINE -> "Offline"
-                    },
-                ) { if (armed) link.unpair(c.pc.id) else armed = true }
+
+            is DesktopWizardStep.Confirm -> {
+                BackHandler {
+                    link.cancelPairing()
+                    step = DesktopWizardStep.Find
+                }
+                val p = pairing
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(c.surfaceContainer)
+                        .padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    when {
+                        p?.error != null -> {
+                            Box(
+                                Modifier.size(56.dp).clip(CircleShape).background(c.errorContainer),
+                                contentAlignment = Alignment.Center,
+                            ) { Ico(Res.drawable.ic_g_warning, tint = c.onErrorContainer, size = 28.dp) }
+                            Text(p.pcName, style = MaterialTheme.typography.titleLarge)
+                            Text(p.error ?: "Pairing failed", color = c.error, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                TextButton({ link.cancelPairing(); step = DesktopWizardStep.Find }) { Text("Back") }
+                                FilledTonalButton(
+                                    { startPair(st.target) },
+                                    ButtonDefaults.shapes(),
+                                    modifier = Modifier.focusRequester(autoFocus()),
+                                ) { Text("Try again") }
+                            }
+                        }
+                        p?.code == null -> {
+                            CircularProgressIndicator(Modifier.size(40.dp))
+                            Text("Connecting to ${p?.pcName ?: st.target.name}", style = MaterialTheme.typography.titleLarge)
+                            Text("Make sure Deck is running on the computer", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(
+                                { link.cancelPairing(); step = DesktopWizardStep.Find },
+                                modifier = Modifier.focusRequester(autoFocus()),
+                            ) { Text("Cancel") }
+                        }
+                        else -> {
+                            Text("Confirm this code on ${p.pcName}", style = MaterialTheme.typography.titleMedium, color = c.onSurfaceVariant)
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(c.primaryContainer)
+                                    .padding(horizontal = 36.dp, vertical = 20.dp),
+                            ) {
+                                Text(
+                                    p.code!!.chunked(3).joinToString(" "),
+                                    style = MaterialTheme.typography.displayMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.onPrimaryContainer,
+                                )
+                            }
+                            Text("Accept the pairing request in Deck on your computer", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(
+                                { link.cancelPairing(); step = DesktopWizardStep.Find },
+                                modifier = Modifier.focusRequester(autoFocus()),
+                            ) { Text("Cancel") }
+                        }
+                    }
+                }
+            }
+
+            is DesktopWizardStep.Done -> {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(c.surfaceContainer)
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Box(
+                        Modifier.size(64.dp).clip(CircleShape).background(c.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) { Ico(Res.drawable.ic_check, tint = c.onPrimaryContainer, size = 34.dp) }
+                    Text("${st.name} connected", style = MaterialTheme.typography.headlineSmall)
+                    Spacer(Modifier.height(4.dp))
+                    FilledTonalButton(
+                        { vm.panel = null },
+                        ButtonDefaults.shapes(),
+                        modifier = Modifier.focusRequester(autoFocus()),
+                    ) { Text("Done") }
+                }
             }
         }
     }
-    val paired = link.pcs.map { it.pc.id }.toSet()
-    val usbBusy = link.pcs.any { it.status == LinkStatus.ONLINE && it.viaUsb }
-    val found = link.found.filter { if (it.usb) !usbBusy else it.id !in paired }
-    // While nothing new is around and something is paired, there's nothing to show here.
-    if (found.isNotEmpty() || link.pcs.isEmpty()) Group("Found") {
-        if (found.isEmpty()) {
-            SettingRow("Searching", icon = Res.drawable.ic_search, description = "Open Deck on your computer")
-        }
-        found.forEach { f ->
-            ActionRow(if (f.usb) Res.drawable.ic_g_link else Res.drawable.ic_g_computer, f.name, detail = if (f.usb) null else f.host) { link.pair(f) }
+}
+
+/** Compact step pills for setup wizards (Desktop and Home Assistant). */
+@Composable
+internal fun WizardSteps(labels: List<String>, active: Int) {
+    val c = MaterialTheme.colorScheme
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        labels.forEachIndexed { i, label ->
+            val current = i == active
+            val done = i < active
+            val bg = when {
+                current -> c.primaryContainer
+                done -> c.secondaryContainer
+                else -> c.surfaceContainerHighest
+            }
+            val fg = when {
+                current -> c.onPrimaryContainer
+                done -> c.onSecondaryContainer
+                else -> c.onSurfaceVariant
+            }
+            Row(
+                Modifier.clip(CircleShape).background(bg).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (done) Ico(Res.drawable.ic_check, tint = fg, size = 14.dp)
+                else Text("${i + 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fg)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = fg)
+            }
         }
     }
 }

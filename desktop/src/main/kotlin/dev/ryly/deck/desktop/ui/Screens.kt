@@ -118,7 +118,7 @@ fun DevicesScreen(hub: Hub) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             hub.serverProblem?.let { Card { Row2(Res.drawable.ic_g_warning, it, iconBg = MaterialTheme.colorScheme.errorContainer) } }
             Card {
-                if (hub.config.decks.isEmpty()) Row2(Res.drawable.ic_g_phone_android, "No decks paired", "On the deck: Settings → Computers")
+                if (hub.config.decks.isEmpty()) Row2(Res.drawable.ic_g_phone_android, "No decks paired", "On the deck: Settings → Integrations")
                 hub.config.decks.forEach { d ->
                     val conn = hub.decks.find { it.id == d.id }
                     Row2(

@@ -39,24 +39,25 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.io.IOException
+import java.security.SecureRandom
 import kotlin.math.abs
 
+private data class StoredHa(
+    val id: String,
+    val url: String,
+    val clientId: String? = null,
+    val name: String? = null,
+)
+
 /**
- * The deck's Home Assistant connection (docs/widgets.md#home-assistant).
+ * The deck's Home Assistant connections (docs/widgets.md#home-assistant).
  *
- * Signing in: the deck shows HA's login page (or a desktop does, and hands over the code), then
- * keeps a refresh token in the secret store and fetches short-lived access tokens with it. A pasted
- * long-lived token works too. While not set up, HA servers on the network are looked up over mDNS.
+ * Supports multiple Home Assistant instances simultaneously. Each instance keeps its own OAuth
+ * refresh token or long-lived token in [SecretStore] and its own WebSocket (`subscribe_entities`,
+ * `render_template`, `call_service`, and registry commands for entity pickers). Existing single-
+ * instance configs and widgets without `opts["ha"]` migrate automatically to [HA_DEFAULT_ID].
  *
- * Once set up, one WebSocket stays open: `subscribe_entities` for the entities HA widgets show,
- * `render_template` for their templates, `call_service` for taps and drags, and the registry
- * commands for entity pickers. What an entity's state looks like and what a widget does with it is
- * in shared/core web/HomeAssistant.kt.
- *
- * Sliders and toggles: commands go one at a time (the latest value wins), and what the user set is
- * held until HA has reported nothing else for a few seconds. HA answers a command at once, but
- * lights (Cync's especially) report the values they passed through for seconds afterwards; without
- * the hold the slider would replay them. Main thread throughout; nothing is written while constructing.
+ * Main thread throughout; nothing is written to Compose state while constructing.
  */
 class HaClient(
     context: Context,
@@ -69,39 +70,93 @@ class HaClient(
     private val failed: SnapshotStateMap<Long, Long>,
 ) {
     private val prefs = context.getSharedPreferences("homeassistant", Context.MODE_PRIVATE)
-    private var url: String? = prefs.getString("url", null)
-    /** The client id a sign-in's refresh token belongs to (null with a long-lived token). */
-    private var clientId: String? = prefs.getString("client", null)
-    private var access: String? = null
-    private var accessUntil = 0L
+    private val entries = mutableListOf<Instance>()
+    private var found: List<HaFound> = emptyList()
+    private var setupError: String? = null
 
-    private fun hasCredentials() = secrets.get(HA_SECRET_REFRESH) != null || secrets.get(HA_SECRET_TOKEN) != null
+    init {
+        loadStored().filter { hasCredentials(it.id) }.forEach { entries += Instance(it) }
+    }
 
-    var status by mutableStateOf(HaStatus(url, state = if (url != null && hasCredentials()) "connecting" else "off", login = clientId != null)); private set
+    var status by mutableStateOf(buildStatus()); private set
 
-    /** The entities pickers offer (fetched by [entities]). */
-    var catalog by mutableStateOf<List<HaEntity>>(emptyList()); private set
+    /** The entities pickers offer, keyed by instance id (fetched by [entities]). */
+    var catalogs by mutableStateOf<Map<String, List<HaEntity>>>(emptyMap()); private set
 
-    private var widgets: Map<Long, Widget> = emptyMap()
-    private var job: Job? = null
-    private var conn: Conn? = null
+    fun catalogFor(instanceId: String?): List<HaEntity> =
+        catalogs[instanceId ?: entries.firstOrNull()?.id].orEmpty()
+
+    private var allWidgets: Map<Long, Widget> = emptyMap()
     private val discovery = Discovery(context)
 
-    /** Starts connecting (or looking for HA, if it isn't set up). Call once, after construction. */
-    fun start() = update()
-
-    private fun update() {
-        val run = url != null && hasCredentials()
-        if (run && job?.isActive != true) job = scope.launch { connect() }
-        if (!run) { job?.cancel(); job = null }
-        if (run) discovery.stop() else discovery.start()
+    /** Starts connecting all configured instances and listening for HA on mDNS. Call once, after construction. */
+    fun start() {
+        entries.forEach { it.start() }
+        discovery.start()
     }
 
-    private fun restart() {
-        job?.cancel(); job = null
-        access = null
-        update()
+    private fun hasCredentials(id: String) =
+        secrets.get(haRefreshSecret(id)) != null || secrets.get(haTokenSecret(id)) != null
+
+    private fun loadStored(): List<StoredHa> {
+        prefs.getString("instances", null)?.let { raw ->
+            runCatching {
+                val arr = WebJson.parseToJsonElement(raw) as? JsonArray ?: return@runCatching null
+                arr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val id = (o["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    val url = (o["url"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    val clientId = (o["clientId"] as? JsonPrimitive)?.contentOrNull
+                    val name = (o["name"] as? JsonPrimitive)?.contentOrNull
+                    StoredHa(id, url, clientId, name)
+                }
+            }.getOrNull()?.let { return it }
+        }
+        val legacyUrl = prefs.getString("url", null) ?: return emptyList()
+        return listOf(StoredHa(HA_DEFAULT_ID, legacyUrl, prefs.getString("client", null)))
     }
+
+    private fun persist() {
+        val arr = buildJsonArray {
+            entries.forEach { e ->
+                add(
+                    buildJsonObject {
+                        put("id", e.id)
+                        put("url", e.url)
+                        e.clientId?.let { put("clientId", it) }
+                        e.name?.let { put("name", it) }
+                    },
+                )
+            }
+        }
+        prefs.edit {
+            putString("instances", arr.toString())
+            remove("url")
+            remove("client")
+        }
+    }
+
+    private fun buildStatus(): HaStatus {
+        val list = entries.map { it.toStatus() }
+        val first = list.firstOrNull()
+        return HaStatus(
+            url = first?.url,
+            name = first?.name,
+            state = first?.state ?: "off",
+            error = setupError ?: first?.error,
+            login = first?.login ?: false,
+            found = found,
+            instances = list,
+        )
+    }
+
+    private fun publishStatus() {
+        status = buildStatus()
+    }
+
+    private fun find(id: String?) = if (id == null) entries.firstOrNull() else entries.find { it.id == id }
+
+    private fun instanceFor(w: Widget): Instance? = find(w.haInstance)
 
     // --- setup ----------------------------------------------------------------------------------
 
@@ -116,8 +171,13 @@ class HaClient(
         }.recoverCatching { throw IOException(describe(it, base)) }
     }
 
-    /** Finishes signing in: [code] from HA's login page (for [client]) becomes the deck's own tokens. */
-    suspend fun signIn(base: String, client: String, code: String): Result<Unit> {
+    /**
+     * Finishes signing in: [code] from HA's login page (for [client]) becomes the deck's own tokens.
+     * Updates [id] if provided (or an existing instance with the same URL), otherwise adds a new one.
+     * Returns the instance id.
+     */
+    suspend fun signIn(base: String, client: String, code: String, id: String? = null): Result<String> {
+        setupError = null
         val r = withContext(Dispatchers.IO) {
             runCatching {
                 val body = FormBody.Builder().add("grant_type", "authorization_code").add("code", code).add("client_id", client).build()
@@ -127,20 +187,36 @@ class HaClient(
                 }
             }.recoverCatching { if (it is IOException && it.message?.startsWith("The sign") == true) throw it else throw IOException(describe(it, base)) }
         }
-        r.onSuccess { o ->
-            val refresh = (o["refresh_token"] as? JsonPrimitive)?.contentOrNull ?: return Result.failure(IOException("No refresh token"))
-            save(base, client)
-            secrets.set(HA_SECRET_TOKEN, null)
-            secrets.set(HA_SECRET_REFRESH, refresh)
-            restart()
-            // The access token that came with it saves a round trip.
-            (o["access_token"] as? JsonPrimitive)?.contentOrNull?.let { access = it; accessUntil = System.currentTimeMillis() + expiresIn(o) }
-        }.onFailure { status = status.copy(error = it.message) }
-        return r.map { }
+        val o = r.getOrElse {
+            setupError = it.message
+            publishStatus()
+            return Result.failure(it)
+        }
+        val refresh = (o["refresh_token"] as? JsonPrimitive)?.contentOrNull ?: run {
+            val err = IOException("No refresh token")
+            setupError = err.message
+            publishStatus()
+            return Result.failure(err)
+        }
+        val inst = upsert(id, base, client)
+        secrets.set(haTokenSecret(inst.id), null)
+        secrets.set(haRefreshSecret(inst.id), refresh)
+        // The access token that came with it saves a round trip.
+        (o["access_token"] as? JsonPrimitive)?.contentOrNull?.let { inst.access = it; inst.accessUntil = System.currentTimeMillis() + expiresIn(o) }
+        inst.restart()
+        persist()
+        publishStatus()
+        resyncAll()
+        return Result.success(inst.id)
     }
 
-    /** Connects with a long-lived [token] (HA → Profile → Security), after checking it. */
-    suspend fun useToken(base: String, token: String): Result<Unit> {
+    /**
+     * Connects with a long-lived [token] (HA → Profile → Security), after checking it.
+     * Updates [id] if provided (or an existing instance with the same URL), otherwise adds a new one.
+     * Returns the instance id.
+     */
+    suspend fun useToken(base: String, token: String, id: String? = null): Result<String> {
+        setupError = null
         val r = withContext(Dispatchers.IO) {
             runCatching {
                 http.newCall(Request.Builder().url("$base/api/").header("Authorization", "Bearer ${token.trim()}").build()).execute().use { resp ->
@@ -149,65 +225,62 @@ class HaClient(
                 }
             }.recoverCatching { if (it.message?.startsWith("Home Assistant didn't") == true) throw it else throw IOException(describe(it, base)) }
         }
-        r.onSuccess {
-            save(base, null)
-            secrets.set(HA_SECRET_REFRESH, null)
-            secrets.set(HA_SECRET_TOKEN, token.trim())
-            restart()
-        }.onFailure { status = status.copy(error = it.message) }
-        return r
+        r.onFailure {
+            setupError = it.message
+            publishStatus()
+            return Result.failure(it)
+        }
+        val inst = upsert(id, base, null)
+        secrets.set(haRefreshSecret(inst.id), null)
+        secrets.set(haTokenSecret(inst.id), token.trim())
+        inst.restart()
+        persist()
+        publishStatus()
+        resyncAll()
+        return Result.success(inst.id)
     }
 
-    /** Disconnects and forgets the credentials (revoking a sign-in's refresh token). */
-    fun signOut() {
-        val base = url
-        val refresh = secrets.get(HA_SECRET_REFRESH)
-        if (base != null && refresh != null) scope.launch(Dispatchers.IO) {
+    private fun upsert(id: String?, base: String, client: String?): Instance {
+        val existing = id?.let { entries.find { e -> e.id == it } }
+            ?: entries.find { it.url.equals(base, ignoreCase = true) }
+        if (existing != null) {
+            existing.url = base
+            existing.clientId = client
+            existing.state = "connecting"
+            existing.error = null
+            return existing
+        }
+        val newId = if (entries.isEmpty()) HA_DEFAULT_ID else randomId()
+        return Instance(StoredHa(newId, base, client)).also { entries += it }
+    }
+
+    /** Disconnects instance [id] (or the first if null) and forgets its credentials. */
+    fun signOut(id: String? = null) {
+        val inst = find(id) ?: return
+        val base = inst.url
+        val refresh = secrets.get(haRefreshSecret(inst.id))
+        if (refresh != null) scope.launch(Dispatchers.IO) {
             runCatching {
                 val body = FormBody.Builder().add("action", "revoke").add("token", refresh).build()
                 http.newCall(Request.Builder().url("$base/auth/token").post(body).build()).execute().close()
             }
         }
-        secrets.set(HA_SECRET_REFRESH, null)
-        secrets.set(HA_SECRET_TOKEN, null)
-        prefs.edit { clear() }
-        url = null; clientId = null
-        catalog = emptyList()
-        status = HaStatus(found = status.found)
-        restart()
-        widgets.keys.forEach { offline[it] = true }
-    }
-
-    private fun save(base: String, client: String?) {
-        url = base; clientId = client
-        prefs.edit { putString("url", base); if (client == null) remove("client") else putString("client", client) }
-        status = HaStatus(base, state = "connecting", login = client != null)
+        inst.stop()
+        entries.remove(inst)
+        secrets.set(haRefreshSecret(inst.id), null)
+        secrets.set(haTokenSecret(inst.id), null)
+        catalogs = catalogs - inst.id
+        setupError = null
+        persist()
+        publishStatus()
+        resyncAll()
     }
 
     private fun expiresIn(o: JsonObject) = ((o["expires_in"] as? JsonPrimitive)?.longOrNull ?: 1800L) * 1000 - 60_000
 
     private class AuthException(message: String) : IOException(message)
 
-    /** An access token: the long-lived one, or a fresh one from the refresh token. */
-    private suspend fun accessToken(force: Boolean): String {
-        secrets.get(HA_SECRET_TOKEN)?.let { return it }
-        val refresh = secrets.get(HA_SECRET_REFRESH) ?: throw AuthException("Not signed in")
-        if (!force && access != null && System.currentTimeMillis() < accessUntil) return access!!
-        val base = url ?: throw AuthException("Not set up")
-        val o = withContext(Dispatchers.IO) {
-            val body = FormBody.Builder().add("grant_type", "refresh_token").add("refresh_token", refresh).add("client_id", clientId ?: HA_DECK_CLIENT).build()
-            http.newCall(Request.Builder().url("$base/auth/token").post(body).build()).execute().use { resp ->
-                if (resp.code == 400 || resp.code == 401 || resp.code == 403) throw AuthException("Signed out by Home Assistant. Sign in again.")
-                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                WebJson.parseToJsonElement(resp.body.string()) as JsonObject
-            }
-        }
-        access = (o["access_token"] as? JsonPrimitive)?.contentOrNull ?: throw IOException("No access token")
-        accessUntil = System.currentTimeMillis() + expiresIn(o)
-        return access!!
-    }
-
-    private fun describe(e: Throwable, base: String? = url): String {
+    private fun describe(e: Throwable, base: String?): String {
         val host = base?.substringAfter("://")?.substringBefore('/')
         return when (e) {
             is java.net.UnknownHostException -> "Can't find $host"
@@ -221,12 +294,27 @@ class HaClient(
 
     /** The widgets on the deck changed. */
     fun sync(list: List<Widget>) {
-        widgets = list.filter { it.isHa }.associateBy { it.id }
-        holds.keys.retainAll(widgets.keys)
+        allWidgets = list.filter { it.isHa }.associateBy { it.id }
+        holds.keys.retainAll(allWidgets.keys)
+        resyncAll()
+    }
+
+    private fun resyncAll() {
         // Not set up yet: nothing to show, nothing to dim.
-        widgets.values.filter { it.haEntity == null && it.haTemplate == null }.forEach { views.remove(it.id); offline.remove(it.id) }
-        if (!status.configured) widgets.values.filter { it.haEntity != null }.forEach { offline[it.id] = true }
-        conn?.sync()
+        allWidgets.values.filter { it.haEntity == null && it.haTemplate == null }.forEach { views.remove(it.id); offline.remove(it.id) }
+        val byInst = mutableMapOf<String, MutableMap<Long, Widget>>()
+        allWidgets.values.forEach { w ->
+            val inst = instanceFor(w)
+            if (inst == null) {
+                if (w.haEntity != null || w.haTemplate != null) offline[w.id] = true
+            } else {
+                byInst.getOrPut(inst.id) { mutableMapOf() }[w.id] = w
+            }
+        }
+        entries.forEach { inst ->
+            inst.widgets = byInst[inst.id].orEmpty()
+            inst.conn?.sync()
+        }
     }
 
     /**
@@ -256,9 +344,10 @@ class HaClient(
     }
 
     private fun press(w: Widget): Boolean {
+        val inst = instanceFor(w) ?: return false
         val entity = w.haEntity
         val custom = w.haCustomCall(vars(w))
-        val call = custom ?: entity?.let { haPress(it, conn?.state(it)) } ?: return false
+        val call = custom ?: entity?.let { haPress(it, inst.conn?.state(it)) } ?: return false
         // Toggles flip right away; HA confirms (or corrects) a moment later.
         val v = views[w.id]
         if (custom == null && v != null && call.service in FLIPS) {
@@ -267,9 +356,9 @@ class HaClient(
             views[w.id] = v.copy(on = on)
         }
         scope.launch {
-            val r = call(call)
+            val r = inst.call(call)
             r.onFailure { flash(w.id, it) }
-            settle(w.id, r.isFailure)
+            settle(inst, w.id, r.isFailure)
         }
         return true
     }
@@ -292,13 +381,14 @@ class HaClient(
             if (wait > 0) delay(wait)
             val value = queued.remove(id) ?: first
             lastSent[id] = System.currentTimeMillis()
-            val w = widgets[id]
+            val w = allWidgets[id]
+            val inst = w?.let(::instanceFor)
             val call = w?.let { it.haCustomCall(vars(it, value)) ?: it.haEntity?.let { e -> haSetValue(e, value) } }
-            val r = call?.let { call(it) } ?: Result.success(Unit)
+            val r = if (call != null && inst != null) inst.call(call) else Result.success(Unit)
             r.onFailure { flash(id, it) }
             sending -= id
             val next = queued.remove(id)
-            if (next != null && id in widgets) sendLevel(id, next) else settle(id, r.isFailure)
+            if (next != null && id in allWidgets) sendLevel(id, next) else if (inst != null) settle(inst, id, r.isFailure)
         }
     }
 
@@ -308,37 +398,99 @@ class HaClient(
     }
 
     /** The last command finished: hold on until HA goes quiet, then show what it reports. */
-    private fun settle(id: Long, failedNow: Boolean) {
+    private fun settle(inst: Instance, id: Long, failedNow: Boolean) {
         val h = holds[id] ?: return
-        if (failedNow) { holds.remove(id); conn?.render(id); return }
+        if (failedNow) { holds.remove(id); inst.conn?.render(id); return }
         val now = System.currentTimeMillis()
         h.inflight = false
         h.until = now + QUIET_MS
         h.cap = now + MAX_HOLD_MS
-        conn?.render(id)
+        inst.conn?.render(id)
         scope.launch {
             while (holds[id] === h) {
                 delay((h.until - System.currentTimeMillis()).coerceAtLeast(0) + 50)
-                conn?.render(id) ?: holds.remove(id)
+                inst.conn?.render(id) ?: holds.remove(id)
             }
-        }
-    }
-
-    /** Calls a service over the WebSocket. */
-    private suspend fun call(c: HaCall): Result<Unit> {
-        val cn = conn?.takeIf { it.ready } ?: return Result.failure(IOException("Not connected"))
-        return runCatching {
-            cn.request("call_service", mapOf("domain" to JsonPrimitive(c.domain), "service" to JsonPrimitive(c.service), "service_data" to c.data))
-            Unit
         }
     }
 
     // --- entities -------------------------------------------------------------------------------
 
-    /** Every entity worth showing in a picker (not hidden, not a config or diagnostic entity), by area and name. */
-    suspend fun entities(): Result<List<HaEntity>> {
-        val r = runCatching {
-            val c = conn?.takeIf { it.ready } ?: throw IOException(status.error ?: "Not connected")
+    /** Every entity worth showing in a picker for [instanceId] (or the first instance if null), by area and name. */
+    suspend fun entities(instanceId: String? = null): Result<List<HaEntity>> {
+        val inst = find(instanceId) ?: return Result.failure(IOException("Not connected"))
+        val r = inst.entities()
+        r.onSuccess { catalogs = catalogs + (inst.id to it) }
+        return r
+    }
+
+    // --- per-instance connection ----------------------------------------------------------------
+
+    private inner class Instance(stored: StoredHa) {
+        val id: String = stored.id
+        var url: String = stored.url
+        var clientId: String? = stored.clientId
+        var name: String? = stored.name
+        var state: String = "connecting"
+        var error: String? = null
+        var access: String? = null
+        var accessUntil: Long = 0L
+
+        var widgets: Map<Long, Widget> = emptyMap()
+        var job: Job? = null
+        var conn: Conn? = null
+
+        fun toStatus() = HaInstanceStatus(id, url, name, state, error, login = clientId != null)
+
+        fun start() {
+            if (hasCredentials(id) && job?.isActive != true) {
+                job = scope.launch { connect() }
+            }
+        }
+
+        fun stop() {
+            job?.cancel()
+            job = null
+            conn = null
+        }
+
+        fun restart() {
+            job?.cancel()
+            job = null
+            access = null
+            start()
+        }
+
+        /** An access token: the long-lived one, or a fresh one from the refresh token. */
+        private suspend fun accessToken(force: Boolean): String {
+            secrets.get(haTokenSecret(id))?.let { return it }
+            val refresh = secrets.get(haRefreshSecret(id)) ?: throw AuthException("Not signed in")
+            if (!force && access != null && System.currentTimeMillis() < accessUntil) return access!!
+            val base = url
+            val o = withContext(Dispatchers.IO) {
+                val body = FormBody.Builder().add("grant_type", "refresh_token").add("refresh_token", refresh).add("client_id", clientId ?: HA_DECK_CLIENT).build()
+                http.newCall(Request.Builder().url("$base/auth/token").post(body).build()).execute().use { resp ->
+                    if (resp.code == 400 || resp.code == 401 || resp.code == 403) throw AuthException("Signed out by Home Assistant. Sign in again.")
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    WebJson.parseToJsonElement(resp.body.string()) as JsonObject
+                }
+            }
+            access = (o["access_token"] as? JsonPrimitive)?.contentOrNull ?: throw IOException("No access token")
+            accessUntil = System.currentTimeMillis() + expiresIn(o)
+            return access!!
+        }
+
+        /** Calls a service over this instance's WebSocket. */
+        suspend fun call(c: HaCall): Result<Unit> {
+            val cn = conn?.takeIf { it.ready } ?: return Result.failure(IOException("Not connected"))
+            return runCatching {
+                cn.request("call_service", mapOf("domain" to JsonPrimitive(c.domain), "service" to JsonPrimitive(c.service), "service_data" to c.data))
+                Unit
+            }
+        }
+
+        suspend fun entities(): Result<List<HaEntity>> = runCatching {
+            val c = conn?.takeIf { it.ready } ?: throw IOException(error ?: "Not connected")
             val states = c.request("get_states") as? JsonArray ?: throw IOException("Unexpected answer")
             val display = c.request("config/entity_registry/list_for_display") as? JsonObject
             val devices = runCatching { c.request("config/device_registry/list") as? JsonArray }.getOrNull()
@@ -349,228 +501,234 @@ class HaClient(
             val reg = (display?.get("entities") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.associateBy { it["ei"].str() }
             states.mapNotNull { e ->
                 val o = e as? JsonObject ?: return@mapNotNull null
-                val id = o["entity_id"].str() ?: return@mapNotNull null
-                val entry = reg[id]
+                val eid = o["entity_id"].str() ?: return@mapNotNull null
+                val entry = reg[eid]
                 if ((entry?.get("hb") as? JsonPrimitive)?.booleanOrNull == true || entry?.get("ec") != null) return@mapNotNull null
                 val s = HaState(o["state"].str().orEmpty(), o["attributes"] as? JsonObject ?: JsonObject(emptyMap()))
                 HaEntity(
-                    id, s.text("friendly_name") ?: id, haStateText(s), s.text("unit_of_measurement"),
+                    eid, s.text("friendly_name") ?: eid, haStateText(s), s.text("unit_of_measurement"),
                     areaName[entry?.get("ai").str() ?: deviceArea[entry?.get("di").str()]],
-                    haViews(id, s).map { it.key },
+                    haViews(eid, s).map { it.key },
+                    instanceId = id,
                 )
             }.sortedWith(compareBy({ it.area == null }, { it.area?.lowercase() }, { it.name.lowercase() }))
         }
-        r.onSuccess { catalog = it }
-        return r
-    }
 
-    // --- WebSocket ------------------------------------------------------------------------------
-
-    private suspend fun connect() {
-        var backoff = MIN_BACKOFF
-        var retryAuth = false
-        while (true) {
-            val base = url ?: return
-            if (status.state != "connected") status = status.copy(state = "connecting")
-            val token = try {
-                accessToken(force = retryAuth)
-            } catch (e: AuthException) {
-                status = status.copy(state = "error", error = e.message); return
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                status = status.copy(state = "error", error = describe(e))
-                delay(backoff); backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
-                continue
-            }
-            val wsUrl = base.replaceFirst(Regex("^http", RegexOption.IGNORE_CASE), "ws") + "/api/websocket"
-            val inbox = Channel<String?>(Channel.UNLIMITED)
-            var failure: Throwable? = null
-            val ws = streaming.newWebSocket(
-                Request.Builder().url(wsUrl).build(),
-                object : WebSocketListener() {
-                    override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(text) }
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); inbox.trySend(null) }
-                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { inbox.trySend(null) }
-                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { failure = t; inbox.trySend(null) }
-                },
-            )
-            val c = Conn(ws)
-            conn = c
-            var rejected = false
-            try {
-                while (true) {
-                    val text = inbox.receive() ?: break
-                    if (text.length > MAX_MESSAGE) continue
-                    val m = runCatching { WebJson.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: continue
-                    when ((m["type"] as? JsonPrimitive)?.contentOrNull) {
-                        "auth_required" -> ws.send(buildJsonObject { put("type", "auth"); put("access_token", token) }.toString())
-                        "auth_ok" -> {
-                            c.ready = true
-                            backoff = MIN_BACKOFF
-                            retryAuth = false
-                            status = status.copy(state = "connected", error = null)
-                            c.sync()
-                            scope.launch { runCatching { (c.request("get_config") as? JsonObject)?.get("location_name") }.getOrNull()?.let { status = status.copy(name = (it as? JsonPrimitive)?.contentOrNull) } }
+        private suspend fun connect() {
+            var backoff = MIN_BACKOFF
+            var retryAuth = false
+            while (true) {
+                val base = url
+                if (state != "connected") { state = "connecting"; publishStatus() }
+                val token = try {
+                    accessToken(force = retryAuth)
+                } catch (e: AuthException) {
+                    state = "error"; error = e.message; publishStatus(); return
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    state = "error"; error = describe(e, base); publishStatus()
+                    delay(backoff); backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
+                    continue
+                }
+                val wsUrl = base.replaceFirst(Regex("^http", RegexOption.IGNORE_CASE), "ws") + "/api/websocket"
+                val inbox = Channel<String?>(Channel.UNLIMITED)
+                var failure: Throwable? = null
+                val ws = streaming.newWebSocket(
+                    Request.Builder().url(wsUrl).build(),
+                    object : WebSocketListener() {
+                        override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(text) }
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); inbox.trySend(null) }
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { inbox.trySend(null) }
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { failure = t; inbox.trySend(null) }
+                    },
+                )
+                val c = Conn(ws)
+                conn = c
+                var rejected = false
+                try {
+                    while (true) {
+                        val text = inbox.receive() ?: break
+                        if (text.length > MAX_MESSAGE) continue
+                        val m = runCatching { WebJson.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: continue
+                        when ((m["type"] as? JsonPrimitive)?.contentOrNull) {
+                            "auth_required" -> ws.send(buildJsonObject { put("type", "auth"); put("access_token", token) }.toString())
+                            "auth_ok" -> {
+                                c.ready = true
+                                backoff = MIN_BACKOFF
+                                retryAuth = false
+                                state = "connected"; error = null; publishStatus()
+                                c.sync()
+                                scope.launch {
+                                    runCatching { (c.request("get_config") as? JsonObject)?.get("location_name") }.getOrNull()?.let {
+                                        val n = (it as? JsonPrimitive)?.contentOrNull
+                                        if (n != null && n != name) {
+                                            name = n
+                                            persist()
+                                            publishStatus()
+                                        }
+                                    }
+                                }
+                            }
+                            "auth_invalid" -> { rejected = true; ws.close(1000, null); break }
+                            "event" -> c.onEvent(m)
+                            "result" -> c.onResult(m)
                         }
-                        "auth_invalid" -> { rejected = true; ws.close(1000, null); break }
-                        "event" -> c.onEvent(m)
-                        "result" -> c.onResult(m)
                     }
+                } finally {
+                    ws.cancel()
+                    c.close()
+                    if (conn === c) conn = null
+                    widgets.keys.forEach { if (widgets[it]?.haEntity != null || widgets[it]?.haTemplate != null) offline[it] = true }
                 }
-            } finally {
-                ws.cancel()
-                c.close()
-                if (conn === c) conn = null
-                widgets.keys.forEach { if (widgets[it]?.haEntity != null || widgets[it]?.haTemplate != null) offline[it] = true }
-            }
-            if (rejected) {
-                // An expired access token gets one fresh try; a rejected long-lived token waits for setup.
-                if (secrets.get(HA_SECRET_REFRESH) != null && !retryAuth) { retryAuth = true; access = null; continue }
-                status = status.copy(state = "error", error = "Home Assistant didn't accept the deck's sign-in. Sign in again.")
-                return
-            }
-            status = status.copy(state = "error", error = failure?.let { describe(it) } ?: "Disconnected")
-            Log.w(TAG, "disconnected: ${status.error}")
-            delay(backoff)
-            backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
-        }
-    }
-
-    /** One connection's subscriptions, requests and what they've said. */
-    private inner class Conn(val ws: WebSocket) {
-        var ready = false
-        private var next = 1
-        private val pending = mutableMapOf<Int, CompletableDeferred<JsonElement?>>()
-        private var entitySub: Int? = null
-        private var entityIds: Set<String> = emptySet()
-        private val states = mutableMapOf<String, HaState>()
-        private var statesLoaded = false
-        /** Widget id → (subscription id, template). */
-        private val templates = mutableMapOf<Long, Pair<Int, String>>()
-        private val templateWidget = mutableMapOf<Int, Long>()
-        private val templateResults = mutableMapOf<Long, JsonObject>()
-
-        fun state(entity: String) = states[entity]
-
-        private fun send(type: String, fields: Map<String, JsonElement> = emptyMap()): Int {
-            val id = next++
-            ws.send(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type))).toString())
-            return id
-        }
-
-        /** A command's result (null if it has none); throws with HA's message if it failed. */
-        suspend fun request(type: String, fields: Map<String, JsonElement> = emptyMap()): JsonElement? {
-            val d = CompletableDeferred<JsonElement?>()
-            val id = send(type, fields)
-            pending[id] = d
-            return try { withTimeout(REQUEST_TIMEOUT_MS) { d.await() } } finally { pending.remove(id) }
-        }
-
-        fun close() {
-            pending.values.forEach { it.completeExceptionally(IOException("Disconnected")) }
-            pending.clear()
-        }
-
-        /** Subscribes to what the widgets need now, and drops what they don't. */
-        fun sync() {
-            if (!ready) return
-            val ids = widgets.values.mapNotNull { it.haEntity }.toSet()
-            if (ids != entityIds) {
-                entitySub?.let { send("unsubscribe_events", mapOf("subscription" to JsonPrimitive(it))) }
-                entityIds = ids
-                states.keys.retainAll(ids)
-                statesLoaded = false
-                entitySub = if (ids.isEmpty()) null else send("subscribe_entities", mapOf("entity_ids" to buildJsonArray { ids.sorted().forEach { add(JsonPrimitive(it)) } }))
-            }
-            val want = widgets.values.mapNotNull { w -> w.haTemplate?.let { w.id to it } }.toMap()
-            for ((wid, sub) in templates.toMap()) if (want[wid] != sub.second) {
-                send("unsubscribe_events", mapOf("subscription" to JsonPrimitive(sub.first)))
-                templates.remove(wid); templateWidget.remove(sub.first); templateResults.remove(wid)
-            }
-            for ((wid, t) in want) if (wid !in templates) {
-                val id = send("render_template", mapOf("template" to JsonPrimitive(t), "report_errors" to JsonPrimitive(true)))
-                templates[wid] = id to t
-                templateWidget[id] = wid
-            }
-            widgets.keys.forEach(::render)
-        }
-
-        fun onResult(m: JsonObject) {
-            val id = (m["id"] as? JsonPrimitive)?.intOrNull ?: return
-            val ok = (m["success"] as? JsonPrimitive)?.booleanOrNull == true
-            val error = ((m["error"] as? JsonObject)?.get("message") as? JsonPrimitive)?.contentOrNull
-            pending[id]?.let { if (ok) it.complete(m["result"]) else it.completeExceptionally(IOException(error ?: "Failed")); return }
-            if (ok) return
-            Log.w(TAG, "request $id failed: $error")
-            templateWidget[id]?.let { offline[it] = true }
-            if (id == entitySub) widgets.values.filter { it.haEntity != null }.forEach { offline[it.id] = true }
-        }
-
-        fun onEvent(m: JsonObject) {
-            val id = (m["id"] as? JsonPrimitive)?.intOrNull ?: return
-            val ev = m["event"] as? JsonObject ?: return
-            if (id == entitySub) { onEntities(ev); return }
-            val wid = templateWidget[id] ?: return
-            (ev["error"] as? JsonPrimitive)?.contentOrNull?.let { Log.w(TAG, "template of $wid: $it") }
-            templateResults[wid] = haTemplateResult(ev["result"]) ?: return
-            render(wid, fresh = true)
-        }
-
-        /** subscribe_entities events: "a" adds whole states, "c" changes ("+" new values, "-" removed attributes), "r" removes. */
-        private fun onEntities(ev: JsonObject) {
-            val changed = mutableSetOf<String>()
-            (ev["a"] as? JsonObject)?.forEach { (eid, v) ->
-                val s = v as? JsonObject ?: return@forEach
-                states[eid] = HaState((s["s"] as? JsonPrimitive)?.contentOrNull.orEmpty(), s["a"] as? JsonObject ?: JsonObject(emptyMap()))
-                changed += eid
-            }
-            (ev["c"] as? JsonObject)?.forEach { (eid, v) ->
-                val d = v as? JsonObject ?: return@forEach
-                val cur = states[eid] ?: return@forEach
-                var s = cur.state
-                val a = cur.attributes.toMutableMap()
-                (d["+"] as? JsonObject)?.let { plus ->
-                    (plus["s"] as? JsonPrimitive)?.contentOrNull?.let { s = it }
-                    (plus["a"] as? JsonObject)?.let { a.putAll(it) }
+                if (rejected) {
+                    // An expired access token gets one fresh try; a rejected long-lived token waits for setup.
+                    if (secrets.get(haRefreshSecret(id)) != null && !retryAuth) { retryAuth = true; access = null; continue }
+                    state = "error"; error = "Home Assistant didn't accept the deck's sign-in. Sign in again."; publishStatus()
+                    return
                 }
-                ((d["-"] as? JsonObject)?.get("a") as? JsonArray)?.forEach { k -> (k as? JsonPrimitive)?.contentOrNull?.let { a.remove(it) } }
-                states[eid] = HaState(s, JsonObject(a))
-                changed += eid
+                state = "error"; error = failure?.let { describe(it, base) } ?: "Disconnected"; publishStatus()
+                Log.w(TAG, "disconnected ($id): $error")
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
             }
-            (ev["r"] as? JsonArray)?.forEach { (it as? JsonPrimitive)?.contentOrNull?.let { eid -> states.remove(eid); changed += eid } }
-            val first = !statesLoaded
-            statesLoaded = true
-            widgets.values.filter { it.haEntity != null && (first || it.haEntity in changed) }.forEach { render(it.id, fresh = true) }
         }
 
-        /**
-         * Shows widget [id]: its entity's state, its template's result over it, and what the user just
-         * set. [fresh]: HA just reported a change.
-         */
-        fun render(id: Long, fresh: Boolean = false) {
-            val w = widgets[id] ?: return
-            val view = w.type.haView ?: return
-            val entity = w.haEntity
-            val st = entity?.let { states[it] }
-            if (entity != null && st == null) {
-                if (statesLoaded) offline[id] = true // HA doesn't have it
-                return
+        /** One connection's subscriptions, requests and what they've said. */
+        inner class Conn(val ws: WebSocket) {
+            var ready = false
+            private var next = 1
+            private val pending = mutableMapOf<Int, CompletableDeferred<JsonElement?>>()
+            private var entitySub: Int? = null
+            private var entityIds: Set<String> = emptySet()
+            private val states = mutableMapOf<String, HaState>()
+            private var statesLoaded = false
+            /** Widget id → (subscription id, template). */
+            private val templates = mutableMapOf<Long, Pair<Int, String>>()
+            private val templateWidget = mutableMapOf<Int, Long>()
+            private val templateResults = mutableMapOf<Long, JsonObject>()
+
+            fun state(entity: String) = states[entity]
+
+            private fun send(type: String, fields: Map<String, JsonElement> = emptyMap()): Int {
+                val id = next++
+                ws.send(JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type))).toString())
+                return id
             }
-            var obj = st?.let { haViewState(view, entity, it, w.opts) }
-            templateResults[id]?.let { obj = mergeJson(obj, it) }
-            var v = decodeViewState(obj ?: return)
-            holds[id]?.let { h ->
-                val now = System.currentTimeMillis()
-                // Lights round brightness (0–255 in HA, 0–100 in Cync), so close is the same.
-                val tolerance = maxOf(v.step ?: 0.0, ((v.max ?: 100.0) - (v.min ?: 0.0)) * 0.025)
-                val matches = (h.value == null || v.value?.let { abs(it - h.value) <= tolerance } == true) && (h.on == null || v.on == h.on)
-                // Anything else HA reports means the lights are still catching up: wait longer.
-                if (!h.inflight && !matches && fresh) h.until = minOf(maxOf(h.until, now + QUIET_MS), h.cap)
-                if (!h.inflight && now >= h.until) holds.remove(id)
-                else v = v.copy(value = h.value ?: v.value, on = h.on ?: v.on)
+
+            /** A command's result (null if it has none); throws with HA's message if it failed. */
+            suspend fun request(type: String, fields: Map<String, JsonElement> = emptyMap()): JsonElement? {
+                val d = CompletableDeferred<JsonElement?>()
+                val id = send(type, fields)
+                pending[id] = d
+                return try { withTimeout(REQUEST_TIMEOUT_MS) { d.await() } } finally { pending.remove(id) }
             }
-            views[id] = v
-            offline.remove(id)
+
+            fun close() {
+                pending.values.forEach { it.completeExceptionally(IOException("Disconnected")) }
+                pending.clear()
+            }
+
+            /** Subscribes to what the widgets need now, and drops what they don't. */
+            fun sync() {
+                if (!ready) return
+                val ids = widgets.values.mapNotNull { it.haEntity }.toSet()
+                if (ids != entityIds) {
+                    entitySub?.let { send("unsubscribe_events", mapOf("subscription" to JsonPrimitive(it))) }
+                    entityIds = ids
+                    states.keys.retainAll(ids)
+                    statesLoaded = false
+                    entitySub = if (ids.isEmpty()) null else send("subscribe_entities", mapOf("entity_ids" to buildJsonArray { ids.sorted().forEach { add(JsonPrimitive(it)) } }))
+                }
+                val want = widgets.values.mapNotNull { w -> w.haTemplate?.let { w.id to it } }.toMap()
+                for ((wid, sub) in templates.toMap()) if (want[wid] != sub.second) {
+                    send("unsubscribe_events", mapOf("subscription" to JsonPrimitive(sub.first)))
+                    templates.remove(wid); templateWidget.remove(sub.first); templateResults.remove(wid)
+                }
+                for ((wid, t) in want) if (wid !in templates) {
+                    val id = send("render_template", mapOf("template" to JsonPrimitive(t), "report_errors" to JsonPrimitive(true)))
+                    templates[wid] = id to t
+                    templateWidget[id] = wid
+                }
+                widgets.keys.forEach(::render)
+            }
+
+            fun onResult(m: JsonObject) {
+                val id = (m["id"] as? JsonPrimitive)?.intOrNull ?: return
+                val ok = (m["success"] as? JsonPrimitive)?.booleanOrNull == true
+                val error = ((m["error"] as? JsonObject)?.get("message") as? JsonPrimitive)?.contentOrNull
+                pending[id]?.let { if (ok) it.complete(m["result"]) else it.completeExceptionally(IOException(error ?: "Failed")); return }
+                if (ok) return
+                Log.w(TAG, "request $id failed: $error")
+                templateWidget[id]?.let { offline[it] = true }
+                if (id == entitySub) widgets.values.filter { it.haEntity != null }.forEach { offline[it.id] = true }
+            }
+
+            fun onEvent(m: JsonObject) {
+                val id = (m["id"] as? JsonPrimitive)?.intOrNull ?: return
+                val ev = m["event"] as? JsonObject ?: return
+                if (id == entitySub) { onEntities(ev); return }
+                val wid = templateWidget[id] ?: return
+                (ev["error"] as? JsonPrimitive)?.contentOrNull?.let { Log.w(TAG, "template of $wid: $it") }
+                templateResults[wid] = haTemplateResult(ev["result"]) ?: return
+                render(wid, fresh = true)
+            }
+
+            /** subscribe_entities events: "a" adds whole states, "c" changes ("+" new values, "-" removed attributes), "r" removes. */
+            private fun onEntities(ev: JsonObject) {
+                val changed = mutableSetOf<String>()
+                (ev["a"] as? JsonObject)?.forEach { (eid, v) ->
+                    val s = v as? JsonObject ?: return@forEach
+                    states[eid] = HaState((s["s"] as? JsonPrimitive)?.contentOrNull.orEmpty(), s["a"] as? JsonObject ?: JsonObject(emptyMap()))
+                    changed += eid
+                }
+                (ev["c"] as? JsonObject)?.forEach { (eid, v) ->
+                    val d = v as? JsonObject ?: return@forEach
+                    val cur = states[eid] ?: return@forEach
+                    var s = cur.state
+                    val a = cur.attributes.toMutableMap()
+                    (d["+"] as? JsonObject)?.let { plus ->
+                        (plus["s"] as? JsonPrimitive)?.contentOrNull?.let { s = it }
+                        (plus["a"] as? JsonObject)?.let { a.putAll(it) }
+                    }
+                    ((d["-"] as? JsonObject)?.get("a") as? JsonArray)?.forEach { k -> (k as? JsonPrimitive)?.contentOrNull?.let { a.remove(it) } }
+                    states[eid] = HaState(s, JsonObject(a))
+                    changed += eid
+                }
+                (ev["r"] as? JsonArray)?.forEach { (it as? JsonPrimitive)?.contentOrNull?.let { eid -> states.remove(eid); changed += eid } }
+                val first = !statesLoaded
+                statesLoaded = true
+                widgets.values.filter { it.haEntity != null && (first || it.haEntity in changed) }.forEach { render(it.id, fresh = true) }
+            }
+
+            /**
+             * Shows widget [id]: its entity's state, its template's result over it, and what the user just
+             * set. [fresh]: HA just reported a change.
+             */
+            fun render(id: Long, fresh: Boolean = false) {
+                val w = widgets[id] ?: return
+                val view = w.type.haView ?: return
+                val entity = w.haEntity
+                val st = entity?.let { states[it] }
+                if (entity != null && st == null) {
+                    if (statesLoaded) offline[id] = true // HA doesn't have it
+                    return
+                }
+                var obj = st?.let { haViewState(view, entity, it, w.opts) }
+                templateResults[id]?.let { obj = mergeJson(obj, it) }
+                var v = decodeViewState(obj ?: return)
+                holds[id]?.let { h ->
+                    val now = System.currentTimeMillis()
+                    // Lights round brightness (0–255 in HA, 0–100 in Cync), so close is the same.
+                    val tolerance = maxOf(v.step ?: 0.0, ((v.max ?: 100.0) - (v.min ?: 0.0)) * 0.025)
+                    val matches = (h.value == null || v.value?.let { abs(it - h.value) <= tolerance } == true) && (h.on == null || v.on == h.on)
+                    // Anything else HA reports means the lights are still catching up: wait longer.
+                    if (!h.inflight && !matches && fresh) h.until = minOf(maxOf(h.until, now + QUIET_MS), h.cap)
+                    if (!h.inflight && now >= h.until) holds.remove(id)
+                    else v = v.copy(value = h.value ?: v.value, on = h.on ?: v.on)
+                }
+                views[id] = v
+                offline.remove(id)
+            }
         }
     }
 
@@ -598,15 +756,9 @@ class HaClient(
             runCatching { nsd.discoverServices("_home-assistant._tcp", NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { listener = null }
         }
 
-        fun stop() {
-            listener?.let { runCatching { nsd.stopServiceDiscovery(it) } }
-            listener = null
-            byService.clear()
-            if (status.found.isNotEmpty()) status = status.copy(found = emptyList())
-        }
-
         private fun publish() {
-            status = status.copy(found = byService.values.flatten().distinctBy { it.url })
+            found = byService.values.flatten().distinctBy { it.url }
+            publishStatus()
         }
 
         @Suppress("DEPRECATION")
@@ -646,5 +798,6 @@ class HaClient(
         const val QUIET_MS = 3000L
         const val MAX_HOLD_MS = 20_000L
         val FLIPS = setOf("toggle", "lock", "unlock", "media_play_pause", "start", "return_to_base", "start_mowing", "dock")
+        fun randomId(): String = ByteArray(4).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
     }
 }

@@ -258,27 +258,40 @@ fun AddWidgetPanel(hub: Hub, deck: DeckConn, layout: DeckLayout, st: EditorState
             }
         }
         if (haShown) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            val haInstances = deck.ha.allInstances
+            if (haInstances.isEmpty()) {
+                Column {
                     SectionHeader("Home Assistant")
-                    Spacer(Modifier.weight(1f))
-                    if (deck.ha.configured) IconAction(Res.drawable.ic_settings, "Home Assistant") { haSetup = true }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!deck.ha.configured) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ShapeTile(Res.drawable.ic_home, "Connect", TILE_SHAPES[0].toShape(), c.tertiaryContainer, c.onTertiaryContainer, Modifier) { haSetup = true }
-                    } else haTypes.forEachIndexed { i, t ->
-                        ShapeTile(
-                            t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.tertiaryContainer, c.onTertiaryContainer,
-                            Modifier.dragToDeck(st) {
-                                newWidget(t, NEW_ID, st.page).let { n -> n.copy(w = n.w.coerceAtMost(layout.maxW(t)), h = n.h.coerceAtMost(layout.maxH(t))) } to Source.NEW
-                            },
-                        ) {
-                            val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
-                            val at = spot(t.defW, t.defH, probe)
-                            st.awaitHa = true
-                            op(EditOp.Add(t.name, st.page, at?.first, at?.second, emptyMap()))
-                            st.cell = null
+                    }
+                }
+            } else {
+                haInstances.forEachIndexed { idx, inst ->
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SectionHeader(if (haInstances.size == 1) "Home Assistant" else inst.displayName)
+                            Spacer(Modifier.weight(1f))
+                            if (idx == 0) IconAction(Res.drawable.ic_settings, "Home Assistant") { haSetup = true }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val opts = mapOf("ha" to inst.id)
+                            haTypes.forEachIndexed { i, t ->
+                                ShapeTile(
+                                    t.iconRes, t.title, TILE_SHAPES[i % TILE_SHAPES.size].toShape(), c.tertiaryContainer, c.onTertiaryContainer,
+                                    Modifier.dragToDeck(st) {
+                                        newWidget(t, NEW_ID, st.page).let { n ->
+                                            n.copy(w = n.w.coerceAtMost(layout.maxW(t)), h = n.h.coerceAtMost(layout.maxH(t)), opts = n.opts + opts)
+                                        } to Source.NEW
+                                    },
+                                ) {
+                                    val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
+                                    val at = spot(t.defW, t.defH, probe)
+                                    st.awaitHa = true
+                                    op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts))
+                                    st.cell = null
+                                }
+                            }
                         }
                     }
                 }

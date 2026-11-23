@@ -141,7 +141,8 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
             is Panel.PickEntity -> vm.layout.widgets.find { it.id == p.widget }?.let { EntityPickerPanel(vm, it) }
             is Panel.PickAiLimit -> vm.layout.widgets.find { it.id == p.widget }?.let { AiLimitPickerPanel(vm, it) }
-            Panel.HaSetup -> HaSetupPanel(vm)
+            Panel.AddDesktop -> AddDesktopPanel(vm)
+            is Panel.HaSetup -> HaSetupPanel(vm, p)
             is Panel.NewCommand -> vm.layout.widgets.find { it.id == p.widget }?.let { NewCommandPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)
             is Panel.DeletePage -> DeletePagePanel(vm, p.page)
@@ -439,25 +440,46 @@ private fun DeletePagePanel(vm: MainViewModel, page: Int) {
 @Composable
 private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     var query by remember { mutableStateOf("") }
-    // Widget sources: this device ("" key), Home Assistant, then each paired desktop (its id). Web
+    // Widget sources: this device ("" key), Home Assistant instance(s), then each paired desktop (its id). Web
     // widgets need URLs, so they're added from a desktop's editor (docs/widgets.md).
-    val sources = listOf("" to LOCAL_SOURCE, HA_SOURCE to "Home Assistant") + vm.link.pcs.map { it.pc.id to it.pc.name }
+    val haInstances = vm.web.ha.status.allInstances
+    val haSources = when (haInstances.size) {
+        0 -> listOf(HA_SOURCE to "Home Assistant")
+        1 -> listOf("$HA_SOURCE:${haInstances[0].id}" to "Home Assistant")
+        else -> haInstances.map { "$HA_SOURCE:${it.id}" to it.displayName }
+    }
+    val sources = listOf("" to LOCAL_SOURCE) + haSources + vm.link.pcs.map { it.pc.id to it.pc.name }
     var source by remember { mutableStateOf<String?>(null) } // null = all
     val c = MaterialTheme.colorScheme
     val q = query.trim()
+    fun isHaSource(key: String) = key == HA_SOURCE || key.startsWith("$HA_SOURCE:")
+    fun haSourceId(key: String): String? = key.removePrefix("$HA_SOURCE:").takeIf { key.startsWith("$HA_SOURCE:") }
+    fun widgetSourceKey(w: Widget): String = when {
+        w.type.ha -> {
+            val id = w.opt("ha")?.takeIf { it.isNotBlank() } ?: haInstances.firstOrNull()?.id
+            if (id != null) "$HA_SOURCE:$id" else HA_SOURCE
+        }
+        else -> w.src.orEmpty()
+    }
     fun shown(t: WidgetType, name: String, src: String) =
         (source == null || src == source) && (q.isEmpty() || name.contains(q, ignoreCase = true) || t.title.contains(q, ignoreCase = true))
     // Removed widgets keep their settings for a day; they come first.
-    val removed = vm.layout.pruned().parked.filter { shown(it.type, parkedName(vm, it), it.src.orEmpty()) }
+    val removed = vm.layout.pruned().parked.filter { shown(it.type, parkedName(vm, it), widgetSourceKey(it)) }
     val groups = sources.map { (key, title) ->
-        val types = when (key) {
-            HA_SOURCE -> WidgetType.entries.filter { it.ha }
+        val types = when {
+            isHaSource(key) -> WidgetType.entries.filter { it.ha }
             else -> WidgetType.entries.filter { it.remote == key.isNotEmpty() && !it.web }
         }
         Triple(key, title, types.filter { shown(it, it.title, key) })
     }.filter { it.third.isNotEmpty() }
-    val haReady = vm.web.ha.status.configured
-    fun make(t: WidgetType, src: String) = vm.newWidget(t).let { if (src.isEmpty() || t.ha) it else it.withOpt("src", src) }.let { w ->
+    val haReady = haInstances.isNotEmpty()
+    fun make(t: WidgetType, src: String) = vm.newWidget(t).let {
+        when {
+            src.isEmpty() -> it
+            t.ha -> haSourceId(src)?.let { id -> it.withOpt("ha", id) } ?: it
+            else -> it.withOpt("src", src)
+        }
+    }.let { w ->
         // AI usage starts on the desktop's first limit (the sidebar picks another).
         val a = if (t.ai) vm.link.pc(src)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() } else null
         val first = a?.windows?.firstOrNull()
@@ -491,9 +513,9 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
             )
             NavItem(Res.drawable.ic_widgets, "All", source == null, Modifier) { source = null }
             sources.forEach { (key, title) ->
-                val icon = when (key) {
-                    "" -> Res.drawable.ic_sports_esports
-                    HA_SOURCE -> Res.drawable.ic_home
+                val icon = when {
+                    key.isEmpty() -> Res.drawable.ic_sports_esports
+                    isHaSource(key) -> Res.drawable.ic_home
                     else -> Res.drawable.ic_g_computer
                 }
                 NavItem(icon, title, source == key, Modifier) { source = key }
@@ -528,7 +550,7 @@ private fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                                 ShapeAction(
                                     Res.drawable.ic_home, "Connect", tileShape(WidgetType.HA_BUTTON), c.tertiaryContainer, c.onTertiaryContainer,
                                     firstFocus(), size = 84.dp,
-                                ) { vm.panel = Panel.HaSetup }
+                                ) { vm.panel = Panel.HaSetup(returnToAddWidget = true) }
                             }
                             return@forEach
                         }

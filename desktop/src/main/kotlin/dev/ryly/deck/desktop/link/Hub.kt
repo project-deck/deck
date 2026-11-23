@@ -62,9 +62,15 @@ class DeckConn(val id: String, name: String, val address: String) {
     var plugins by mutableStateOf<List<dev.ryly.deck.web.PluginDto>>(emptyList())
     /** Names of the secrets stored on the deck. */
     var secrets by mutableStateOf<List<String>>(emptyList())
-    /** The deck's Home Assistant connection, and the entities it last listed. */
+    /** The deck's Home Assistant connections, and the entities it last listed (per instance id). */
     var ha by mutableStateOf(dev.ryly.deck.web.HaStatus())
     var haEntities by mutableStateOf(DeckMsg.HaEntities())
+    var haEntitiesByInstance by mutableStateOf<Map<String, DeckMsg.HaEntities>>(emptyMap())
+
+    fun haEntitiesFor(instanceId: String?): DeckMsg.HaEntities {
+        val key = instanceId ?: ha.allInstances.firstOrNull()?.id ?: dev.ryly.deck.web.HA_DEFAULT_ID
+        return haEntitiesByInstance[key] ?: haEntities.takeIf { it.instanceId == null || it.instanceId == key } ?: DeckMsg.HaEntities()
+    }
     internal val out = Channel<PcMsg>(Channel.UNLIMITED)
     internal var session: DefaultWebSocketServerSession? = null
     /** Combos held down by this deck (hold-to-press), released if it disconnects mid-hold. */
@@ -338,7 +344,11 @@ class Hub(private val scope: CoroutineScope) {
             is DeckMsg.Plugins -> withContext(Dispatchers.Main) { conn.plugins = m.plugins }
             is DeckMsg.Secrets -> withContext(Dispatchers.Main) { conn.secrets = m.names }
             is DeckMsg.Ha -> withContext(Dispatchers.Main) { conn.ha = m.status }
-            is DeckMsg.HaEntities -> withContext(Dispatchers.Main) { conn.haEntities = m }
+            is DeckMsg.HaEntities -> withContext(Dispatchers.Main) {
+                conn.haEntities = m
+                val key = m.instanceId ?: conn.ha.allInstances.firstOrNull()?.id ?: dev.ryly.deck.web.HA_DEFAULT_ID
+                conn.haEntitiesByInstance = conn.haEntitiesByInstance + (key to m)
+            }
             is DeckMsg.Hello -> {}
         }
     }

@@ -51,6 +51,7 @@ import dev.ryly.deck.web.haAuthorizeUrl
 import dev.ryly.deck.web.haBaseUrl
 import dev.ryly.deck.web.haEntity
 import dev.ryly.deck.web.haIcon
+import dev.ryly.deck.web.haInstance
 import dev.ryly.deck.web.haView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -64,61 +65,113 @@ import java.net.URI
 import java.net.URLDecoder
 import java.security.SecureRandom
 
-// Home Assistant in the desktop editor: connecting the deck (found on the network or typed, then a
-// sign-in in the browser, or a token), the HA widgets' settings, and the entity picker. The deck
-// keeps the connection and the credentials; this only sets them up.
+// Home Assistant in the desktop editor: connecting one or more instances on the deck (found on the
+// network or typed, then a sign-in in the browser or a token), HA widget settings, and entity picker.
+// The deck keeps the connections and credentials; this only sets them up.
 
 private sealed interface HaStep {
-    data object Choose : HaStep
-    data class SignIn(val url: String) : HaStep
-    data class Token(val url: String) : HaStep
-    data object Waiting : HaStep
+    data object Manage : HaStep
+    data class Choose(val targetId: String? = null) : HaStep
+    data class SignIn(val url: String, val targetId: String? = null) : HaStep
+    data class Token(val url: String, val targetId: String? = null) : HaStep
+    data class Waiting(val url: String, val targetId: String?, val prevCount: Int) : HaStep
 }
 
-/** Connecting Home Assistant, step by step; once connected, its status and Sign out. */
+/** Managing and adding Home Assistant instances on the deck. */
 @Composable
 fun HaSetupDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
     val s = deck.ha
+    val instances = s.allInstances
     val scope = rememberCoroutineScope()
     val c = MaterialTheme.colorScheme
-    var step by remember { mutableStateOf<HaStep>(HaStep.Choose) }
+    var step by remember { mutableStateOf<HaStep>(if (instances.isNotEmpty()) HaStep.Manage else HaStep.Choose()) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
 
-    fun next(input: String) {
+    fun next(input: String, targetId: String?) {
         val base = haBaseUrl(input) ?: run { error = "That isn't an address"; return }
         error = null; busy = true
         scope.launch {
-            probe(base).onSuccess { step = HaStep.SignIn(base) }.onFailure { error = it.message }
+            probe(base).onSuccess { step = HaStep.SignIn(base, targetId) }.onFailure { error = it.message }
             busy = false
         }
     }
-    // While waiting, the deck's status says how it went.
-    LaunchedEffect(step, s.state, s.error) {
-        if (step == HaStep.Waiting && s.state == "error") { error = s.error; step = HaStep.Choose }
+
+    // While waiting for the deck to finish signing in, watch for the new/updated instance or an error.
+    LaunchedEffect(step, s) {
+        val w = step as? HaStep.Waiting ?: return@LaunchedEffect
+        val matched = if (w.targetId != null) {
+            instances.find { it.id == w.targetId && it.state != "error" }
+        } else {
+            instances.find { it.url.equals(w.url, ignoreCase = true) }?.takeIf { instances.size > w.prevCount || it.connected }
+        }
+        when {
+            matched != null -> { error = null; step = HaStep.Manage }
+            s.error != null -> { error = s.error; step = HaStep.Choose(w.targetId) }
+        }
     }
 
-    val connectedView = s.configured && step !is HaStep.Waiting || (step == HaStep.Waiting && s.connected)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Home Assistant") },
         text = {
             Column(Modifier.width(440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when {
-                    connectedView -> {
-                        Text(s.name ?: s.url.orEmpty().substringAfter("://"), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            when (s.state) { "connected" -> "Connected"; "connecting" -> "Connecting"; else -> s.error ?: "Not connected" },
-                            color = if (s.state == "error") c.error else c.onSurfaceVariant,
-                        )
-                        s.url?.let { Text(it, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                when (val st = step) {
+                    HaStep.Manage -> {
+                        if (instances.isEmpty()) {
+                            Text("No Home Assistant servers connected.", color = c.onSurfaceVariant)
+                        } else {
+                            instances.forEach { inst ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Ico(Res.drawable.ic_home)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(inst.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            when (inst.state) {
+                                                "connected" -> inst.url.substringAfter("://")
+                                                "connecting" -> "Connecting"
+                                                else -> inst.error ?: "Not connected"
+                                            },
+                                            color = if (inst.state == "error") c.error else c.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (inst.state == "error") {
+                                        IconAction(Res.drawable.ic_g_sync, "Sign in again") {
+                                            address = inst.url.substringAfter("://")
+                                            error = null
+                                            step = HaStep.SignIn(inst.url, inst.id)
+                                        }
+                                    }
+                                    IconAction(Res.drawable.ic_delete, "Sign out") {
+                                        hub.send(deck, PcMsg.HaSignOut(inst.id))
+                                    }
+                                }
+                            }
+                        }
+                        FilledTonalButton(
+                            { address = ""; error = null; step = HaStep.Choose() },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Ico(Res.drawable.ic_add, size = 18.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add Home Assistant")
+                        }
                     }
-                    step == HaStep.Choose -> {
-                        s.found.forEach { f ->
+                    is HaStep.Choose -> {
+                        val configuredUrls = instances.map { it.url.lowercase() }.toSet()
+                        s.found.filter { it.url.lowercase() !in configuredUrls }.forEach { f ->
                             Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable(enabled = !busy) { next(f.url) }.padding(14.dp),
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable(enabled = !busy) { next(f.url, st.targetId) }.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Ico(Res.drawable.ic_home)
@@ -134,8 +187,7 @@ fun HaSetupDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
                             placeholder = { Text("homeassistant.local:8123") }, shape = RoundedCornerShape(20.dp),
                         )
                     }
-                    step is HaStep.SignIn -> {
-                        val st = step as HaStep.SignIn
+                    is HaStep.SignIn -> {
                         Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
                         if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -143,31 +195,33 @@ fun HaSetupDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
                             Text("Sign in in your browser", color = c.onSurfaceVariant)
                         }
                     }
-                    step is HaStep.Token -> {
-                        Text((step as HaStep.Token).url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
+                    is HaStep.Token -> {
+                        Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
                         OutlinedTextField(
                             token, { token = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
                             placeholder = { Text("Long-lived access token") },
                             visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(20.dp),
                         )
                     }
-                    else -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    is HaStep.Waiting -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
                 error?.let { Text(it, color = c.error) }
             }
         },
         confirmButton = {
-            when {
-                connectedView -> TextButton(onDismiss) { Text("Done") }
-                step == HaStep.Choose -> TextButton({ next(address) }, enabled = address.isNotBlank() && !busy) { Text("Next") }
-                step is HaStep.SignIn -> {
-                    val url = (step as HaStep.SignIn).url
+            when (val st = step) {
+                HaStep.Manage -> TextButton(onDismiss) { Text("Done") }
+                is HaStep.Choose -> TextButton({ next(address, st.targetId) }, enabled = address.isNotBlank() && !busy) { Text("Next") }
+                is HaStep.SignIn -> {
                     FilledTonalButton(
                         {
                             error = null; busy = true
                             scope.launch {
-                                runCatching { browserSignIn(url) }
-                                    .onSuccess { (client, code) -> step = HaStep.Waiting; hub.send(deck, PcMsg.HaLogin(url, client, code)) }
+                                runCatching { browserSignIn(st.url) }
+                                    .onSuccess { (client, code) ->
+                                        step = HaStep.Waiting(st.url, st.targetId, instances.size)
+                                        hub.send(deck, PcMsg.HaLogin(st.url, client, code, st.targetId))
+                                    }
                                     .onFailure { if (it !is kotlinx.coroutines.CancellationException) error = it.message }
                                 busy = false
                             }
@@ -175,23 +229,31 @@ fun HaSetupDialog(hub: Hub, deck: DeckConn, onDismiss: () -> Unit) {
                         enabled = !busy, shapes = ButtonDefaults.shapes(),
                     ) { Text("Sign in with browser") }
                 }
-                step is HaStep.Token -> TextButton(
-                    { hub.send(deck, PcMsg.SetHa((step as HaStep.Token).url, token)); token = ""; error = null; step = HaStep.Waiting },
+                is HaStep.Token -> TextButton(
+                    {
+                        hub.send(deck, PcMsg.SetHa(st.url, token, st.targetId))
+                        token = ""; error = null
+                        step = HaStep.Waiting(st.url, st.targetId, instances.size)
+                    },
                     enabled = token.isNotEmpty(),
                 ) { Text("Connect") }
-                else -> {}
+                is HaStep.Waiting -> {}
             }
         },
         dismissButton = {
             Row {
-                when {
-                    connectedView -> TextButton({ hub.send(deck, PcMsg.HaSignOut); step = HaStep.Choose }) { Text("Sign out") }
-                    step is HaStep.SignIn -> {
-                        TextButton({ step = HaStep.Token((step as HaStep.SignIn).url) }) { Text("Use a token") }
-                        TextButton({ step = HaStep.Choose; busy = false }) { Text("Back") }
+                when (val st = step) {
+                    HaStep.Manage -> {}
+                    is HaStep.Choose -> {
+                        if (instances.isNotEmpty()) TextButton({ error = null; step = HaStep.Manage }) { Text("Back") }
+                        else TextButton(onDismiss) { Text("Cancel") }
                     }
-                    step is HaStep.Token -> TextButton({ step = HaStep.Choose }) { Text("Back") }
-                    else -> TextButton(onDismiss) { Text("Cancel") }
+                    is HaStep.SignIn -> {
+                        TextButton({ step = HaStep.Token(st.url, st.targetId) }) { Text("Use a token") }
+                        TextButton({ step = if (st.targetId != null) HaStep.Manage else HaStep.Choose(st.targetId); busy = false }) { Text("Back") }
+                    }
+                    is HaStep.Token -> TextButton({ step = HaStep.SignIn(st.url, st.targetId) }) { Text("Back") }
+                    is HaStep.Waiting -> TextButton(onDismiss) { Text("Cancel") }
                 }
             }
         },
@@ -276,11 +338,14 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
             Ico(Res.drawable.ic_home, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Connect Home Assistant")
         }
     } else {
+        val inst = deck.ha.instance(w.haInstance)
         val entity = w.haEntity
-        val known = deck.haEntities.entities.find { it.id == entity }
+        val known = deck.haEntitiesFor(inst?.id).entities.find { it.id == entity }
         // Until the entity list arrives, the name HA sent with the widget's state.
         val name = known?.name ?: deck.web.states[w.id]?.label?.takeIf { view != dev.ryly.deck.web.HaView.VALUE && entity != null }
-        LaunchedEffect(entity, deck.ha.connected) { if (entity != null && known == null && deck.ha.connected) hub.send(deck, PcMsg.HaListEntities) }
+        LaunchedEffect(entity, inst?.id, inst?.connected) {
+            if (entity != null && known == null && inst?.connected == true) hub.send(deck, PcMsg.HaListEntities(inst.id))
+        }
         Field("Entity") {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { picking = true }.padding(12.dp),
@@ -290,12 +355,26 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(name ?: entity ?: "Choose entity", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (entity != null && name != null) Text(entity, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val subtitle = buildList {
+                        if (deck.ha.allInstances.size > 1 && inst != null) add(inst.displayName)
+                        if (entity != null && name != null) add(entity)
+                    }.joinToString(" · ")
+                    if (subtitle.isNotEmpty()) Text(subtitle, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Ico(Res.drawable.ic_g_expand_more, tint = c.onSurfaceVariant)
             }
         }
-        if (w.id in deck.web.offline) Text(if (deck.ha.connected) "Not available in Home Assistant" else deck.ha.error ?: "Not connected", color = c.error, style = MaterialTheme.typography.bodyMedium)
+        if (w.id in deck.web.offline) {
+            Text(
+                when {
+                    inst == null -> "Home Assistant instance removed"
+                    inst.connected -> "Not available in Home Assistant"
+                    else -> inst.error ?: "Not connected"
+                },
+                color = c.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
     if (w.type.kind == Kind.PROGRESS) {
         Field("Range") {
@@ -319,23 +398,33 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
         LocalText("Template", w.id, w.opt("template").orEmpty(), 4000, placeholder = "{{ {\"label\": states('sensor.x')} | tojson }}", singleLine = false) { opt("template", it) }
     }
     if (setup) HaSetupDialog(hub, deck) { setup = false }
-    if (picking) EntityPickerDialog(hub, deck, w, onDismiss = { picking = false }) { e ->
-        set(w.withOpt("entity", e.id).withOpt("defIcon", haIcon(e.id, view)))
+    if (picking) EntityPickerDialog(hub, deck, w, onDismiss = { picking = false }) { instanceId, e ->
+        val updated = w.let { if (instanceId != null) it.withOpt("ha", instanceId) else it }
+            .withOpt("entity", e.id)
+            .withOpt("defIcon", haIcon(e.id, view))
+        set(updated)
         picking = false
     }
 }
 
-/** The entities that suit [w]'s type, by area, with search. */
+/** The entities that suit [w]'s type, by area, with search (and instance selector when >1 HA). */
 @Composable
-private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: () -> Unit, onPick: (HaEntity) -> Unit) {
+private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: () -> Unit, onPick: (String?, HaEntity) -> Unit) {
     val view = w.type.haView ?: return
     val c = MaterialTheme.colorScheme
+    val instances = deck.ha.allInstances
+    var activeId by remember(w.id) {
+        mutableStateOf(w.haInstance?.takeIf { id -> instances.any { it.id == id } } ?: instances.firstOrNull()?.id)
+    }
     var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
-    val list = deck.haEntities
-    LaunchedEffect(Unit) { hub.send(deck, PcMsg.HaListEntities) }
-    LaunchedEffect(list) { if (list.entities.isNotEmpty() || list.error != null) loading = false }
-    LaunchedEffect(Unit) { kotlinx.coroutines.delay(15_000); loading = false }
+    val list = deck.haEntitiesFor(activeId)
+    LaunchedEffect(activeId) {
+        loading = true
+        hub.send(deck, PcMsg.HaListEntities(activeId))
+    }
+    LaunchedEffect(list, activeId) { if (list.entities.isNotEmpty() || list.error != null) loading = false }
+    LaunchedEffect(activeId) { kotlinx.coroutines.delay(15_000); loading = false }
     val q = query.trim()
     val results = list.entities.filter { view.key in it.views && (q.isEmpty() || q.split(' ').all { p -> "${it.name} ${it.id} ${it.area.orEmpty()}".contains(p, ignoreCase = true) }) }
     AlertDialog(
@@ -343,6 +432,9 @@ private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: (
         title = { Text("Choose entity") },
         text = {
             Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (instances.size > 1) {
+                    Choice(instances.map { it.id to it.displayName }, activeId ?: instances.first().id) { activeId = it }
+                }
                 OutlinedTextField(
                     query, { query = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("Search") }, leadingIcon = { Ico(Res.drawable.ic_search) }, shape = CircleShape,
@@ -361,11 +453,11 @@ private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: (
                                         Text(e.area ?: "No area", style = MaterialTheme.typography.labelLarge, color = c.primary, modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp))
                                     }
                                 }
-                                item(key = e.id) {
-                                    val sel = e.id == w.haEntity
+                                item(key = "${activeId}:${e.id}") {
+                                    val sel = e.id == w.haEntity && (w.haInstance == null || w.haInstance == activeId)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
-                                            .clickable { onPick(e) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            .clickable { onPick(activeId, e) }.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Ico(GLYPHS[haIcon(e.id, view)] ?: view.type.iconRes, tint = c.onSurfaceVariant)

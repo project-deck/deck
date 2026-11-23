@@ -110,7 +110,7 @@ sealed interface DeckMsg {
 
     /** Home Assistant's entities, answering [PcMsg.HaListEntities] ([error] if they couldn't be fetched). Hidden and config entities are left out. */
     @Serializable @SerialName("ha.entities")
-    data class HaEntities(val entities: List<HaEntity> = emptyList(), val error: String? = null) : DeckMsg
+    data class HaEntities(val entities: List<HaEntity> = emptyList(), val error: String? = null, val instanceId: String? = null) : DeckMsg
 }
 
 @Serializable
@@ -187,24 +187,24 @@ sealed interface PcMsg {
     @Serializable @SerialName("web.refresh")
     data class RefreshWidget(val id: Long) : PcMsg
 
-    /** Connects the deck to Home Assistant at [url] with a long-lived [token]. */
+    /** Connects the deck to Home Assistant at [url] with a long-lived [token] (updates [id] if set, else adds). */
     @Serializable @SerialName("ha.set")
-    data class SetHa(val url: String, val token: String? = null) : PcMsg
+    data class SetHa(val url: String, val token: String? = null, val id: String? = null) : PcMsg
 
     /**
      * Finishes a sign-in done in the desktop's browser: the deck exchanges [code] (from HA's login
-     * page, for [clientId]) for its own tokens.
+     * page, for [clientId]) for its own tokens (updates [id] if set, else adds).
      */
     @Serializable @SerialName("ha.login")
-    data class HaLogin(val url: String, val clientId: String, val code: String) : PcMsg
+    data class HaLogin(val url: String, val clientId: String, val code: String, val id: String? = null) : PcMsg
 
-    /** Disconnects the deck from Home Assistant and forgets its credentials. */
+    /** Disconnects the deck from Home Assistant instance [id] (or the first if null) and forgets its credentials. */
     @Serializable @SerialName("ha.signout")
-    data object HaSignOut : PcMsg
+    data class HaSignOut(val id: String? = null) : PcMsg
 
-    /** Asks for Home Assistant's entities; the deck answers with [DeckMsg.HaEntities]. */
+    /** Asks for Home Assistant's entities for instance [id] (or the first if null); the deck answers with [DeckMsg.HaEntities]. */
     @Serializable @SerialName("ha.list")
-    data object HaListEntities : PcMsg
+    data class HaListEntities(val id: String? = null) : PcMsg
 
     /** This desktop's OBS (see Obs.kt), sent on connect and on change. */
     @Serializable @SerialName("obs")

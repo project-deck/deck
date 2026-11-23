@@ -58,7 +58,7 @@ enum class Screen { LAUNCHER, DECK }
 /** Light-out state of the deck: normal, dimmed backlight, or black. */
 enum class Idle { AWAKE, DIM, OFF }
 
-enum class SettingsSection { APPEARANCE, HOME, DECK, COMPUTERS, HOME_ASSISTANT, SETUP, ABOUT }
+enum class SettingsSection { APPEARANCE, HOME, DECK, INTEGRATIONS, SETUP, ABOUT }
 
 sealed interface Panel {
     data object Brightness : Panel
@@ -76,8 +76,14 @@ sealed interface Panel {
     data class PickEntity(val widget: Long) : Panel
     /** AI usage limit chooser for an AI usage widget. */
     data class PickAiLimit(val widget: Long) : Panel
-    /** Connecting Home Assistant (the same steps as Settings → Home Assistant). */
-    data object HaSetup : Panel
+    /** Wizard for pairing a desktop companion. */
+    data object AddDesktop : Panel
+    /** Connecting a Home Assistant instance (new, or re-authenticating [instanceId]). */
+    data class HaSetup(
+        val instanceId: String? = null,
+        val url: String? = null,
+        val returnToAddWidget: Boolean = false,
+    ) : Panel
     /** A new shell command on a command widget's desktop. */
     data class NewCommand(val widget: Long) : Panel
     /** Colors of one deck page. */
@@ -685,13 +691,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is PcMsg.SetHa -> {
                 val url = dev.ryly.deck.web.haBaseUrl(m.url)
                 val token = m.token
-                if (url != null && token != null) viewModelScope.launch { web.ha.useToken(url, token) }
+                if (url != null && token != null) viewModelScope.launch { web.ha.useToken(url, token, m.id) }
             }
-            is PcMsg.HaLogin -> dev.ryly.deck.web.haBaseUrl(m.url)?.let { url -> viewModelScope.launch { web.ha.signIn(url, m.clientId, m.code) } }
-            PcMsg.HaSignOut -> web.ha.signOut()
-            PcMsg.HaListEntities -> viewModelScope.launch {
-                val r = web.ha.entities()
-                link.retain("ha.entities", DeckMsg.HaEntities(r.getOrDefault(emptyList()), r.exceptionOrNull()?.message))
+            is PcMsg.HaLogin -> dev.ryly.deck.web.haBaseUrl(m.url)?.let { url -> viewModelScope.launch { web.ha.signIn(url, m.clientId, m.code, m.id) } }
+            is PcMsg.HaSignOut -> web.ha.signOut(m.id)
+            is PcMsg.HaListEntities -> viewModelScope.launch {
+                val targetId = m.id ?: web.ha.status.allInstances.firstOrNull()?.id
+                val r = web.ha.entities(targetId)
+                link.retain("ha.entities:${targetId.orEmpty()}", DeckMsg.HaEntities(r.getOrDefault(emptyList()), r.exceptionOrNull()?.message, targetId))
             }
             else -> {}
         }

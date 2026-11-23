@@ -4,7 +4,6 @@ import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.*
 
 import android.annotation.SuppressLint
-import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -23,15 +22,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -50,7 +50,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
@@ -68,49 +67,26 @@ import dev.ryly.deck.web.haAuthorizeUrl
 import dev.ryly.deck.web.haBaseUrl
 import dev.ryly.deck.web.haEntity
 import dev.ryly.deck.web.haIcon
+import dev.ryly.deck.web.haInstance
 import dev.ryly.deck.web.haView
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
-// Home Assistant on the deck: connecting (found on the network or typed, then HA's own login page),
-// and picking an HA widget's entity. Desktops offer the same steps (desktop ui/HaPanels.kt).
+// Home Assistant on the deck: connecting one or more instances (found on the network or typed, then
+// HA's own login page), and picking an HA widget's entity. Desktops offer the same steps (desktop ui/HaPanels.kt).
 
-/** Settings → Home Assistant. */
+/** Panel.HaSetup: wizard to add a Home Assistant instance or re-authenticate an existing one. */
 @Composable
-fun HomeAssistantSection(vm: MainViewModel) {
-    val ha = vm.web.ha
-    val s = ha.status
-    if (!s.configured) {
-        HaSetup(vm, height = 440.dp)
-        return
-    }
-    Group("Home Assistant") {
-        SettingRow(
-            s.name ?: s.url.orEmpty().substringAfter("://"),
-            icon = Res.drawable.ic_home,
-            description = when (s.state) {
-                "connected" -> s.url?.substringAfter("://")
-                "connecting" -> "Connecting"
-                else -> s.error ?: "Not connected"
-            },
-        )
-        // Signing out takes a second press within 3 s.
-        var armed by remember { mutableStateOf(false) }
-        LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(3000); armed = false } }
-        SettingRow(
-            if (armed) "Press again to sign out" else "Sign out",
-            icon = if (armed) Res.drawable.ic_delete else Res.drawable.ic_close,
-            onClick = { if (armed) ha.signOut() else armed = true },
+fun HaSetupPanel(vm: MainViewModel, p: Panel.HaSetup) {
+    Column(Modifier.width(860.dp)) {
+        HaSetup(
+            vm = vm,
+            height = 420.dp,
+            instanceId = p.instanceId,
+            url = p.url,
+            onDone = { vm.panel = if (p.returnToAddWidget) Panel.AddWidget() else null },
         )
     }
-    if (s.state == "error") Group("Sign in again") { HaSetup(vm, height = 440.dp, url = s.url) }
-}
-
-/** Panel.HaSetup: the same steps, from Add widget. Closes once connected. */
-@Composable
-fun HaSetupPanel(vm: MainViewModel) {
-    LaunchedEffect(vm.web.ha.status.connected) { if (vm.web.ha.status.connected) vm.panel = Panel.AddWidget() }
-    Column(Modifier.width(860.dp)) { HaSetup(vm, height = 420.dp) }
 }
 
 private sealed interface Step {
@@ -120,11 +96,17 @@ private sealed interface Step {
 }
 
 /**
- * Connecting, as a few steps: pick a Home Assistant found on the network or type its address, then
- * sign in on HA's own page (shown here). [url]: start at sign-in for this address.
+ * Connecting a Home Assistant instance: pick one found on the network or type its address, then
+ * sign in on HA's own page (shown here). [url]: prefill / re-authenticate an existing instance.
  */
 @Composable
-private fun HaSetup(vm: MainViewModel, height: androidx.compose.ui.unit.Dp, url: String? = null) {
+private fun HaSetup(
+    vm: MainViewModel,
+    height: androidx.compose.ui.unit.Dp,
+    instanceId: String? = null,
+    url: String? = null,
+    onDone: () -> Unit,
+) {
     val ha = vm.web.ha
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf<Step>(Step.Find) }
@@ -144,59 +126,89 @@ private fun HaSetup(vm: MainViewModel, height: androidx.compose.ui.unit.Dp, url:
         }
     }
 
-    when (val st = step) {
-        Step.Find -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            if (url == null) Group("Found") {
-                val found = ha.status.found
-                if (found.isEmpty()) SettingRow("Searching", icon = Res.drawable.ic_search, description = "Home Assistant on this network shows up here")
-                found.forEachIndexed { i, f ->
-                    SettingRow(
-                        f.name, icon = Res.drawable.ic_home, description = f.url.substringAfter("://"), enabled = !checking,
-                        modifier = if (i == 0) Modifier.focusRequester(autoFocus()) else Modifier,
-                        onClick = { begin(f.url) },
-                    )
-                }
-            }
-            Group(if (url == null) "Address" else "Home Assistant") {
-                var text by remember { mutableStateOf(url?.substringAfter("://").orEmpty()) }
-                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    InlineKeyboard {
-                        OutlinedTextField(
-                            text, { text = it.take(200).trim() }, Modifier.weight(1f),
-                            placeholder = { Text("homeassistant.local:8123") },
-                            singleLine = true, shape = RoundedCornerShape(20.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { begin(text) }),
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    FilledTonalButton({ begin(text) }, ButtonDefaults.shapes(), enabled = text.isNotBlank() && !checking) {
-                        if (checking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Sign in")
-                    }
-                }
-                (error ?: ha.status.error?.takeIf { url != null })?.let {
-                    Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
-                }
-            }
+    val stepIndex = when (step) {
+        Step.Find -> 0
+        is Step.SignIn, Step.Finishing -> 1
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Ico(Res.drawable.ic_home, tint = c.primary, size = 28.dp)
+            Text(
+                if (instanceId != null) "Sign in to Home Assistant" else "Add Home Assistant",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            WizardSteps(listOf("Server", "Sign in"), stepIndex)
         }
-        is Step.SignIn -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            BackHandler { step = Step.Find }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ step = Step.Find }, IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_arrow_back) }
-                Spacer(Modifier.width(8.dp))
-                Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
-            }
-            Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(24.dp))) {
-                HaLoginPage(haAuthorizeUrl(st.url, HA_DECK_CLIENT, HA_DECK_REDIRECT, st.state), st.state) { code ->
-                    step = Step.Finishing
-                    scope.launch {
-                        ha.signIn(st.url, HA_DECK_CLIENT, code).onFailure { error = it.message; step = Step.Find }
+
+        when (val st = step) {
+            Step.Find -> Column(
+                Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                if (url == null) Group("Found") {
+                    val configuredUrls = ha.status.allInstances.map { it.url.lowercase() }.toSet()
+                    val found = ha.status.found.filter { it.url.lowercase() !in configuredUrls }
+                    if (found.isEmpty()) {
+                        SettingRow("Searching", icon = Res.drawable.ic_search, description = "Home Assistant on this network shows up here") {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    found.forEachIndexed { i, f ->
+                        SettingRow(
+                            f.name, icon = Res.drawable.ic_home, description = f.url.substringAfter("://"), enabled = !checking,
+                            modifier = if (i == 0) Modifier.focusRequester(autoFocus()) else Modifier,
+                            onClick = { begin(f.url) },
+                        ) {
+                            Ico(Res.drawable.ic_g_arrow_forward, tint = c.onSurfaceVariant, size = 20.dp)
+                        }
+                    }
+                }
+                Group(if (url == null) "Address" else "Home Assistant") {
+                    var text by remember { mutableStateOf(url?.substringAfter("://").orEmpty()) }
+                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        InlineKeyboard {
+                            OutlinedTextField(
+                                text, { text = it.take(200).trim() }, Modifier.weight(1f),
+                                placeholder = { Text("homeassistant.local:8123") },
+                                singleLine = true, shape = RoundedCornerShape(20.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { begin(text) }),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        FilledTonalButton({ begin(text) }, ButtonDefaults.shapes(), enabled = text.isNotBlank() && !checking) {
+                            if (checking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Sign in")
+                        }
+                    }
+                    val instError = instanceId?.let { ha.status.instance(it)?.error }
+                    (error ?: instError?.takeIf { url != null })?.let {
+                        Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
                     }
                 }
             }
-        }
-        Step.Finishing -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            is Step.SignIn -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BackHandler { step = Step.Find }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ step = Step.Find }, IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_arrow_back) }
+                    Spacer(Modifier.width(8.dp))
+                    Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
+                }
+                Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(24.dp))) {
+                    HaLoginPage(haAuthorizeUrl(st.url, HA_DECK_CLIENT, HA_DECK_REDIRECT, st.state), st.state) { code ->
+                        step = Step.Finishing
+                        scope.launch {
+                            ha.signIn(st.url, HA_DECK_CLIENT, code, id = instanceId)
+                                .onSuccess { onDone() }
+                                .onFailure { error = it.message; step = Step.Find }
+                        }
+                    }
+                }
+            }
+            Step.Finishing -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
         }
     }
 }
@@ -238,47 +250,70 @@ private fun HaLoginPage(url: String, state: String, onCode: (String) -> Unit) {
 fun EntityPickerPanel(vm: MainViewModel, w: Widget) {
     val ha = vm.web.ha
     val view = w.type.haView ?: return
+    val instances = ha.status.allInstances
+    var activeId by remember(w.id) {
+        mutableStateOf(w.haInstance?.takeIf { id -> instances.any { it.id == id } } ?: instances.firstOrNull()?.id)
+    }
+    val inst = ha.status.instance(activeId)
     var query by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(ha.status.connected) {
-        if (!ha.status.connected) { loading = false; error = ha.status.error ?: "Not connected"; return@LaunchedEffect }
+    LaunchedEffect(activeId, inst?.connected) {
+        if (inst == null || !inst.connected) {
+            loading = false
+            error = inst?.error ?: "Not connected"
+            return@LaunchedEffect
+        }
         loading = true
-        ha.entities().onSuccess { error = null }.onFailure { error = it.message }
+        ha.entities(inst.id).onSuccess { error = null }.onFailure { error = it.message }
         loading = false
     }
-    val results = ha.catalog.filter { view.key in it.views && (query.isBlank() || matches(query, "${it.name} ${it.id} ${it.area.orEmpty()}")) }
-    val selected = w.haEntity
+    val results = ha.catalogFor(activeId).filter { view.key in it.views && (query.isBlank() || matches(query, "${it.name} ${it.id} ${it.area.orEmpty()}")) }
+    val selected = w.haEntity?.takeIf { w.haInstance == null || w.haInstance == activeId }
     fun pick(e: HaEntity) {
-        vm.updateWidget(w.withOpt("entity", e.id).withOpt("defIcon", haIcon(e.id, view)))
+        val updated = w.let { if (activeId != null) it.withOpt("ha", activeId) else it }
+            .withOpt("entity", e.id)
+            .withOpt("defIcon", haIcon(e.id, view))
+        vm.updateWidget(updated)
         vm.panel = null
     }
-    PickerFrame(query, { query = it }, empty = results.isEmpty() && !loading && error == null) { Box(Modifier.fillMaxSize()) {
-        when {
-            results.isEmpty() && loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            results.isEmpty() && error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.Center))
-            else -> {
-                val start = results.indexOfFirst { it.id == selected }.coerceAtLeast(0)
-                LazyColumn(contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    var area: String? = "\u0000"
-                    results.forEachIndexed { i, e ->
-                        if (e.area != area) {
-                            area = e.area
-                            item(key = "area:${e.area}") {
-                                Text(
-                                    e.area ?: "No area", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
-                                )
+    PickerFrame(query, { query = it }, empty = results.isEmpty() && !loading && error == null) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (instances.size > 1) {
+                Choice(
+                    options = instances.map { it.id to it.displayName },
+                    selected = activeId ?: instances.first().id,
+                    onSelect = { activeId = it },
+                )
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    results.isEmpty() && loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    results.isEmpty() && error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.Center))
+                    else -> {
+                        val start = results.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+                        LazyColumn(contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            var area: String? = "\u0000"
+                            results.forEachIndexed { i, e ->
+                                if (e.area != area) {
+                                    area = e.area
+                                    item(key = "area:${e.area}") {
+                                        Text(
+                                            e.area ?: "No area", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
+                                        )
+                                    }
+                                }
+                                item(key = "${activeId}:${e.id}") {
+                                    EntityRow(e, view, e.id == selected, if (i == start) Modifier.focusRequester(autoFocus(key = "$activeId:$query")) else Modifier) { pick(e) }
+                                }
                             }
-                        }
-                        item(key = e.id) {
-                            EntityRow(e, view, e.id == selected, if (i == start) Modifier.focusRequester(autoFocus(key = query)) else Modifier) { pick(e) }
                         }
                     }
                 }
             }
         }
-    } }
+    }
 }
 
 @Composable
@@ -316,11 +351,14 @@ fun HaEntityField(vm: MainViewModel, w: Widget) {
     val entity = w.haEntity
     val view = w.type.haView ?: return
     if (!ha.status.configured) {
-        PickerButton("Connect Home Assistant", isDefault = false, onClick = { vm.panel = Panel.HaSetup }) { Ico(Res.drawable.ic_home, tint = c.onSurface) }
+        PickerButton("Connect Home Assistant", isDefault = false, onClick = { vm.panel = Panel.HaSetup() }) { Ico(Res.drawable.ic_home, tint = c.onSurface) }
         return
     }
-    val known = ha.catalog.find { it.id == entity }
-    LaunchedEffect(entity, ha.status.connected) { if (entity != null && known == null && ha.status.connected) ha.entities() }
+    val inst = ha.status.instance(w.haInstance)
+    val known = ha.catalogFor(inst?.id).find { it.id == entity }
+    LaunchedEffect(entity, inst?.id, inst?.connected) {
+        if (entity != null && known == null && inst?.connected == true) ha.entities(inst.id)
+    }
     PickerButton(
         title = known?.name ?: vm.web.views[w.id]?.label?.takeIf { entity != null && view != dev.ryly.deck.web.HaView.VALUE } ?: entity ?: "Choose entity",
         isDefault = false,
@@ -329,4 +367,3 @@ fun HaEntityField(vm: MainViewModel, w: Widget) {
         Ico(entity?.let { GLYPHS[haIcon(it, view)] } ?: Res.drawable.ic_add, tint = c.onSurface)
     }
 }
-
