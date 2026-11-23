@@ -53,6 +53,12 @@ Rules live in two skills, as small files. Read `SKILL.md` first; it says which g
 - [deck-design](.agents/skills/deck-design/SKILL.md): every UI, text, motion and input change
 - [deck-engineering](.agents/skills/deck-engineering/SKILL.md): planning, safety, testing, architecture
 
+Step-by-step recipes for common tasks. Follow the matching one from start to finish:
+
+- [add-widget](.agents/skills/add-widget/SKILL.md), [add-setting](.agents/skills/add-setting/SKILL.md), [add-integration](.agents/skills/add-integration/SKILL.md), [screenshots](.agents/skills/screenshots/SKILL.md)
+- [deck-review](.agents/skills/deck-review/SKILL.md): review a change against the guides
+- [unslop](.agents/skills/unslop/SKILL.md): edit prose (docs, README) to remove AI patterns. Only when the user asks
+
 Docs for people are in [docs/](docs/). Don't repeat their content in the guides; link to them.
 
 The old notes in [docs/_archive/](docs/_archive/) are being moved into the guides and docs. Where they disagree, the guides win.
