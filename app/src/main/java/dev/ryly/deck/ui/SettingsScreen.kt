@@ -168,6 +168,16 @@ fun SettingsScreen(vm: MainViewModel) {
         sectionFirst[sec]?.let { r -> runCatching { r.requestFocus() } }
     }
 
+    // Coming back from anything opened over Settings (a popup, Hidden apps) refocuses the row that
+    // opened it. Without this, the layer's own restore lands on the first item.
+    val covered = vm.panel != null || openChoice != null || vm.hiddenAppsOpen
+    LaunchedEffect(covered) {
+        if (covered || inputMode != InputMode.Keyboard) return@LaunchedEffect
+        val row = lastSetting.row.takeIf { lastSetting.section == vm.settingsSection } ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(50)
+        runCatching { row.requestFocus() }
+    }
+
     /** Right from the settings tabs: back to the last focused setting, or the top after a tab change. */
     fun focusSection() {
         val row = lastSetting.row.takeIf { lastSetting.section == vm.settingsSection }
@@ -748,6 +758,14 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
             onClick = onOpenHiddenApps,
         )
         SwitchRow("Colorful Quick bar", s.colorfulButtons) { vm.updateSettings(s.copy(colorfulButtons = it)) }
+    }
+    Group("Gallery") {
+        ActionRow(
+            Res.drawable.ic_g_image,
+            "Screenshot albums",
+            description = "Choose which albums Gallery shows. Camera photos are never shown.",
+            detail = s.galleryAlbums?.size?.let { if (it > 0) "$it shown" else "None" } ?: "Default",
+        ) { vm.panel = Panel.GalleryAlbums }
     }
     Group("Status bar") {
         ChoiceRow("Clock", listOf(ClockFormat.AUTO to "Auto", ClockFormat.H12 to "12h", ClockFormat.H24 to "24h"), s.clock) {

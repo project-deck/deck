@@ -17,10 +17,11 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 **Screens on the deck**
 - **Home** or **Launcher** (the same thing): the console-style home screen (code: `Screen.LAUNCHER`, `Launcher.kt`). It has the status bar, Recents, and the Quick bar.
 - **Recents** or **Recent apps**: the horizontal row of big app icons on Home.
-- **Quick bar**: the row of round buttons on Home: Deck mode, App switcher, Files, Wi-Fi, Bluetooth, Brightness, Volume, Settings, Power (code: `SystemDock`).
+- **Quick bar**: the row of round buttons on Home: Deck mode, App switcher, Files, Gallery, Wi-Fi, Bluetooth, Brightness, Volume, Settings, Power (code: `SystemDock`).
 - **Deck mode**: the paged grid of widgets, used as the stream deck (code: `Screen.DECK`). It sits below Home.
 - **All apps**: every app, in Games and Software tabs, with filter and sort. Sometimes called App grid.
 - **App grid**: the grid of app tiles (`AppIconGrid`). Reuse it wherever apps appear as a grid.
+- **Gallery**: screenshots and saved images (not camera photos), with an album filter and a full-screen viewer. **Screenshot albums** in Settings picks which albums it shows (Screenshots and Pictures by default).
 - **App switcher**, **Notifications panel**, **Settings**.
 - **Settings tabs**: the vertical list of Settings sections on the left (Appearance, Home, Deck, Integrations, About). Not "sidebar".
 

@@ -11,6 +11,8 @@ import androidx.lifecycle.viewModelScope
 import dev.ryly.deck.data.AppEntry
 import dev.ryly.deck.data.AppFilter
 import dev.ryly.deck.data.AppPrefs
+import dev.ryly.deck.data.Photo
+import dev.ryly.deck.data.PhotoRepository
 import dev.ryly.deck.data.AppPrefsStore
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.AppSort
@@ -64,6 +66,10 @@ sealed interface Panel {
     data object Brightness : Panel
     data object Volume : Panel
     data object Power : Panel
+    /** Confirms deleting Gallery photos. */
+    data class DeletePhotos(val ids: List<Long>) : Panel
+    /** Settings -> Screenshot albums: which albums Gallery shows. */
+    data object GalleryAlbums : Panel
     data class AppOptions(val app: AppEntry) : Panel
     data class HideApp(val app: AppEntry) : Panel
     data class EditApp(val app: AppEntry) : Panel
@@ -124,6 +130,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var panel by mutableStateOf<Panel?>(null)
     var settingsOpen by mutableStateOf(false)
     var hiddenAppsOpen by mutableStateOf(false)
+    val photos = PhotoRepository(app)
+    var galleryOpen by mutableStateOf(false)
+    /** Every non-camera image, hidden albums included; refreshed each time Gallery opens. */
+    var photoList by mutableStateOf<List<Photo>>(emptyList()); private set
     var settingsSection by mutableStateOf(SettingsSection.APPEARANCE)
     var idle by mutableStateOf(Idle.AWAKE)
     var brightnessPreview by mutableStateOf<Float?>(null)
@@ -273,7 +283,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** True when the plain Home screen is visible with no overlay or panel on top. */
     val onPlainHome: Boolean
-        get() = screen == Screen.LAUNCHER && !allApps && !switcherOpen && !notificationsOpen && !settingsOpen && panel == null
+        get() = screen == Screen.LAUNCHER && !allApps && !galleryOpen && !switcherOpen && !notificationsOpen && !settingsOpen && panel == null
 
     /** Back on the plain launcher (e.g. returning from an app): put focus on the most recent app. */
     fun refocusHome() {
@@ -287,6 +297,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         panel = null
         settingsOpen = false
         hiddenAppsOpen = false
+        galleryOpen = false
         editing = false
         editingWidget = null
         pending = null
@@ -302,6 +313,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         panel = null
         settingsOpen = false
         hiddenAppsOpen = false
+        galleryOpen = false
         screen = Screen.DECK
     }
 
@@ -318,6 +330,66 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 switcherItems = switcherItems.map { if (it.pkg == app.pkg) it.copy(preview = bmp) else it }
             }
         }
+    }
+
+    fun openGallery() {
+        galleryOpen = true
+        refreshPhotos()
+    }
+
+    fun refreshPhotos() {
+        viewModelScope.launch { photoList = photos.load() }
+    }
+
+    /** Android's delete request for photos the user confirmed; Gallery launches it (it needs an activity). */
+    /** Bumped by X in Gallery. */
+    var galleryDeleteTick by mutableStateOf(0)
+    var deleteRequest by mutableStateOf<android.content.IntentSender?>(null)
+    /** Bumped after photos are deleted, so Gallery leaves selection mode. */
+    var photosDeleted by mutableStateOf(0); private set
+    /** Bumped when a delete request finishes either way, so Gallery puts focus back. */
+    var deleteFinished by mutableStateOf(0); private set
+    private var deleting: Set<Long> = emptySet()
+
+    /**
+     * Deletes photos through MediaStore. With Manage media (granted through root) Android does it
+     * without asking again; otherwise it shows its own confirmation too.
+     */
+    fun deletePhotos(ids: List<Long>) {
+        val uris = photoList.filter { it.id in ids }.map { it.uri }
+        if (uris.isEmpty()) return
+        deleting = ids.toSet()
+        deleteRequest = runCatching {
+            android.provider.MediaStore.createDeleteRequest(getApplication<Application>().contentResolver, uris).intentSender
+        }.getOrNull()
+    }
+
+    fun onDeleteResult(ok: Boolean) {
+        deleteRequest = null
+        if (ok) {
+            photoList = photoList.filter { it.id !in deleting }
+            photosDeleted++
+        }
+        deleting = emptySet()
+        deleteFinished++
+        refreshPhotos()
+    }
+
+    /** Drops a photo whose format turned out to be unsupported, so Gallery doesn't show an empty tile. */
+    fun dropPhoto(id: Long) {
+        photoList = photoList.filter { it.id != id }
+    }
+
+    fun albumShown(key: String) = settings.galleryAlbums?.contains(key) ?: PhotoRepository.isDefaultAlbum(key)
+
+    /** Gallery's photos: only the albums picked in Settings -> Screenshot albums. */
+    val galleryPhotos: List<Photo>
+        get() = photoList.filter { albumShown(it.album) }
+
+    fun setAlbumShown(key: String, shown: Boolean) {
+        // The first change turns the default into an explicit list.
+        val current = settings.galleryAlbums ?: photoList.map { it.album }.filter(PhotoRepository::isDefaultAlbum).toSet()
+        updateSettings(settings.copy(galleryAlbums = if (shown) current + key else current - key))
     }
 
     fun openSettings(section: SettingsSection) {

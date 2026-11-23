@@ -370,6 +370,7 @@ private enum class Hue(val dark: Long, val light: Long) {
     BLUE(0xFF8AB4F8, 0xFF1A73E8),
     AMBER(0xFFFDD663, 0xFFC26401),
     GREEN(0xFF81C995, 0xFF1E8E3E),
+    PINK(0xFFFF8BCB, 0xFFC2185B),
 }
 
 @Composable
@@ -419,6 +420,7 @@ private fun SystemDock(
         }
         B(Res.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
         B(Res.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
+        B(Res.drawable.ic_g_image, "Gallery", Hue.PINK) { vm.openGallery() }
         // Wi-Fi, Bluetooth and Volume show live status; long-press toggles the radios.
         when {
             net.type == NetType.ETHERNET -> B(

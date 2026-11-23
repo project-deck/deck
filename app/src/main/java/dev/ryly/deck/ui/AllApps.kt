@@ -381,7 +381,7 @@ fun AppBrowserScreen(
 }
 
 @Composable
-private fun DropdownTrigger(
+internal fun DropdownTrigger(
     icon: DrawableResource,
     label: String,
     active: Boolean,

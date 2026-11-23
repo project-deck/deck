@@ -75,7 +75,7 @@ private fun AppContent(vm: MainViewModel) {
     val s = vm.settings
     val motion = MotionScheme.expressive()
     val panelOpen = vm.panel != null || openChoice != null
-    val overlay = vm.allApps || vm.switcherOpen || vm.notificationsOpen || vm.settingsOpen || panelOpen
+    val overlay = vm.allApps || vm.galleryOpen || vm.switcherOpen || vm.notificationsOpen || vm.settingsOpen || panelOpen
 
     @Composable
     fun Themed(deck: Boolean, content: @Composable () -> Unit) =
@@ -197,6 +197,14 @@ private fun AppContent(vm: MainViewModel) {
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
                     FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { AllAppsScreen(vm) }
+                }
+
+                AnimatedVisibility(
+                    vm.galleryOpen,
+                    enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
+                    exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { GalleryScreen(vm) }
                 }
 
                 AnimatedVisibility(

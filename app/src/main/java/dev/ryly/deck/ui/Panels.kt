@@ -52,6 +52,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Switch
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.animation.AnimatedVisibility
@@ -121,7 +123,8 @@ fun BoxScope.Panels(vm: MainViewModel) {
         onDismiss = { vm.panel = null },
         hidden = vm.carry != null || (vm.panel == null && carried),
         bare = bare,
-        closeButton = last.value !is Panel.AppOptions && last.value !is Panel.HideApp && last.value !is Panel.EditApp,
+        closeButton = last.value !is Panel.AppOptions && last.value !is Panel.HideApp && last.value !is Panel.EditApp &&
+            last.value !is Panel.DeletePhotos,
         blocked = openChoice != null,
     ) {
         when (val p = last.value) {
@@ -134,6 +137,8 @@ fun BoxScope.Panels(vm: MainViewModel) {
                 SliderPanel(v, vm.device::setVolume, if (v <= 0f) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up)
             }
             Panel.Power -> PowerPanel(vm)
+            Panel.GalleryAlbums -> GalleryAlbumsPanel(vm)
+            is Panel.DeletePhotos -> DeletePhotosPanel(vm, p.ids)
             is Panel.AppOptions -> AppOptionsPanel(vm, p)
             is Panel.HideApp -> HideAppPanel(vm, p)
             is Panel.EditApp -> EditAppPanel(vm, p)
@@ -647,3 +652,47 @@ private fun parkedIcon(w: Widget): DrawableResource = w.glyph ?: defaultGlyph(w)
 
 /** Add widget's Home Assistant source key (desktops use their ids). */
 private const val HA_SOURCE = "ha"
+
+/** Settings -> Screenshot albums: one switch per album Gallery can show. */
+@Composable
+private fun GalleryAlbumsPanel(vm: MainViewModel) {
+    LaunchedEffect(Unit) { vm.refreshPhotos() }
+    val albums = remember(vm.photoList) { dev.ryly.deck.data.PhotoRepository.albums(vm.photoList) }
+    Column(Modifier.width(560.dp)) {
+        Text("Screenshot albums", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
+        if (albums.isEmpty()) {
+            Text(
+                "No albums yet.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+        } else {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                albums.forEachIndexed { i, a ->
+                    val shown = vm.albumShown(a.key)
+                    SettingRow(
+                        a.name,
+                        modifier = if (i == 0) Modifier.focusRequester(autoFocus()) else Modifier,
+                        description = "${a.count} · ${a.key.trimEnd('/')}",
+                        onClick = { vm.setAlbumShown(a.key, !shown) },
+                    ) { Switch(shown, null) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeletePhotosPanel(vm: MainViewModel, ids: List<Long>) {
+    Column(Modifier.width(420.dp)) {
+        Text(
+            if (ids.size == 1) "Delete photo?" else "Delete ${ids.size} photos?",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(start = 8.dp, bottom = 16.dp),
+        )
+        MenuItem(Res.drawable.ic_close, "Cancel", Modifier.focusRequester(autoFocus())) { vm.panel = null }
+        MenuItem(Res.drawable.ic_delete, "Delete", danger = true) {
+            vm.panel = null
+            vm.deletePhotos(ids)
+        }
+    }
+}

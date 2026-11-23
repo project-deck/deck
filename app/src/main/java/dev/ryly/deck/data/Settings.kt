@@ -24,6 +24,8 @@ data class Settings(
     val sort: AppSort = AppSort.RECENT,
     val filter: AppFilter = AppFilter.ALL,
     val closeAllBackground: Boolean = false,
+    /** Albums (MediaStore relative paths) Gallery shows; null = the default, see [PhotoRepository.isDefaultAlbum]. */
+    val galleryAlbums: Set<String>? = null,
     /** Launcher screen timeout in minutes (0 = follow Android's system timeout). */
     val homeOffAfterMin: Int = 5,
     val homeScreenOffMethod: ScreenOffMethod = ScreenOffMethod.BLANK,
@@ -79,6 +81,8 @@ class SettingsStore(context: Context) {
             sort = e("sort", d.sort, AppSort.entries.toTypedArray()),
             filter = e("filter", d.filter, AppFilter.entries.toTypedArray()),
             closeAllBackground = o.optBoolean("closeAllBackground", d.closeAllBackground),
+            galleryAlbums = o.optJSONArray("galleryAlbums")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
+                ?: d.galleryAlbums,
             homeOffAfterMin = o.optInt("homeOffAfterMin", d.homeOffAfterMin),
             homeScreenOffMethod = e("homeScreenOffMethod", d.homeScreenOffMethod, ScreenOffMethod.entries.toTypedArray()),
             homeSleepAfterMin = o.optInt("homeSleepAfterMin", d.homeSleepAfterMin),
@@ -112,6 +116,7 @@ class SettingsStore(context: Context) {
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
             .put("closeAllBackground", s.closeAllBackground)
+            .apply { s.galleryAlbums?.let { put("galleryAlbums", org.json.JSONArray(it.sorted())) } }
             .put("homeOffAfterMin", s.homeOffAfterMin)
             .put("homeScreenOffMethod", s.homeScreenOffMethod.name)
             .put("homeSleepAfterMin", s.homeSleepAfterMin)

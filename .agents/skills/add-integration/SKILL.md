@@ -41,8 +41,7 @@ Done when someone can go from nothing to a working widget without typing anythin
 ## 6. Build, document, screenshot
 
 - Build both apps: `./gradlew :app:assembleDev :desktop:compileKotlin`.
-- Add a section to `docs/integrations.md`: what it needs, how to set it up, its widgets.
 - Add screenshots of its setup and its Add widget section ([screenshots](../screenshots/SKILL.md)).
 - Add testing notes to [integrations testing](../deck-engineering/guides/testing/integrations.md) if it touches real devices or accounts.
 
-Done when both builds pass, and the docs cover setup and every widget type.
+Done when both builds pass. Don't edit `docs/` ([docs-and-screenshots](../deck-engineering/guides/workflow/docs-and-screenshots.md)).

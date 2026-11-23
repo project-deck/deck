@@ -297,8 +297,17 @@ class MainActivity : ComponentActivity() {
         val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_A -> return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_DPAD_CENTER))
-            KeyEvent.KEYCODE_BUTTON_B -> return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_BACK))
+            KeyEvent.KEYCODE_BUTTON_B -> {
+                // B is gamepad input too: without this, B after a swipe leaves touch mode on and no focus shows.
+                if (down) vm.onGamepadKey()
+                return super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_BACK))
+            }
             KeyEvent.KEYCODE_BUTTON_X -> {
+                // In Gallery, X deletes, even when touch left nothing focused.
+                if (vm.galleryOpen && vm.panel == null && !vm.settingsOpen && !vm.switcherOpen) {
+                    if (down) { vm.onGamepadKey(); vm.galleryDeleteTick++ }
+                    return true
+                }
                 if (vm.onPlainHome) {
                     if (down) {
                         vm.onGamepadKey()
@@ -335,6 +344,7 @@ class MainActivity : ComponentActivity() {
     /** Deck pages sit to the right of the launcher: R1 moves right, L1 moves left. */
     private fun shoulder(dir: Int) {
         if (vm.panel != null || vm.switcherOpen || vm.notificationsOpen) return
+        if (vm.galleryOpen && !vm.settingsOpen) return
         if (vm.hiddenAppsOpen) { vm.allAppsTab = if (dir > 0) 1 else 0; return }
         if (vm.settingsOpen) {
             val all = SettingsSection.entries

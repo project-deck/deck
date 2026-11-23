@@ -49,7 +49,6 @@ Done when both inspectors offer the same options, and every option changes what 
 ## 7. Build, document, screenshot
 
 - Build both apps: `./gradlew :app:assembleDev :desktop:compileKotlin`.
-- Add it to `docs/widgets.md` (or `docs/integrations.md`).
 - Add or update screenshots ([screenshots](../screenshots/SKILL.md)) if Add widget or an inspector looks different.
 
-Done when both builds pass and the docs list the widget. Testing beyond that follows [process](../deck-engineering/guides/workflow/process.md#testing).
+Done when both builds pass. Don't edit `docs/` ([docs-and-screenshots](../deck-engineering/guides/workflow/docs-and-screenshots.md)). Testing beyond that follows [process](../deck-engineering/guides/workflow/process.md#testing).

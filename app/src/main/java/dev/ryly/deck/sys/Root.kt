@@ -45,6 +45,10 @@ object Root {
             if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 add("pm grant $pkg ${Manifest.permission.BLUETOOTH_CONNECT}")
             }
+            if (context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                add("pm grant $pkg ${Manifest.permission.READ_MEDIA_IMAGES}")
+            }
+            if (!android.provider.MediaStore.canManageMedia(context)) add("appops set $pkg MANAGE_MEDIA allow")
             if (!NotificationService.hasAccess(context)) {
                 add("cmd notification allow_listener ${NotificationService.component(context).flattenToString()}")
             }
