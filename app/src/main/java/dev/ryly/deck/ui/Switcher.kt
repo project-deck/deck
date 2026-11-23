@@ -4,8 +4,8 @@ import dev.ryly.deck.res.*
 import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
 
+import android.app.ActivityManager
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -15,7 +15,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,6 +53,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +83,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -185,19 +187,23 @@ fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
         }
     }
 
-    val fgCount = items.count { !it.isBackground }
-    val bgCount = items.count { it.isBackground }
-    val headerText = when {
-        fgCount == 0 && bgCount == 0 -> "No apps running"
-        fgCount > 0 && bgCount > 0 ->
-            "$fgCount ${if (fgCount == 1) "app" else "apps"} running and $bgCount in the background"
-        fgCount > 0 -> "$fgCount ${if (fgCount == 1) "app" else "apps"} running"
-        else -> "$bgCount in the background"
+    val memSnapshot = remember(context) {
+        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(info)
+        val totalKb = (info.totalMem / 1024L).coerceAtLeast(1L)
+        val availKb = (info.availMem / 1024L).coerceIn(0L, totalKb)
+        totalKb to availKb
     }
+    val totalRamKb = memSnapshot.first
+    val initialAppsKb = remember { items.sumOf { it.rssKb } }
+    val currentAppsKb = items.sumOf { it.rssKb }
+    val freeRamKb = (memSnapshot.second + (initialAppsKb - currentAppsKb).coerceAtLeast(0L)).coerceAtMost(totalRamKb)
 
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val side = maxWidth * 0.06f
         val cardWidth = (maxWidth * 0.34f).coerceIn(320.dp, 460.dp)
+        val ramBarWidth = (maxWidth * 0.48f).coerceIn(240.dp, 480.dp)
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx() }
         val keepMargin = remember(density, side) {
@@ -211,23 +217,17 @@ fun SwitcherScreen(vm: MainViewModel, visibility: AnimatedVisibilityScope) {
             }
         }
 
-        // Top header layered beneath the apps and abduction glow.
-        val headerFade = motion.fastEffectsSpec<Float>()
-        AnimatedContent(
-            headerText,
-            transitionSpec = { fadeIn(headerFade) togetherWith fadeOut(headerFade) },
+        // Top RAM bar layered beneath the apps and abduction glow.
+        RamUsageBar(
+            apps = ordered,
+            totalRamKb = totalRamKb,
+            freeRamKb = freeRamKb,
+            highlightedPkg = focusedPkg ?: armedPkg,
+            width = ramBarWidth,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 28.dp),
-            label = "header",
-        ) { text ->
-            Text(
-                text,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+                .padding(top = 20.dp),
+        )
 
         // Full-screen horizontal list layered above the header; slides in/out with fade simultaneously with the background.
         with(visibility) {
@@ -423,7 +423,7 @@ private fun SwitcherCard(
     )
     val c = MaterialTheme.colorScheme
     val previewShape = RoundedCornerShape(24.dp)
-    val usageText = remember(app.rssKb, app.cpuPct) { formatUsage(app.rssKb, app.cpuPct) }
+    val cpuText = remember(app.cpuPct) { formatCpu(app.cpuPct) }
     val beamColor = c.primary
 
     Box(
@@ -525,7 +525,7 @@ private fun SwitcherCard(
                     }
                 },
         ) {
-            // Inline header: app icon + name (+ Service badge).
+            // Inline header: app icon + name (+ Service badge + CPU usage).
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -555,6 +555,15 @@ private fun SwitcherCard(
                     ) {
                         Text("Service", style = MaterialTheme.typography.labelSmall, color = c.onPrimaryContainer)
                     }
+                }
+                if (cpuText != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        cpuText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -603,40 +612,19 @@ private fun SwitcherCard(
                     }
                 }
             }
-            // Clear the focus ring + scale-up so resource usage is never overlapped.
-            Spacer(Modifier.height(14.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(22.dp)
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (usageText != null) {
-                    Text(
-                        usageText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.onSurfaceVariant.copy(alpha = 0.85f),
-                        maxLines = 1,
-                    )
-                }
-            }
+            // Bottom gutter keeps the focus ring + scale-up inside this layer's bounds when alpha < 1f.
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
-private fun formatUsage(rssKb: Long, cpuPct: Float): String? {
-    if (rssKb <= 0L && cpuPct < 0.5f) return null
-    val parts = ArrayList<String>(2)
-    if (rssKb > 0L) {
-        val mb = rssKb / 1024.0
-        parts += if (mb >= 1024.0) "%.1f GB".format(mb / 1024.0) else "${mb.roundToInt()} MB"
-    }
-    if (cpuPct >= 0.5f) {
-        parts += "${cpuPct.roundToInt()}% CPU"
-    }
-    return parts.joinToString("  ·  ")
+private fun formatRam(kb: Long): String {
+    val mb = kb / 1024.0
+    return if (mb >= 1024.0) "%.1f GB".format(mb / 1024.0) else "${mb.roundToInt()} MB"
 }
+
+private fun formatCpu(cpuPct: Float): String? =
+    if (cpuPct >= 1f) "${cpuPct.roundToInt()}% CPU" else null
 
 @Composable
 private fun SwitcherActionButton(
@@ -678,5 +666,160 @@ private fun SwitcherActionButton(
     ) {
         Ico(icon, tint = fg, size = 20.dp)
         Text(label, style = MaterialTheme.typography.titleSmall, color = fg)
+    }
+}
+
+@Composable
+private fun RamUsageBar(
+    apps: List<SwitcherApp>,
+    totalRamKb: Long,
+    freeRamKb: Long,
+    highlightedPkg: String?,
+    width: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val c = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val density = LocalDensity.current
+    val activeApps = remember(apps) { apps.filter { it.rssKb > 0L } }
+    val appsTotalKb = remember(activeApps) { activeApps.sumOf { it.rssKb } }
+    val denomKb = maxOf(totalRamKb, appsTotalKb, 1L)
+    val gap = 3.dp
+
+    val hasFreeSpace = activeApps.isEmpty() || totalRamKb > appsTotalKb
+    val initialGapCount = (activeApps.size - 1).coerceAtLeast(0) +
+        if (activeApps.isNotEmpty() && hasFreeSpace) 1 else 0
+    val availableWidth = (width - gap * initialGapCount).coerceAtLeast(0.dp)
+    val minSeg = if (activeApps.isEmpty()) 0.dp
+        else minOf(6.dp, availableWidth / (activeApps.size + if (hasFreeSpace) 1 else 0))
+
+    val rawWidths = activeApps.map { app ->
+        (availableWidth * (app.rssKb.toFloat() / denomKb)).coerceAtLeast(minSeg)
+    }
+    val rawSum = rawWidths.fold(0.dp) { acc, w -> acc + w }
+    val initialFree = (availableWidth - rawSum).coerceAtLeast(0.dp)
+    val showFree = activeApps.isEmpty() || (hasFreeSpace && initialFree >= 4.dp)
+
+    val finalAvailable = if (showFree) {
+        availableWidth
+    } else {
+        (width - gap * (activeApps.size - 1).coerceAtLeast(0)).coerceAtLeast(0.dp)
+    }
+    val scale = if (rawSum > 0.dp && (!showFree || rawSum > finalAvailable)) finalAvailable / rawSum else 1f
+    val targetWidths = rawWidths.map { it * scale }
+    val highlightedIndex = activeApps.indexOfFirst { it.pkg == highlightedPkg }.takeIf { it >= 0 }
+    val anyHighlighted = highlightedIndex != null
+
+    val lastHighlight = remember {
+        object {
+            var center = 0.dp
+            var label = ""
+        }
+    }
+    if (highlightedIndex != null) {
+        val segLeft = targetWidths.take(highlightedIndex).fold(0.dp) { acc, w -> acc + w } + gap * highlightedIndex
+        lastHighlight.center = segLeft + targetWidths[highlightedIndex] / 2f
+        lastHighlight.label = formatRam(activeApps[highlightedIndex].rssKb)
+    }
+
+    val animatedCenter by animateDpAsState(
+        lastHighlight.center,
+        motion.fastEffectsSpec(),
+        label = "ramLabelX",
+    )
+    val highlightLabelAlpha by animateFloatAsState(
+        if (anyHighlighted) 1f else 0f,
+        motion.fastEffectsSpec(),
+        label = "ramLabelAlpha",
+    )
+    var appLabelWidthPx by remember { mutableIntStateOf(0) }
+    var freeLabelWidthPx by remember { mutableIntStateOf(0) }
+    val barWidthPx = with(density) { width.toPx() }
+    val labelGapPx = with(density) { 12.dp.toPx() }
+
+    Column(modifier.width(width)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(18.dp),
+        ) {
+            if (lastHighlight.label.isNotEmpty() && highlightLabelAlpha > 0.01f) {
+                Text(
+                    lastHighlight.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.primary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .onSizeChanged { appLabelWidthPx = it.width }
+                        .graphicsLayer {
+                            val centerPx = animatedCenter.toPx()
+                            val maxX = (barWidthPx - freeLabelWidthPx - labelGapPx - appLabelWidthPx).coerceAtLeast(0f)
+                            translationX = (centerPx - appLabelWidthPx / 2f).coerceIn(0f, maxX)
+                            alpha = highlightLabelAlpha
+                        },
+                )
+            }
+            Text(
+                "${formatRam(freeRamKb)} free",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = c.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .onSizeChanged { freeLabelWidthPx = it.width },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            activeApps.forEachIndexed { index, app ->
+                key(app.pkg) {
+                    val isHighlighted = app.pkg == highlightedPkg
+                    val segWidth by animateDpAsState(
+                        targetWidths[index],
+                        motion.fastEffectsSpec(),
+                        label = "ramW",
+                    )
+                    val segHeight by animateDpAsState(
+                        if (isHighlighted) 12.dp else 8.dp,
+                        motion.fastEffectsSpec(),
+                        label = "ramH",
+                    )
+                    val segColor by animateColorAsState(
+                        when {
+                            isHighlighted -> c.primary
+                            anyHighlighted -> c.onSurfaceVariant.copy(alpha = 0.28f)
+                            else -> c.onSurfaceVariant.copy(alpha = 0.42f)
+                        },
+                        motion.fastEffectsSpec(),
+                        label = "ramC",
+                    )
+                    Box(
+                        Modifier
+                            .width(segWidth)
+                            .height(segHeight)
+                            .clip(CircleShape)
+                            .background(segColor),
+                    )
+                }
+            }
+            if (showFree) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(8.dp)
+                        .clip(CircleShape)
+                        .background(c.surfaceContainerHigh),
+                )
+            }
+        }
     }
 }

@@ -122,6 +122,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
         hidden = vm.carry != null || (vm.panel == null && carried),
         bare = bare,
         closeButton = last.value !is Panel.AppOptions && last.value !is Panel.HideApp && last.value !is Panel.EditApp,
+        blocked = openChoice != null,
     ) {
         when (val p = last.value) {
             Panel.Brightness -> {
@@ -380,7 +381,7 @@ private fun PageSettingsPanel(vm: MainViewModel, page: Int) {
             "Page ${page + 1}", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(start = 16.dp, bottom = 16.dp),
         )
-        ChoiceRow("Theme", listOf(false to "Inherit from Home", true to "Override"), own != null) { override ->
+        ChoiceRow("Colors", listOf(false to "Same as Home", true to "Custom"), own != null) { override ->
             vm.setPageLook(page, if (override) own ?: vm.settings.home else null)
         }
         AnimatedVisibility(own != null) {

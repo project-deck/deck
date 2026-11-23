@@ -46,6 +46,10 @@ When a list opens from a single choice (Sort, a picker), focus the current choic
 
 A button or d-pad binding only works on the screen it belongs to. The d-pad never switches tabs or pages unless that is its whole job there (use L1/R1 or a tap for tabs).
 
+#### 10. Touch-only controls never take focus
+
+Back and close (X) buttons are for touch only. The gamepad uses B, so they never take focus, and focus never reaches them by moving past the edge of a screen. The same goes for horizontal tabs that L1/R1 switch (All apps' Games and Software). Use `Modifier.noFocus()` from `Focus.kt`.
+
 ## Focus ring
 
 - **Always show the focus ring** while using the d-pad. Never show focus only through a change in background color or scale.

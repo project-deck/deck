@@ -58,7 +58,7 @@ enum class Screen { LAUNCHER, DECK }
 /** Light-out state of the deck: normal, dimmed backlight, or black. */
 enum class Idle { AWAKE, DIM, OFF }
 
-enum class SettingsSection { APPEARANCE, HOME, DECK, INTEGRATIONS, SETUP, ABOUT }
+enum class SettingsSection { APPEARANCE, HOME, DECK, INTEGRATIONS, ABOUT }
 
 sealed interface Panel {
     data object Brightness : Panel

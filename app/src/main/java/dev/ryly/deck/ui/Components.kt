@@ -142,7 +142,7 @@ fun AppIcon(icon: Drawable, modifier: Modifier = Modifier, fill: Boolean = false
 /** One row of a vertical option menu; highlights on focus for the gamepad. */
 @Composable
 fun MenuItem(
-    icon: DrawableResource,
+    icon: DrawableResource?,
     label: String,
     modifier: Modifier = Modifier,
     danger: Boolean = false,
@@ -166,8 +166,10 @@ fun MenuItem(
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ico(icon, tint = if (danger) c.error else if (focused) c.onSecondaryContainer else c.onSurfaceVariant)
-        Spacer(Modifier.width(16.dp))
+        if (icon != null) {
+            Ico(icon, tint = if (danger) c.error else if (focused) c.onSecondaryContainer else c.onSurfaceVariant)
+            Spacer(Modifier.width(16.dp))
+        }
         Text(label, style = MaterialTheme.typography.titleMedium, color = fg, modifier = Modifier.weight(1f))
         if (selected != null) {
             Box(
@@ -193,6 +195,7 @@ fun BoxScope.Overlay(
     hidden: Boolean = false,
     bare: Boolean = false,
     closeButton: Boolean = true,
+    blocked: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val spatial = MaterialTheme.motionScheme
@@ -214,7 +217,7 @@ fun BoxScope.Overlay(
     ) {
         if (bare) {
             FocusLayer(
-                blocked = !visible,
+                blocked = !visible || blocked,
                 Modifier.pointerInput(Unit) { detectTapGestures { } },
             ) { content() }
         } else {
@@ -230,12 +233,12 @@ fun BoxScope.Overlay(
                         Ico(Res.drawable.ic_close, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FocusLayer(
-                        blocked = !visible,
+                        blocked = !visible || blocked,
                         Modifier.padding(start = 28.dp, end = 28.dp, bottom = 28.dp, top = if (closeButton) 0.dp else 28.dp),
                     ) { content() }
                 }
             }
         }
     }
-    if (visible) BackHandler(onBack = onDismiss)
+    if (visible) BackHandler(enabled = !blocked, onBack = onDismiss)
 }

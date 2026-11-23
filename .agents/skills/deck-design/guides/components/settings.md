@@ -25,7 +25,7 @@ Each setting is one row and one focus stop: its name on the left, its current va
 | Text | The current text | See [Text](#text) |
 
 - **Reuse the components** in `SettingsScreen.kt` (`SettingRow` and the rows built on it) and `Pickers.kt`. The desktop uses the same kinds of row, with the same look.
-- **The existing `ChoiceRow`s and inline swatches** show every option and predate these rules. Switch them to a value plus a popup when you work on them.
+- **`ChoiceRow`** shows the value and opens the options popup (`ChoicePopup.kt`); a color row opens the same popup as swatches. The inspector's inline color swatches still predate these rules; switch them when you work on them.
 - **Live preview:** when a setting changes something visible (brightness, colors), show the change while it's being adjusted, not after.
 - **Descriptions:** most settings have none ([copy](../style/copy.md)).
 

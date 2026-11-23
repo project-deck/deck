@@ -74,7 +74,7 @@ private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it)
 private fun AppContent(vm: MainViewModel) {
     val s = vm.settings
     val motion = MotionScheme.expressive()
-    val panelOpen = vm.panel != null
+    val panelOpen = vm.panel != null || openChoice != null
     val overlay = vm.allApps || vm.switcherOpen || vm.notificationsOpen || vm.settingsOpen || panelOpen
 
     @Composable
@@ -224,6 +224,7 @@ private fun AppContent(vm: MainViewModel) {
                 }
 
                 Panels(vm)
+                ChoicePopupHost()
             }
         }
 

@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,20 +45,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -75,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -117,7 +117,6 @@ private val SECTIONS = listOf(
     Triple(SettingsSection.HOME, Res.drawable.ic_home, "Home"),
     Triple(SettingsSection.DECK, Res.drawable.ic_dashboard, "Deck"),
     Triple(SettingsSection.INTEGRATIONS, Res.drawable.ic_g_extension, "Integrations"),
-    Triple(SettingsSection.SETUP, Res.drawable.ic_tune, "Setup"),
     Triple(SettingsSection.ABOUT, Res.drawable.ic_info, "About"),
 )
 
@@ -125,6 +124,15 @@ private val SECTIONS = listOf(
 private class FirstSettingSlot(val requester: FocusRequester) {
     var claimed = false
 }
+
+/** Where a section's rows record themselves when focused. */
+private class LastSetting {
+    var section: SettingsSection? = null
+    var row: FocusRequester? = null
+    fun forSection(sec: SettingsSection): (FocusRequester) -> Unit = { section = sec; row = it }
+}
+
+private val LocalLastSetting = compositionLocalOf<((FocusRequester) -> Unit)?> { null }
 
 private val LocalFirstSetting = compositionLocalOf<FirstSettingSlot?> { null }
 
@@ -142,10 +150,29 @@ fun SettingsScreen(vm: MainViewModel) {
     val sectionFirst = remember { SettingsSection.entries.associateWith { FocusRequester() } }
     val sectionScrolls = remember { SettingsSection.entries.associateWith { androidx.compose.foundation.ScrollState(0) } }
 
+    /** The setting last focused in the current section; Right from the tabs returns to it. */
+    val lastSetting = remember { LastSetting() }
+
+    // Changing tabs starts the new section at the top.
+    LaunchedEffect(vm.settingsSection) {
+        if (lastSetting.section != vm.settingsSection) {
+            lastSetting.section = null
+            lastSetting.row = null
+            sectionScrolls[vm.settingsSection]?.scrollTo(0)
+        }
+    }
+
     fun focusSectionTop() {
         val sec = vm.settingsSection
         sectionScrolls[sec]?.let { sc -> scope.launch { sc.animateScrollTo(0) } }
         sectionFirst[sec]?.let { r -> runCatching { r.requestFocus() } }
+    }
+
+    /** Right from the settings tabs: back to the last focused setting, or the top after a tab change. */
+    fun focusSection() {
+        val row = lastSetting.row.takeIf { lastSetting.section == vm.settingsSection }
+        if (row != null && runCatching { row.requestFocus() }.getOrDefault(false)) return
+        focusSectionTop()
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -156,18 +183,16 @@ fun SettingsScreen(vm: MainViewModel) {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 20.dp)) {
-                        val back = remember { MutableInteractionSource() }
-                        val backFocused by back.collectIsFocusedAsState()
+                        // Touch only; the gamepad goes back with B.
                         IconButton(
                             { vm.settingsOpen = false }, IconButtonDefaults.shapes(),
-                            Modifier.focusRing(backFocused, CircleShape, gap = 2.dp),
-                            interactionSource = back,
+                            Modifier.noFocus(),
                         ) { Ico(Res.drawable.ic_arrow_back) }
                         Spacer(Modifier.width(8.dp))
                         Text("Settings", style = MaterialTheme.typography.headlineSmall)
                     }
                     // Left from the content lands back on the selected section, not the nearest one.
-                    // Right from the sidebar always jumps to the first item of the current section.
+                    // Right from the tabs returns to the setting last focused in this section (reversible).
                     Column(
                         Modifier
                             .focusRequester(railFocus)
@@ -183,7 +208,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                 modifier = (if (sec == vm.settingsSection) Modifier.focusRequester(autoFocus()) else Modifier)
                                     .onKeyEvent {
                                         if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
-                                            focusSectionTop()
+                                            focusSection()
                                             true
                                         } else false
                                     },
@@ -200,7 +225,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             selectOnFocus = false,
                             modifier = Modifier.onKeyEvent {
                                 if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
-                                    focusSectionTop()
+                                    focusSection()
                                     true
                                 } else false
                             },
@@ -216,11 +241,24 @@ fun SettingsScreen(vm: MainViewModel) {
                 ) { sec ->
                     val slot = remember(sec) { FirstSettingSlot(sectionFirst.getValue(sec)) }
                     val scroll = sectionScrolls.getValue(sec)
-                    CompositionLocalProvider(LocalFirstSetting provides slot) {
+                    // A row and a half ahead: the next row, or the next group's header and first row.
+                    CompositionLocalProvider(
+                        LocalFirstSetting provides slot,
+                        LocalLastSetting provides lastSetting.forSection(sec),
+                        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberShowAhead(140.dp),
+                    ) {
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .focusProperties { left = railFocus }
+                                .focusProperties {
+                                    left = railFocus
+                                    // Up from the first setting and Down from the last stay put.
+                                    onExit = {
+                                        if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down) {
+                                            cancelFocusChange()
+                                        }
+                                    }
+                                }
                                 .focusGroup()
                                 .verticalScroll(scroll)
                                 .padding(start = 24.dp, end = 56.dp, top = 40.dp, bottom = 48.dp)
@@ -232,7 +270,6 @@ fun SettingsScreen(vm: MainViewModel) {
                                 SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { vm.hiddenAppsOpen = true })
                                 SettingsSection.DECK -> DeckSection(vm)
                                 SettingsSection.INTEGRATIONS -> IntegrationsSection(vm)
-                                SettingsSection.SETUP -> SetupSection()
                                 SettingsSection.ABOUT -> AboutSection()
                             }
                         }
@@ -404,6 +441,9 @@ fun SettingRow(
     }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val self = remember { FocusRequester() }
+    val record = LocalLastSetting.current
+    LaunchedEffect(focused) { if (focused) record?.invoke(self) }
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(focused, enabled) { if (!focused || !enabled) editing = false }
     BackHandler(enabled = editing) { editing = false }
@@ -424,6 +464,7 @@ fun SettingRow(
     Row(
         modifier
             .then(firstModifier)
+            .focusRequester(self)
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .clip(ROW_SHAPE)
@@ -475,7 +516,7 @@ fun SettingRow(
 fun SwitchRow(title: String, checked: Boolean, description: String? = null, onChange: (Boolean) -> Unit) =
     SettingRow(title, description = description, onClick = { onChange(!checked) }) { Switch(checked, null) }
 
-/** Press A to focus the active chip, then Left/Right steps through options; A or B exits. */
+/** One of several options: the row shows the current value; A or tap opens a popup listing them. */
 @Composable
 fun <T> ChoiceRow(
     title: String,
@@ -485,14 +526,27 @@ fun <T> ChoiceRow(
     enabled: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
-    val i = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val current = options.firstOrNull { it.first == selected }?.second.orEmpty()
+    val select by rememberUpdatedState(onSelect)
+    val opener = rememberChoiceOpener()
     SettingRow(
         title,
+        modifier = Modifier.focusRequester(opener.row),
         description = description,
         enabled = enabled,
-        onStep = { d -> options.getOrNull(i + d)?.let { onSelect(it.first) } },
-    ) { editing -> Choice(options, selected, enabled, compact = true, highlightSelected = editing, onSelect = onSelect) }
+        onClick = {
+            opener.open(ChoicePopup(
+                title,
+                options.map { ChoiceOption(it.second) },
+                options.indexOfFirst { it.first == selected },
+            ) { i -> select(options[i].first) })
+        },
+    ) { ValueText(current) }
 }
+
+@Composable
+private fun ValueText(text: String) =
+    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
 
 /** Connected single-select button group. [compact] sizes it to its content (for the end of a row). */
 @Composable
@@ -594,18 +648,22 @@ private fun ActionRow(
 @Composable
 fun Swatch(
     color: Color, selected: Boolean, check: Color, size: androidx.compose.ui.unit.Dp = 48.dp,
-    dot: Boolean = false, focused: Boolean = false, onClick: () -> Unit,
+    dot: Boolean = false, focused: Boolean = false,
+    modifier: Modifier = Modifier, interaction: MutableInteractionSource? = null, onClick: () -> Unit,
 ) {
     val corner by animateFloatAsState(if (selected) 28f else 50f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "corner")
     val shape = RoundedCornerShape(percent = corner.roundToInt())
     Box(
-        Modifier
+        modifier
             .size(size)
             .focusRing(focused, shape, gap = 3.dp, width = 3.dp)
             .clip(shape)
             .background(color)
             .then(if (color.luminance() < 0.06f) Modifier.border(1.dp, check.copy(alpha = 0.25f), shape) else Modifier)
-            .clickable(onClick = onClick),
+            .then(
+                if (interaction != null) Modifier.clickable(interaction, ripple(), onClick = onClick)
+                else Modifier.clickable(onClick = onClick),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -628,11 +686,9 @@ private fun AppearanceSection(vm: MainViewModel) {
         }
         SwitchRow("Rounded text", s.roundedText) { vm.updateSettings(s.copy(roundedText = it)) }
     }
-    Group("Home") {
+    // Home's colors are also the default for every deck page.
+    Group("Colors") {
         LookRows(s.home) { vm.updateSettings(s.copy(home = it)) }
-        SwitchRow("Colorful buttons", s.colorfulButtons, description = "Tint the bottom row of home icons.") {
-            vm.updateSettings(s.copy(colorfulButtons = it))
-        }
     }
 }
 
@@ -642,42 +698,24 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
     val dark = MaterialTheme.colorScheme.isDark
     val c = MaterialTheme.colorScheme
     val seeds = remember { listOf(SEED_SYSTEM, SEED_WHITE) + COLOR_PRESETS }
-    val idx = seeds.indexOf(look.seed).coerceAtLeast(0)
-    val list = rememberLazyListState()
-    // Keep the selected swatch in view while the d-pad steps through them.
-    LaunchedEffect(idx) {
-        val info = list.layoutInfo
-        val item = info.visibleItemsInfo.find { it.index == idx }
-        if (item == null || item.offset < info.viewportStartOffset || item.offset + item.size > info.viewportEndOffset) {
-            list.animateScrollToItem(idx)
-        }
+    val current by rememberUpdatedState(look)
+    val change by rememberUpdatedState(onChange)
+    val swatches = seeds.map { seed ->
+        if (seed == SEED_SYSTEM) ChoiceOption("System", c.surfaceContainerHighest to c.onSurface, Res.drawable.ic_android)
+        else seedScheme(seed, look.style, dark).let { ChoiceOption("", it.primary to it.onPrimary) }
     }
+    val opener = rememberChoiceOpener()
     SettingRow(
         "Color",
-        wide = true,
-        onStep = { d -> seeds.getOrNull(idx + d)?.let { onChange(look.copy(seed = it)) } },
-    ) { editing ->
-        LazyRow(
-            state = list,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        ) {
-            items(seeds) { seed ->
-                val isSelected = look.seed == seed
-                if (seed == SEED_SYSTEM) {
-                    // System (Material You from the wallpaper / system theme).
-                    Box(contentAlignment = Alignment.Center) {
-                        Swatch(c.surfaceContainerHighest, isSelected, c.onSurface, size = 40.dp, focused = editing && isSelected) {
-                            onChange(look.copy(seed = SEED_SYSTEM))
-                        }
-                        if (!isSelected) Ico(Res.drawable.ic_android, tint = c.onSurfaceVariant, size = 20.dp)
-                    }
-                } else {
-                    val preview = remember(seed, look.style, dark) { seedScheme(seed, look.style, dark).let { it.primary to it.onPrimary } }
-                    Swatch(preview.first, isSelected, preview.second, size = 40.dp, focused = editing && isSelected) { onChange(look.copy(seed = seed)) }
-                }
-            }
-        }
+        modifier = Modifier.focusRequester(opener.row),
+        onClick = {
+            opener.open(ChoicePopup("Color", swatches, seeds.indexOf(look.seed), swatches = true) { i ->
+                change(current.copy(seed = seeds[i]))
+            })
+        },
+    ) {
+        val sw = swatches[seeds.indexOf(look.seed).coerceAtLeast(0)]
+        SwatchDot(sw.color!!.first, sw.color.second, 36.dp)
     }
     // Palette styles only apply to preset colors, not the system colors or monochrome.
     if (look.seed != SEED_SYSTEM && look.seed != SEED_WHITE) {
@@ -688,7 +726,7 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
         ) { onChange(look.copy(style = it)) }
     }
     ChoiceRow("Theme", THEME_OPTIONS, look.theme) { onChange(look.copy(theme = it)) }
-    SwitchRow("Pure black", look.pureBlack, description = "Use true black backgrounds for OLED.") {
+    SwitchRow("Pure black", look.pureBlack, description = "Use black backgrounds to save power on OLED screens.") {
         onChange(look.copy(pureBlack = it))
     }
 }
@@ -696,54 +734,12 @@ internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
 @Composable
 private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
     val s = vm.settings
+    val context = LocalContext.current
+    val hidden = (vm.appPrefs.hideAll + vm.appPrefs.hideRecent).size
     Group("Home") {
         ChoiceRow("Recent apps", listOf(8, 12, 16, 24).map { it to "$it" }, s.recentCount) {
             vm.updateSettings(s.copy(recentCount = it))
         }
-        ChoiceRow("Clock", listOf(ClockFormat.AUTO to "Auto", ClockFormat.H12 to "12h", ClockFormat.H24 to "24h"), s.clock) {
-            vm.updateSettings(s.copy(clock = it))
-        }
-        SwitchRow("Battery percentage", s.batteryPercent) { vm.updateSettings(s.copy(batteryPercent = it)) }
-    }
-    Group("Screen timeout") {
-        ChoiceRow(
-            "Turn off after",
-            listOf(0 to "System", 1 to "1m", 2 to "2m", 5 to "5m", 10 to "10m", 30 to "30m"),
-            s.homeOffAfterMin,
-            description = if (s.homeOffAfterMin == 0) "Follows Android's display timeout." else null,
-        ) { vm.updateSettings(s.copy(homeOffAfterMin = it)) }
-        if (s.homeOffAfterMin > 0) {
-            ChoiceRow(
-                "On timeout",
-                listOf(ScreenOffMethod.BLANK to "Blank", ScreenOffMethod.LOCK to "Lock"),
-                s.homeScreenOffMethod,
-                description = when (s.homeScreenOffMethod) {
-                    ScreenOffMethod.BLANK -> "Blacks out the screen without locking so a tap or button wakes it."
-                    ScreenOffMethod.LOCK -> "Locks the device and puts it to sleep."
-                },
-            ) { vm.updateSettings(s.copy(homeScreenOffMethod = it)) }
-            if (s.homeScreenOffMethod == ScreenOffMethod.BLANK) {
-                ChoiceRow(
-                    "Lock after",
-                    listOf(0 to "Never", 5 to "5m", 15 to "15m", 30 to "30m", 60 to "1h"),
-                    s.homeSleepAfterMin,
-                    description = "Locks the device after the screen stays blank this long.",
-                ) { vm.updateSettings(s.copy(homeSleepAfterMin = it)) }
-            }
-        }
-    }
-    val hidden = (vm.appPrefs.hideAll + vm.appPrefs.hideRecent).size
-    Group("Apps") {
-        ChoiceRow(
-            "Close all",
-            listOf(false to "Foreground", true to "All"),
-            s.closeAllBackground,
-            description = if (s.closeAllBackground) {
-                "Closes open apps and stops background services too."
-            } else {
-                "Only closes open apps, keeping background services running."
-            },
-        ) { vm.updateSettings(s.copy(closeAllBackground = it)) }
         ActionRow(
             Res.drawable.ic_visibility_off,
             "Hidden apps",
@@ -751,6 +747,42 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
             detail = if (hidden > 0) "$hidden hidden" else "None",
             onClick = onOpenHiddenApps,
         )
+        SwitchRow("Colorful Quick bar", s.colorfulButtons) { vm.updateSettings(s.copy(colorfulButtons = it)) }
+    }
+    Group("Status bar") {
+        ChoiceRow("Clock", listOf(ClockFormat.AUTO to "Auto", ClockFormat.H12 to "12h", ClockFormat.H24 to "24h"), s.clock) {
+            vm.updateSettings(s.copy(clock = it))
+        }
+        SwitchRow("Battery percentage", s.batteryPercent) { vm.updateSettings(s.copy(batteryPercent = it)) }
+    }
+    Group("App switcher") {
+        ChoiceRow(
+            "Close all closes",
+            listOf(false to "Apps", true to "Apps and services"),
+            s.closeAllBackground,
+            description = if (s.closeAllBackground) "Also stops apps running in the background, like music." else null,
+        ) { vm.updateSettings(s.copy(closeAllBackground = it)) }
+    }
+    Group("When idle") {
+        ScreenOffRows(
+            offOptions = listOf(0 to "System", 1 to "1m", 2 to "2m", 5 to "5m", 10 to "10m", 30 to "30m"),
+            offMin = s.homeOffAfterMin,
+            offDescription = if (s.homeOffAfterMin == 0) "Follows Android's screen timeout."
+            else "Turn the screen off when it hasn't been touched for this long.",
+            method = s.homeScreenOffMethod,
+            lockOptions = listOf(0 to "Never", 5 to "5m", 15 to "15m", 30 to "30m", 60 to "1h"),
+            lockMin = s.homeSleepAfterMin,
+            onOff = { vm.updateSettings(s.copy(homeOffAfterMin = it)) },
+            onMethod = { vm.updateSettings(s.copy(homeScreenOffMethod = it)) },
+            onLock = { vm.updateSettings(s.copy(homeSleepAfterMin = it)) },
+        )
+    }
+    Group("Default home app") {
+        ActionRow(
+            Res.drawable.ic_home_app_logo,
+            "Set Deck as home app",
+            description = "Opens Android settings, where you pick the app the home button opens.",
+        ) { runCatching { context.startActivity(AppRepository.HOME_SETTINGS) } }
     }
 }
 
@@ -758,64 +790,93 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
 private fun DeckSection(vm: MainViewModel) {
     val s = vm.settings
     DisposableEffect(Unit) { onDispose { vm.brightnessPreview = null } }
-    Group("Brightness") {
+    Group("Grid") {
+        StepperRow("Columns", vm.layout.cols, 3, 8) { vm.setGrid(it, vm.layout.rows) }
+        StepperRow("Rows", vm.layout.rows, 2, 5) { vm.setGrid(vm.layout.cols, it) }
+    }
+    Group("Docking") {
+        SwitchRow("Open Deck mode when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }
+        SwitchRow("Go Home when undocked", s.autoHome) { vm.updateSettings(s.copy(autoHome = it)) }
+    }
+    Group("Sound") {
+        SwitchRow("Tap sounds", s.tapSounds) { vm.setTapSounds(it) }
+    }
+    Group("Screen") {
         SwitchRow(
-            "Custom deck brightness",
+            "Separate brightness",
             s.deckBrightnessOn,
-            description = "Use a separate brightness level while on the deck.",
+            description = "Use a different brightness in Deck mode than in the rest of the device.",
         ) { vm.updateSettings(s.copy(deckBrightnessOn = it)) }
         if (s.deckBrightnessOn) {
-            SliderRow("Level", s.deckBrightness, 0.02f..1f, onChangeFinished = { vm.brightnessPreview = null }) {
+            SliderRow("Brightness", s.deckBrightness, 0.02f..1f, onChangeFinished = { vm.brightnessPreview = null }) {
                 vm.brightnessPreview = it
                 vm.updateSettings(s.copy(deckBrightness = it))
             }
         }
-        ChoiceRow("Dim after", listOf(0 to "Off", 15 to "15s", 30 to "30s", 60 to "1m", 300 to "5m"), s.dimAfterSec) {
-            vm.updateSettings(s.copy(dimAfterSec = it))
-        }
-        SliderRow("Dim level", s.dimFactor, 0.05f..0.8f, onChangeFinished = { vm.brightnessPreview = null }) {
-            val base = if (s.deckBrightnessOn) s.deckBrightness else vm.device.brightness.value
-            vm.brightnessPreview = base * it
-            vm.updateSettings(s.copy(dimFactor = it))
-        }
-        ChoiceRow("Turn off after", listOf(0 to "Off", 5 to "5m", 10 to "10m", 30 to "30m", 60 to "1h"), s.offAfterMin) {
-            vm.updateSettings(s.copy(offAfterMin = it))
-        }
-        ChoiceRow(
-            "On timeout",
-            listOf(ScreenOffMethod.BLANK to "Blank", ScreenOffMethod.LOCK to "Lock"),
-            s.screenOffMethod,
-            description = when (s.screenOffMethod) {
-                ScreenOffMethod.BLANK -> "Blacks out the screen without locking so a tap wakes it."
-                ScreenOffMethod.LOCK -> "Locks the device and puts it to sleep."
-            },
-        ) { vm.updateSettings(s.copy(screenOffMethod = it)) }
-        if (s.screenOffMethod == ScreenOffMethod.BLANK) {
-            ChoiceRow(
-                "Lock after",
-                listOf(0 to "Never", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h"),
-                s.sleepAfterMin,
-                description = "Locks the device after the screen stays blank this long.",
-            ) { vm.updateSettings(s.copy(sleepAfterMin = it)) }
-        }
         SwitchRow(
             "Pixel shift",
             s.pixelShift,
-            description = "Slightly shifts widgets every minute to reduce OLED burn-in.",
+            description = "Move widgets slightly every minute to prevent OLED burn-in.",
         ) { vm.updateSettings(s.copy(pixelShift = it)) }
     }
-    Group("Sound") {
-        SwitchRow("Tap sounds", s.tapSounds, description = "Play click sounds when tapping deck widgets.") {
-            vm.setTapSounds(it)
+    Group("When idle") {
+        ChoiceRow(
+            "Dim after",
+            listOf(0 to "Off", 15 to "15s", 30 to "30s", 60 to "1m", 300 to "5m"),
+            s.dimAfterSec,
+            description = "Lower the brightness when the screen hasn't been touched for this long.",
+        ) { vm.updateSettings(s.copy(dimAfterSec = it)) }
+        if (s.dimAfterSec > 0) {
+            SliderRow("Dim brightness", s.dimFactor, 0.05f..0.8f, onChangeFinished = { vm.brightnessPreview = null }) {
+                val base = if (s.deckBrightnessOn) s.deckBrightness else vm.device.brightness.value
+                vm.brightnessPreview = base * it
+                vm.updateSettings(s.copy(dimFactor = it))
+            }
         }
+        ScreenOffRows(
+            offOptions = listOf(0 to "Off", 5 to "5m", 10 to "10m", 30 to "30m", 60 to "1h"),
+            offMin = s.offAfterMin,
+            offDescription = "Turn the screen off when it hasn't been touched for this long.",
+            method = s.screenOffMethod,
+            lockOptions = listOf(0 to "Never", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h"),
+            lockMin = s.sleepAfterMin,
+            onOff = { vm.updateSettings(s.copy(offAfterMin = it)) },
+            onMethod = { vm.updateSettings(s.copy(screenOffMethod = it)) },
+            onLock = { vm.updateSettings(s.copy(sleepAfterMin = it)) },
+        )
     }
-    Group("Docking") {
-        SwitchRow("Open deck when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }
-        SwitchRow("Return home when undocked", s.autoHome) { vm.updateSettings(s.copy(autoHome = it)) }
-    }
-    Group("Grid") {
-        StepperRow("Columns", vm.layout.cols, 3, 8) { vm.setGrid(it, vm.layout.rows) }
-        StepperRow("Rows", vm.layout.rows, 2, 5) { vm.setGrid(vm.layout.cols, it) }
+}
+
+/** Screen off after, how it turns off, and when a blank screen locks. Shared by Home and Deck mode. */
+@Composable
+private fun ScreenOffRows(
+    offOptions: List<Pair<Int, String>>,
+    offMin: Int,
+    offDescription: String,
+    method: ScreenOffMethod,
+    lockOptions: List<Pair<Int, String>>,
+    lockMin: Int,
+    onOff: (Int) -> Unit,
+    onMethod: (ScreenOffMethod) -> Unit,
+    onLock: (Int) -> Unit,
+) {
+    ChoiceRow("Screen off after", offOptions, offMin, description = offDescription, onSelect = onOff)
+    if (offMin <= 0) return
+    ChoiceRow(
+        "Turn off by",
+        listOf(ScreenOffMethod.BLANK to "Blank", ScreenOffMethod.LOCK to "Lock"),
+        method,
+        description = "Blank turns the screen black, and a tap wakes it. Lock locks the device.",
+        onSelect = onMethod,
+    )
+    if (method == ScreenOffMethod.BLANK) {
+        ChoiceRow(
+            "Lock after",
+            lockOptions,
+            lockMin,
+            description = "Lock the device once the screen has been blank this long.",
+            onSelect = onLock,
+        )
     }
 }
 
@@ -1133,17 +1194,6 @@ internal fun WizardSteps(labels: List<String>, active: Int) {
     }
 }
 
-@Composable
-private fun SetupSection() {
-    val context = LocalContext.current
-    Group("Setup") {
-        ActionRow(
-            Res.drawable.ic_home_app_logo,
-            "Default home app",
-            description = "Set Deck as your default launcher.",
-        ) { runCatching { context.startActivity(AppRepository.HOME_SETTINGS) } }
-    }
-}
 
 @Composable
 private fun AboutSection() {

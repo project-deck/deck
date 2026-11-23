@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui
 
+import androidx.compose.ui.unit.Dp
 import dev.ryly.deck.ui.common.*
 
 import android.view.inputmethod.EditorInfo
@@ -133,4 +134,24 @@ fun InlineKeyboard(content: @Composable () -> Unit) {
         },
         content = content,
     )
+}
+
+/**
+ * Scrolls focus into view with [ahead] of room past it, so the next item (and a group header
+ * before it) shows too (gamepad guide, rule 6). Capped so the focused item stays fully visible.
+ */
+@Composable
+fun rememberShowAhead(ahead: Dp): androidx.compose.foundation.gestures.BringIntoViewSpec {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return remember(density, ahead) {
+        val m = with(density) { ahead.toPx() }
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val margin = m.coerceAtMost((containerSize - size) / 2f).coerceAtLeast(0f)
+                val start = offset - margin
+                val end = offset + size + margin - containerSize
+                return when { start < 0f -> start; end > 0f -> end; else -> 0f }
+            }
+        }
+    }
 }

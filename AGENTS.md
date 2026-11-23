@@ -22,7 +22,7 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **All apps**: every app, in Games and Software tabs, with filter and sort. Sometimes called App grid.
 - **App grid**: the grid of app tiles (`AppIconGrid`). Reuse it wherever apps appear as a grid.
 - **App switcher**, **Notifications panel**, **Settings**.
-- **Settings tabs**: the vertical list of Settings sections on the left (Appearance, Home, Deck, Integrations, Setup, About). Not "sidebar".
+- **Settings tabs**: the vertical list of Settings sections on the left (Appearance, Home, Deck, Integrations, About). Not "sidebar".
 
 **Deck mode**
 - **Widget**: one tile on the grid. Its **type** (`WidgetType`) is fixed. Its **look** comes from its label, icon (**glyph**), color, **tone** (Bright, Dim, Flat) and shape.
