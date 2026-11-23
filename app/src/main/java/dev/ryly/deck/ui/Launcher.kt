@@ -226,7 +226,7 @@ fun LauncherScreen(vm: MainViewModel) {
                     .focusRestorer(),
             ) {
                 itemsIndexed(recents, key = { _, a -> a.key }) { index, app ->
-                    TileName(if (allNames) app.label else null, tile, Modifier.animateItem()) {
+                    TileName(if (allNames) app.label else null, tile, focusedKey == app.key, app.hostIcon, Modifier.animateItem()) {
                         AppTile(
                             size = tile,
                             selected = touchedKey == app.key,
@@ -248,7 +248,7 @@ fun LauncherScreen(vm: MainViewModel) {
                     }
                 }
                 item(key = "all") {
-                    TileName(if (allNames) "All apps" else null, tile) {
+                    TileName(if (allNames) "All apps" else null, tile, focusedKey == "all") {
                         AppTile(
                             size = tile,
                             onClick = { touchedKey = null; vm.allApps = true },
@@ -307,18 +307,22 @@ private fun CenteredAt(
                 p.place(px, 0)
             }
         },
-    ) {
-        if (icon != null) Box(Modifier.size(if (small) 18.dp else 28.dp).clip(RoundedCornerShape(8.dp))) { AppIcon(icon, Modifier.fillMaxSize()) }
-        Text(
-            text,
-            style = if (small) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Medium,
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-    }
+    ) { TileLabelContent(text, color, small, icon) }
+}
+
+/** A tile's name: the host app's icon (for shortcuts) and the name. Shared by the focused name and all names. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.TileLabelContent(text: String, color: Color, small: Boolean, icon: Drawable?) {
+    if (icon != null) Box(Modifier.size(if (small) 18.dp else 28.dp).clip(RoundedCornerShape(8.dp))) { AppIcon(icon, Modifier.fillMaxSize()) }
+    Text(
+        text,
+        style = if (small) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Medium,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f, fill = false),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -656,21 +660,29 @@ private fun WifiGlyph(level: Int, on: Color) {
 
 
 /** Room above each Recents tile for its name: the name's line plus a gap clear of the focus ring. */
-private val NAME_SPACE = 44.dp
+private val NAME_SPACE = 60.dp
 
 /** A Recents tile with its [name] above it (where the focused name shows otherwise), when names always show. */
 @Composable
-private fun TileName(name: String?, width: Dp, modifier: Modifier = Modifier, tile: @Composable () -> Unit) {
+private fun TileName(
+    name: String?,
+    width: Dp,
+    focused: Boolean,
+    icon: Drawable? = null,
+    modifier: Modifier = Modifier,
+    tile: @Composable () -> Unit,
+) {
     if (name == null) return Box(modifier) { tile() }
+    val c = MaterialTheme.colorScheme
+    val color by androidx.compose.animation.animateColorAsState(
+        if (focused) c.primary else c.onSurfaceVariant, MaterialTheme.motionScheme.fastEffectsSpec(), label = "name",
+    )
     androidx.compose.foundation.layout.Column(modifier.width(width), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            name,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier.height(NAME_SPACE).wrapContentHeight(Alignment.Top),
-        )
+        Row(
+            Modifier.height(NAME_SPACE).wrapContentHeight(Alignment.Top),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) { TileLabelContent(name, color, small = false, icon = icon) }
         tile()
     }
 }

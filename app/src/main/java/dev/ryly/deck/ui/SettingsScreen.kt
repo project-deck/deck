@@ -845,6 +845,11 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             s.closeAllBackground,
             description = if (s.closeAllBackground) "Also stops apps running in the background, like music." else null,
         ) { vm.updateSettings(s.copy(closeAllBackground = it)) }
+        SwitchRow(
+            "Show system memory",
+            s.switcherSystemRam,
+            description = "Also show the memory Android and other processes use, out of all memory.",
+        ) { vm.updateSettings(s.copy(switcherSystemRam = it)) }
     }
     Group("When idle") {
         ScreenOffRows(

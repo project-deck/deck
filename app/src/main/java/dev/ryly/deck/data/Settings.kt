@@ -42,6 +42,8 @@ data class Settings(
     val sort: AppSort = AppSort.RECENT,
     val filter: AppFilter = AppFilter.ALL,
     val closeAllBackground: Boolean = false,
+    /** The App switcher's memory bar also shows what Android and other processes use, out of all RAM. */
+    val switcherSystemRam: Boolean = false,
     /** Albums (MediaStore relative paths) Gallery shows; null = the default, see [PhotoRepository.isDefaultAlbum]. */
     val galleryAlbums: Set<String>? = null,
     /** Launcher screen timeout in minutes (0 = follow Android's system timeout). */
@@ -135,6 +137,7 @@ class SettingsStore(context: Context) {
             sort = e("sort", d.sort, AppSort.entries.toTypedArray()),
             filter = e("filter", d.filter, AppFilter.entries.toTypedArray()),
             closeAllBackground = o.optBoolean("closeAllBackground", d.closeAllBackground),
+            switcherSystemRam = o.optBoolean("switcherSystemRam", d.switcherSystemRam),
             galleryAlbums = o.optJSONArray("galleryAlbums")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
                 ?: d.galleryAlbums,
             homeOffAfterMin = o.optInt("homeOffAfterMin", d.homeOffAfterMin),
@@ -187,7 +190,7 @@ class SettingsStore(context: Context) {
             .put("swipeUp", s.swipeUp.name).put("swipeDown", s.swipeDown.name)
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
-            .put("closeAllBackground", s.closeAllBackground)
+            .put("closeAllBackground", s.closeAllBackground).put("switcherSystemRam", s.switcherSystemRam)
             .apply { s.galleryAlbums?.let { put("galleryAlbums", org.json.JSONArray(it.sorted())) } }
             .put("homeOffAfterMin", s.homeOffAfterMin)
             .put("homeScreenOffMethod", s.homeScreenOffMethod.name)
