@@ -63,8 +63,9 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         Store.load(this)
         feedback = Feedback(this)
-        suggest = Suggest(this) { words ->
+        suggest = Suggest(this) { words, showOffensive ->
             state.suggestions = words
+            state.offerShowOffensive = showOffensive
             state.clampTopFocus()
         }
     }
@@ -224,6 +225,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     private fun refreshSuggestions() {
         if (!state.field.suggestions) {
             state.suggestions = emptyList()
+            state.offerShowOffensive = false
             state.clampTopFocus()
             return
         }
@@ -328,12 +330,26 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         state.pickSuggestion(word)
     }
 
-    /** The row above the keys: a suggestion, or the show-password toggle. */
+    fun showOffensiveWords() {
+        feedback.press(settings, Fn.SHIFT)
+        Store.update(this) { it.copy(hideOffensiveWords = false) }
+        refreshSuggestions()
+    }
+
+    /** The row above the keys: a suggestion (or the show-password toggle), or the close button. */
     fun pressTop(index: Int) {
-        if (state.field.password && !state.field.visiblePassword) {
-            feedback.press(settings, Fn.SHIFT)
-            state.togglePasswordShown()
-        } else state.suggestions.getOrNull(index)?.let(::pickSuggestion)
+        if (index == state.leftTopCount) {
+            cancel()
+            return
+        }
+        when {
+            state.field.password && !state.field.visiblePassword -> {
+                feedback.press(settings, Fn.SHIFT)
+                state.togglePasswordShown()
+            }
+            state.offerShowOffensive && index == 0 -> showOffensiveWords()
+            else -> state.suggestions.getOrNull(index)?.let(::pickSuggestion)
+        }
     }
 
     /** Shift: once for one letter, twice quickly for caps lock, once more turns it off. */
@@ -351,16 +367,29 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
      * A held gamepad button. [onTap] runs on release when nothing else ran, [onLong] once after
      * the repeat delay, and [onRepeat] after the delay and then at the repeat rate.
      */
-    private class Hold(val keyCode: Int, val onTap: (() -> Unit)?, val onLong: (() -> Unit)?, val onRepeat: (() -> Unit)?) {
+    private class Hold(
+        val keyCode: Int,
+        val onTap: (() -> Unit)?,
+        val onLong: (() -> Unit)?,
+        val onLongRelease: (() -> Unit)?,
+        val onRepeat: (() -> Unit)?,
+    ) {
         var fired = false
         var tick: Runnable? = null
     }
 
-    private fun startHold(keyCode: Int, onDown: (() -> Unit)? = null, onTap: (() -> Unit)? = null, onLong: (() -> Unit)? = null, onRepeat: (() -> Unit)? = null) {
+    private fun startHold(
+        keyCode: Int,
+        onDown: (() -> Unit)? = null,
+        onTap: (() -> Unit)? = null,
+        onLong: (() -> Unit)? = null,
+        onLongRelease: (() -> Unit)? = null,
+        onRepeat: (() -> Unit)? = null,
+    ) {
         endHold(tap = false)
         onDown?.invoke()
         if (onTap == null && onLong == null && onRepeat == null) return
-        val h = Hold(keyCode, onTap, onLong, onRepeat)
+        val h = Hold(keyCode, onTap, onLong, onLongRelease, onRepeat)
         hold = h
         val interval = 1000L / settings.repeatRate.coerceAtLeast(1)
         val tick = object : Runnable {
@@ -380,7 +409,10 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         val h = hold ?: return
         hold = null
         h.tick?.let(handler::removeCallbacks)
-        if (tap && !h.fired) h.onTap?.invoke()
+        if (tap) {
+            if (!h.fired) h.onTap?.invoke()
+            else h.onLongRelease?.invoke()
+        }
     }
 
     // ---- Gamepad ---------------------------------------------------------------------------------
@@ -427,7 +459,12 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         if (state.topFocus >= 0) { pressTop(state.topFocus); return }
         val key = state.focusedKey ?: return
         when {
-            holdsAccents(key) -> startHold(keyCode, onTap = { press(key) }, onLong = { openAccents(key) })
+            holdsAccents(key) -> startHold(
+                keyCode,
+                onTap = { press(key) },
+                onLong = { openAccents(key) },
+                onLongRelease = { state.accents?.let { a -> pickAccent(a.chars[a.index]) } },
+            )
             repeats(key) -> startHold(keyCode, onDown = { press(key) }, onRepeat = { press(key) })
             else -> press(key)
         }
@@ -442,9 +479,11 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     private fun doAction(action: Action, keyCode: Int) {
         when (action) {
-            Action.BACKSPACE ->
-                if (state.accents != null) state.closeAccents()
-                else holdKey(keyCode, Fn.BACKSPACE)
+            Action.BACKSPACE -> when {
+                state.accents != null -> state.closeAccents()
+                state.cursor == 0 -> cancel()
+                else -> holdKey(keyCode, Fn.BACKSPACE)
+            }
             Action.SPACE -> if (state.accents == null) holdKey(keyCode, Fn.SPACE)
             Action.OK -> {
                 state.grid.key(Fn.OK)?.let(state::flash)
@@ -460,6 +499,10 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
                     picked >= 0 -> pressTop(picked)
                     state.topFocus >= 0 -> feedback.press(settings, Fn.CHAR)
                 }
+            }
+            Action.PICK_TOP_SUGGESTION -> if (state.accents == null) {
+                if (state.offerShowOffensive) showOffensiveWords()
+                else state.suggestions.firstOrNull()?.let(::pickSuggestion)
             }
             Action.CURSOR_LEFT -> holdKey(keyCode, Fn.LEFT) { feedback.press(settings, Fn.LEFT); state.moveCursor(-1) }
             Action.CURSOR_RIGHT -> holdKey(keyCode, Fn.RIGHT) { feedback.press(settings, Fn.RIGHT); state.moveCursor(1) }

@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,10 +56,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +78,7 @@ import androidx.compose.ui.zIndex
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.ui.common.AppTheme
 import dev.ryly.deck.ui.common.innerFocusRing
+import kotlin.math.exp
 
 private val GAP = 8.dp
 private val TOP_ROW = 44.dp
@@ -177,7 +182,7 @@ fun KeyboardUi(svc: KeyboardService) {
                 ) {
                     TopRow(svc, hints, Modifier.width(gridW).height(TOP_ROW))
                     Box(Modifier.padding(top = GAP).size(gridW, gridH)) {
-                        for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch)
+                        for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
                         svc.state.accents?.let { AccentsPopup(svc, it, cw, ch, gridW) }
                     }
                 }
@@ -206,6 +211,34 @@ private fun TextBox(svc: KeyboardService, modifier: Modifier) {
     val cursorIdx = if (empty) 0 else s.cursor
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val scroll = rememberScrollState()
+    val animate = svc.settings.animations
+    var cursorPhase by remember { mutableFloatStateOf(0f) }
+    var cursorShine by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(s.text, s.cursor) {
+        if (animate) cursorShine = 1f
+    }
+    LaunchedEffect(animate) {
+        if (!animate) {
+            cursorShine = 0f
+            return@LaunchedEffect
+        }
+        var prev = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (prev != 0L) {
+                    val dt = ((now - prev) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val speed = (60f + cursorShine * 560f) / 360f
+                    cursorPhase = (cursorPhase + speed * dt) % 1f
+                    if (cursorShine > 0.001f) {
+                        cursorShine *= exp(-dt / 0.42f)
+                        if (cursorShine < 0.001f) cursorShine = 0f
+                    }
+                }
+                prev = now
+            }
+        }
+    }
 
     LaunchedEffect(cursorIdx, shown, layout) {
         val l = layout ?: return@LaunchedEffect
@@ -238,8 +271,24 @@ private fun TextBox(svc: KeyboardService, modifier: Modifier) {
                         drawContent()
                         val l = layout ?: return@drawWithContent
                         val r = l.getCursorRect(cursorIdx.coerceAtMost(l.layoutInput.text.length))
-                        val w = 2.dp.toPx()
-                        drawRect(scheme.primary, Offset(r.left - w / 2, r.top), Size(w, r.height))
+                        val w = 2.5.dp.toPx()
+                        val shift = cursorPhase * r.height
+                        val crest = lerp(scheme.primary, Color.White, 0.35f + 0.55f * cursorShine)
+                        val brush = Brush.linearGradient(
+                            0f to scheme.primary,
+                            0.35f to scheme.tertiary,
+                            0.65f to crest,
+                            1f to scheme.primary,
+                            start = Offset(r.left, r.top + shift),
+                            end = Offset(r.left, r.top + shift + r.height.coerceAtLeast(1f)),
+                            tileMode = TileMode.Repeated,
+                        )
+                        drawRoundRect(
+                            brush = brush,
+                            topLeft = Offset(r.left - w / 2, r.top),
+                            size = Size(w, r.height),
+                            cornerRadius = CornerRadius(w / 2),
+                        )
                     },
             )
         }
@@ -254,27 +303,51 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     // The suggestions button's hint sits on the first item, where it jumps to.
     val hint = if (hints) svc.settings.padFor(Action.SUGGESTIONS)?.label else null
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(GAP), verticalAlignment = Alignment.CenterVertically) {
-        if (s.field.password && !s.field.visiblePassword) {
-            val on = s.showPassword
-            Chip(
-                focused = s.usingPad && s.topFocus == 0,
-                container = if (on) scheme.secondary else scheme.surfaceContainerHigh,
-                content = if (on) scheme.onSecondary else scheme.onSurfaceVariant,
-                hint = hint,
-                onClick = { s.usingPad = false; svc.pressTop(0) },
-            ) { Icon(painterResource(if (on) R.drawable.ic_show else R.drawable.ic_hide), null, Modifier.size(22.dp)) }
-        } else {
-            s.suggestions.forEachIndexed { i, word ->
+    val pickTopPad = svc.settings.padFor(Action.PICK_TOP_SUGGESTION)
+    val pickTopHint = if (hints) pickTopPad?.label else null
+    val cancelHint = if (hints) svc.settings.padFor(Action.CANCEL)?.label else null
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(GAP), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(GAP),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (s.field.password && !s.field.visiblePassword) {
+                val on = s.showPassword
                 Chip(
-                    focused = s.usingPad && s.topFocus == i,
+                    focused = s.usingPad && s.topFocus == 0,
+                    container = if (on) scheme.secondary else scheme.surfaceContainerHigh,
+                    content = if (on) scheme.onSecondary else scheme.onSurfaceVariant,
+                    hint = hint,
+                    onClick = { s.usingPad = false; svc.pressTop(0) },
+                ) { Icon(painterResource(if (on) R.drawable.ic_show else R.drawable.ic_hide), null, Modifier.size(22.dp)) }
+            } else if (s.offerShowOffensive) {
+                Chip(
+                    focused = s.usingPad && s.topFocus == 0,
                     container = scheme.surfaceContainerHigh,
-                    content = scheme.onSurface,
-                    hint = hint.takeIf { i == 0 },
-                    onClick = { s.usingPad = false; svc.pickSuggestion(word) },
-                ) { Text(word, style = MaterialTheme.typography.titleMedium) }
+                    content = scheme.onSurfaceVariant,
+                    hint = hint,
+                    onClick = { s.usingPad = false; svc.showOffensiveWords() },
+                ) { Text("Suggest offensive words", style = MaterialTheme.typography.titleMedium) }
+            } else {
+                s.suggestions.forEachIndexed { i, word ->
+                    Chip(
+                        focused = s.usingPad && s.topFocus == i,
+                        container = if (i == 0 && pickTopPad != null) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,
+                        content = scheme.onSurface,
+                        hint = (pickTopHint ?: hint).takeIf { i == 0 },
+                        onClick = { s.usingPad = false; svc.pickSuggestion(word) },
+                    ) { Text(word, style = MaterialTheme.typography.titleMedium) }
+                }
             }
         }
+        Chip(
+            focused = s.usingPad && s.topFocus == s.leftTopCount,
+            container = scheme.surfaceContainerHigh,
+            content = scheme.onSurfaceVariant,
+            hint = cancelHint,
+            onClick = { s.usingPad = false; svc.cancel() },
+        ) { Icon(painterResource(R.drawable.ic_close), null, Modifier.size(22.dp)) }
     }
 }
 
@@ -301,7 +374,7 @@ private fun Chip(focused: Boolean, container: Color, content: Color, hint: Strin
 private fun keyShape(cell: Dp) = RoundedCornerShape(cell * 0.28f)
 
 @Composable
-private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: Dp) {
+private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: Dp, gridW: Dp) {
     val cell = min(cw, ch)
     val s = svc.state
     val scheme = MaterialTheme.colorScheme
@@ -360,7 +433,33 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
                         val quick = withTimeoutOrNull(delay) { up = waitForUpOrCancellation(); true } != null
                         when {
                             quick -> if (up != null) svc.press(key)
-                            svc.holdsAccents(key) -> { svc.openAccents(key); waitForUpOrCancellation() }
+                            svc.holdsAccents(key) -> {
+                                svc.openAccents(key)
+                                var released = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull() ?: break
+                                    val a = s.accents ?: break
+                                    val n = a.chars.size
+                                    val padPx = 6.dp.toPx()
+                                    val cwPx = cw.toPx()
+                                    val gapPx = GAP.toPx()
+                                    val wPx = cwPx * n + gapPx * (n - 1) + padPx * 2
+                                    val keyLeftPx = (cwPx + gapPx) * key.col
+                                    val popupLeftPx = (keyLeftPx + cwPx / 2 - wPx / 2).coerceIn(0f, (gridW.toPx() - wPx).coerceAtLeast(0f))
+                                    val gridX = keyLeftPx + change.position.x
+                                    val idx = ((gridX - popupLeftPx - padPx) / (cwPx + gapPx)).toInt().coerceIn(0, n - 1)
+                                    s.selectAccent(idx)
+                                    if (!change.pressed) {
+                                        released = !change.isConsumed
+                                        break
+                                    }
+                                    change.consume()
+                                }
+                                val a = s.accents
+                                if (released && a != null) svc.pickAccent(a.chars[a.index])
+                                else s.closeAccents()
+                            }
                             else -> if (waitForUpOrCancellation() != null) svc.press(key)
                         }
                     }
@@ -485,9 +584,9 @@ private fun AccentsPopup(svc: KeyboardService, a: Accents, cw: Dp, ch: Dp, gridW
                 val shape = keyShape(cell)
                 Box(
                     Modifier.size(cw, ch).clip(shape)
-                        .background(if (i == 0) scheme.surfaceContainerHigh else scheme.surfaceContainer)
+                        .background(scheme.surfaceContainerHigh)
                         .pointerInput(c) { detectTapGestures { s.usingPad = false; svc.pickAccent(c) } }
-                        .staticRing(s.usingPad && a.index == i, cell * 0.28f, scheme.primary),
+                        .staticRing(a.index == i, cell * 0.28f, scheme.primary),
                     contentAlignment = Alignment.Center,
                 ) { Text(c.toString(), style = TextStyle(fontSize = size, fontFamily = MaterialTheme.typography.titleLarge.fontFamily), color = scheme.onSurface) }
             }

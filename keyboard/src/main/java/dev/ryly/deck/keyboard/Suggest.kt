@@ -14,8 +14,9 @@ import kotlin.concurrent.thread
  * and fills the rest from the bundled list of common English words (assets/words.txt, most
  * common first).
  */
-class Suggest(private val context: Context, private val onResult: (List<String>) -> Unit) {
+class Suggest(private val context: Context, private val onResult: (List<String>, Boolean) -> Unit) {
     @Volatile private var words: List<String> = emptyList()
+    @Volatile private var offensive: Set<String> = emptySet()
     private var session: SpellCheckerSession? = null
     private var seq = 0
     private var pending = ""
@@ -23,6 +24,9 @@ class Suggest(private val context: Context, private val onResult: (List<String>)
     init {
         thread(name = "deck-keyboard-words", isDaemon = true) {
             words = runCatching { context.assets.open("words.txt").bufferedReader().readLines().filter { it.isNotBlank() } }.getOrDefault(emptyList())
+            offensive = runCatching {
+                context.assets.open("offensive.txt").bufferedReader().readLines().map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+            }.getOrDefault(emptySet())
         }
     }
 
@@ -50,7 +54,7 @@ class Suggest(private val context: Context, private val onResult: (List<String>)
     fun request(word: String) {
         pending = word
         seq++
-        if (word.isEmpty()) return onResult(emptyList())
+        if (word.isEmpty()) return onResult(emptyList(), false)
         val s = session()
         if (s == null) return deliver(word, emptyList(), false)
         s.getSentenceSuggestions(arrayOf(TextInfo(word, 0, word.length, 0, seq)), MAX)
@@ -59,13 +63,27 @@ class Suggest(private val context: Context, private val onResult: (List<String>)
     private fun deliver(word: String, spelled: List<String>, typo: Boolean) {
         if (word != pending) return
         val key = word.lowercase()
-        val completions = words.asSequence().filter { it.length > word.length && it.lowercase().startsWith(key) }.take(MAX).toList()
+        val hideOffensive = Store.settings.hideOffensiveWords
+        val completions = words.asSequence()
+            .filter { it.length > word.length && it.lowercase().startsWith(key) && (!hideOffensive || !isOffensive(it)) }
+            .take(MAX)
+            .toList()
         val merged = (if (typo) spelled + completions else completions + spelled)
+            .filter { !hideOffensive || !isOffensive(it) }
             .map { matchCase(word, it) }
             .distinctBy { it.lowercase() }
             .filter { it.lowercase() != key && it.isNotBlank() }
             .take(MAX)
-        onResult(merged)
+        val offerShowOffensive = hideOffensive && merged.isEmpty() && key in offensive
+        onResult(merged, offerShowOffensive)
+    }
+
+    private fun isOffensive(suggestion: String): Boolean {
+        val list = offensive
+        if (list.isEmpty()) return false
+        val lower = suggestion.lowercase()
+        if (lower in list) return true
+        return lower.split(' ', '-').any { it in list }
     }
 
     /** "Hel" suggests "Hello", and "HEL" suggests "HELLO". */

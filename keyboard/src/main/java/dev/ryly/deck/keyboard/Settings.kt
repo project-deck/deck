@@ -29,12 +29,13 @@ enum class Pad(val keyCode: Int, val label: String) {
 }
 
 /** Shortcuts a gamepad button can do. */
-enum class Action(val label: String, val default: Pad) {
+enum class Action(val label: String, val default: Pad?) {
     BACKSPACE("Backspace", Pad.B),
     SPACE("Space", Pad.Y),
     OK("OK", Pad.PLUS),
     CANCEL("Cancel", Pad.MINUS),
-    SUGGESTIONS("Suggestions", Pad.X),
+    SUGGESTIONS("Go to suggestions", Pad.X),
+    PICK_TOP_SUGGESTION("Pick top suggestion", null),
     CURSOR_LEFT("Cursor left", Pad.L1),
     CURSOR_RIGHT("Cursor right", Pad.R1),
     TO_START("Cursor to start", Pad.L2),
@@ -68,6 +69,8 @@ data class KbSettings(
     val showArrows: Boolean = true,
     /** The keyboard slides in and out. */
     val animations: Boolean = true,
+    /** Filter offensive words out of suggestions. */
+    val hideOffensiveWords: Boolean = true,
 ) {
     fun actionFor(pad: Pad): Action? = bindings.entries.firstOrNull { it.value == pad }?.key
     fun padFor(action: Action): Pad? = bindings[action]
@@ -108,6 +111,7 @@ object Store {
             showAccents = sp.getBoolean("show_accents", d.showAccents),
             showArrows = sp.getBoolean("show_arrows", d.showArrows),
             animations = sp.getBoolean("animations", d.animations),
+            hideOffensiveWords = sp.getBoolean("hide_offensive_words", d.hideOffensiveWords),
         )
         loaded = true
         return settings
@@ -127,6 +131,7 @@ object Store {
             putBoolean("show_accents", s.showAccents)
             putBoolean("show_arrows", s.showArrows)
             putBoolean("animations", s.animations)
+            putBoolean("hide_offensive_words", s.hideOffensiveWords)
             Action.entries.forEach { putString("bind_${it.name}", s.bindings[it]?.name ?: "") }
         }.apply()
     }

@@ -273,6 +273,7 @@ class SettingsActivity : ComponentActivity() {
             StepRow("Repeat speed", REPEAT_RATES.size, REPEAT_RATES.indexOf(s.repeatRate).coerceAtLeast(0), "${s.repeatRate}/s") { i ->
                 update { it.copy(repeatRate = REPEAT_RATES[i]) }
             }
+            SwitchRow("Hide offensive words", s.hideOffensiveWords) { v -> update { it.copy(hideOffensiveWords = v) } }
         }
         Group("Feedback") {
             // A slider only where the motor can do strengths; otherwise on or off.

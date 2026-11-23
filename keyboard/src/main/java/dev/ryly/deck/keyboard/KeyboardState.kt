@@ -91,6 +91,7 @@ class KeyboardState(private val sink: EditSink) {
     var showPassword by mutableStateOf(false)
         private set
     var suggestions by mutableStateOf<List<String>>(emptyList())
+    var offerShowOffensive by mutableStateOf(false)
 
     /** The focused cell. For keys spanning several cells, which one the focus entered by. */
     var focusRow by mutableIntStateOf(1)
@@ -114,8 +115,15 @@ class KeyboardState(private val sink: EditSink) {
 
     val focusedKey: Key? get() = if (topFocus >= 0) null else grid.at(focusRow, focusCol)
 
-    /** Items in the row above the keys: suggestions, or the show-password toggle. */
-    val topCount: Int get() = if (this.field.password && !this.field.visiblePassword) 1 else suggestions.size
+    /** Suggestions (or the show-password toggle) on the left of the top row. */
+    val leftTopCount: Int get() = when {
+        this.field.password && !this.field.visiblePassword -> 1
+        offerShowOffensive -> 1
+        else -> suggestions.size
+    }
+
+    /** Items in the row above the keys: suggestions (or show-password), plus the close button. */
+    val topCount: Int get() = leftTopCount + 1
 
     fun start(field: Field, text: String, grid: Grid) {
         this.field = field
@@ -190,6 +198,7 @@ class KeyboardState(private val sink: EditSink) {
         val typed = currentWord()
         repeat(typed.length) { backspace() }
         insert("$word ")
+        topFocus = -1
     }
 
     // ---- Layers and shift ----------------------------------------------------------------------
@@ -224,13 +233,19 @@ class KeyboardState(private val sink: EditSink) {
         val base = charOf(key)
         val chars = Grid.variants(base)
         if (chars.isEmpty()) return false
-        accents = Accents(key, listOf(base) + chars, 1)
+        accents = Accents(key, chars, 0)
         return true
     }
 
     fun moveAccent(delta: Int) {
         val a = accents ?: return
         accents = a.copy(index = (a.index + delta).mod(a.chars.size))
+    }
+
+    fun selectAccent(index: Int) {
+        val a = accents ?: return
+        val i = index.coerceIn(a.chars.indices)
+        if (a.index != i) accents = a.copy(index = i)
     }
 
     fun closeAccents() {
@@ -287,7 +302,7 @@ class KeyboardState(private val sink: EditSink) {
 
     /** The suggestions button (X): jump to the first suggestion, or back to the key focus came from. */
     fun toggleTopFocus() {
-        topFocus = if (topFocus >= 0 || topCount == 0) -1 else 0
+        topFocus = if (topFocus >= 0 || leftTopCount == 0) -1 else 0
     }
 
     /** Suggestions changed: keep focus on a real item. */
