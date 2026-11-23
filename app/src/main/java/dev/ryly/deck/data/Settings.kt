@@ -8,6 +8,11 @@ enum class ClockFormat { AUTO, H12, H24 }
 enum class AppSort { RECENT, MOST_USED, LEAST_USED, NAME, NEWEST }
 enum class AppFilter { ALL, INSTALLED, SYSTEM, HIDDEN }
 enum class ScreenOffMethod { BLANK, LOCK }
+enum class RecentNames { FOCUSED, ALWAYS }
+enum class PageDotsMode { SHOW, SWIPING, HIDE }
+/** How long a press in Deck mode must be held to enter edit mode; LOCKED never enters it. */
+enum class HoldToEdit(val ms: Long) { SHORT(400), LONG(1500), LOCKED(0) }
+enum class StartScreen { HOME, DECK }
 enum class SwipeUp { NONE, DECK, SWITCHER }
 enum class SwipeDown { NONE, NOTIFICATIONS, QUICK_SETTINGS }
 
@@ -23,6 +28,9 @@ data class Settings(
     // Home
     val home: Look = Look(),
     val recentCount: Int = 12,
+    val recentNames: RecentNames = RecentNames.FOCUSED,
+    /** The screen Deck opens to when it starts. */
+    val startScreen: StartScreen = StartScreen.HOME,
     val colorfulButtons: Boolean = true,
     val hiddenQuickButtons: Set<QuickButton> = emptySet(),
     /** What swiping up on Home opens. */
@@ -55,6 +63,22 @@ data class Settings(
     /** When blanking the screen, lock/sleep the device after this many minutes (0 = never). */
     val sleepAfterMin: Int = 0,
     val pixelShift: Boolean = true,
+    val pageDots: PageDotsMode = PageDotsMode.SHOW,
+    val holdToEdit: HoldToEdit = HoldToEdit.SHORT,
+    /** Turn the screen on when the deck is docked while asleep. Needs root. */
+    val wakeOnDock: Boolean = false,
+    /** Deck mode brightness between [nightFrom] and [nightUntil] (hours, 0..23). */
+    val nightOn: Boolean = false,
+    val nightBrightness: Float = 0.1f,
+    val nightFrom: Int = 22,
+    val nightUntil: Int = 7,
+    /** Deck mode turns the screen off after a minute untouched between [offFrom] and [offUntil]. */
+    val offScheduleOn: Boolean = false,
+    val offFrom: Int = 23,
+    val offUntil: Int = 7,
+    /** Vibrate when a widget is tapped, at [hapticStrength] 0..1. */
+    val haptics: Boolean = false,
+    val hapticStrength: Float = 0.5f,
     /** The deck's own tap sounds; off is handy while streaming the screen with audio. */
     val tapSounds: Boolean = true,
     /** Deck mode plays its own toggle and press sounds instead of the system tap sound. */
@@ -67,6 +91,10 @@ data class Settings(
     /** Debug overlay with Deck's own CPU, memory and frame stats. */
     val showResourceUsage: Boolean = false,
 )
+
+/** True when [hour] falls between [from] and [until], wrapping past midnight. */
+fun inHours(hour: Int, from: Int, until: Int) =
+    if (from <= until) hour in from until until else hour >= from || hour < until
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -94,6 +122,8 @@ class SettingsStore(context: Context) {
             roundedText = o.optBoolean("roundedText", d.roundedText),
             home = o.optJSONObject("home")?.let { lookFromJson(it) } ?: legacy("launcherTheme"),
             recentCount = o.optInt("recentCount", d.recentCount),
+            recentNames = e("recentNames", d.recentNames, RecentNames.entries.toTypedArray()),
+            startScreen = e("startScreen", d.startScreen, StartScreen.entries.toTypedArray()),
             colorfulButtons = o.optBoolean("colorfulButtons", d.colorfulButtons),
             hiddenQuickButtons = o.optJSONArray("hiddenQuickButtons")?.let { a ->
                 (0 until a.length()).mapNotNull { i -> QuickButton.entries.firstOrNull { it.name == a.optString(i) } }.toSet()
@@ -120,6 +150,18 @@ class SettingsStore(context: Context) {
             screenOffMethod = e("screenOffMethod", d.screenOffMethod, ScreenOffMethod.entries.toTypedArray()),
             sleepAfterMin = o.optInt("sleepAfterMin", d.sleepAfterMin),
             pixelShift = o.optBoolean("pixelShift", d.pixelShift),
+            pageDots = e("pageDots", d.pageDots, PageDotsMode.entries.toTypedArray()),
+            holdToEdit = e("holdToEdit", d.holdToEdit, HoldToEdit.entries.toTypedArray()),
+            wakeOnDock = o.optBoolean("wakeOnDock", d.wakeOnDock),
+            nightOn = o.optBoolean("nightOn", d.nightOn),
+            nightBrightness = o.optDouble("nightBrightness", d.nightBrightness.toDouble()).toFloat(),
+            nightFrom = o.optInt("nightFrom", d.nightFrom),
+            nightUntil = o.optInt("nightUntil", d.nightUntil),
+            offScheduleOn = o.optBoolean("offScheduleOn", d.offScheduleOn),
+            offFrom = o.optInt("offFrom", d.offFrom),
+            offUntil = o.optInt("offUntil", d.offUntil),
+            haptics = o.optBoolean("haptics", d.haptics),
+            hapticStrength = o.optDouble("hapticStrength", d.hapticStrength.toDouble()).toFloat(),
             tapSounds = o.optBoolean("tapSounds", d.tapSounds),
             deckSounds = o.optBoolean("deckSounds", d.deckSounds),
             deckSoundsAsAlarm = o.optBoolean("deckSoundsAsAlarm", d.deckSoundsAsAlarm),
@@ -140,7 +182,7 @@ class SettingsStore(context: Context) {
         val o = JSONObject()
             .put("uiScale", s.uiScale.toDouble()).put("roundedText", s.roundedText)
             .put("home", s.home.toJson())
-            .put("recentCount", s.recentCount).put("colorfulButtons", s.colorfulButtons)
+            .put("recentCount", s.recentCount).put("recentNames", s.recentNames.name).put("startScreen", s.startScreen.name).put("colorfulButtons", s.colorfulButtons)
             .put("hiddenQuickButtons", org.json.JSONArray(s.hiddenQuickButtons.map { it.name }))
             .put("swipeUp", s.swipeUp.name).put("swipeDown", s.swipeDown.name)
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
@@ -156,6 +198,11 @@ class SettingsStore(context: Context) {
             .put("offAfterMin", s.offAfterMin)
             .put("screenOffMethod", s.screenOffMethod.name).put("sleepAfterMin", s.sleepAfterMin)
             .put("pixelShift", s.pixelShift)
+            .put("pageDots", s.pageDots.name).put("holdToEdit", s.holdToEdit.name).put("wakeOnDock", s.wakeOnDock)
+            .put("nightOn", s.nightOn).put("nightBrightness", s.nightBrightness.toDouble())
+            .put("nightFrom", s.nightFrom).put("nightUntil", s.nightUntil)
+            .put("offScheduleOn", s.offScheduleOn).put("offFrom", s.offFrom).put("offUntil", s.offUntil)
+            .put("haptics", s.haptics).put("hapticStrength", s.hapticStrength.toDouble())
             .put("tapSounds", s.tapSounds)
             .put("deckSounds", s.deckSounds)
             .put("deckSoundVolume", s.deckSoundVolume.toDouble())

@@ -123,7 +123,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var appPrefs by mutableStateOf(appPrefsStore.load()); private set
     var settings by mutableStateOf(settingsStore.load()); private set
 
-    var screen by mutableStateOf(Screen.LAUNCHER)
+    var screen by mutableStateOf(
+        if (settings.startScreen == dev.ryly.deck.data.StartScreen.DECK) Screen.DECK else Screen.LAUNCHER,
+    )
     var allApps by mutableStateOf(false)
     var switcherOpen by mutableStateOf(false)
     var switcherItems by mutableStateOf<List<SwitcherApp>>(emptyList())
@@ -145,6 +147,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var layout by mutableStateOf(loadLayout()); private set
     var editing by mutableStateOf(false)
+    /** Bumped when a hold tries to enter edit mode while Hold to edit is Locked; Deck mode shows a note. */
+    var editLockedTick by mutableStateOf(0)
+    /** True during the Night brightness hours; MainActivity updates it. */
+    var night by mutableStateOf(false)
+    /** True during the scheduled screen-off hours; MainActivity updates it. */
+    var offHours by mutableStateOf(false)
+
+    /** Edit mode from a hold in Deck mode, unless Hold to edit is Locked. Returns whether it opened. */
+    fun requestEdit(): Boolean {
+        if (settings.holdToEdit == dev.ryly.deck.data.HoldToEdit.LOCKED) { editLockedTick++; return false }
+        editing = true
+        return true
+    }
+
+    /** Settings › Deck › Edit layout: always allowed, even when Locked. */
+    fun editLayout() {
+        openDeck()
+        editing = true
+    }
+
+    /** One tap's vibration at [strength] 0..1. */
+    fun haptic(strength: Float = settings.hapticStrength) {
+        val ctx = getApplication<Application>()
+        val v = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            ctx.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION") ctx.getSystemService(android.os.Vibrator::class.java)
+        } ?: return
+        if (!v.hasVibrator()) return
+        val k = strength.coerceIn(0f, 1f)
+        val effect = if (v.hasAmplitudeControl()) {
+            android.os.VibrationEffect.createOneShot(20, (1 + k * 254).toInt())
+        } else {
+            // No amplitude control: a longer pulse feels stronger.
+            android.os.VibrationEffect.createOneShot((8 + k * 32).toLong(), android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+        }
+        runCatching { v.vibrate(effect) }
+    }
     /** Widget whose sidebar editor is open. */
     var editingWidget by mutableStateOf<Long?>(null)
     var deckPage by mutableStateOf(0)

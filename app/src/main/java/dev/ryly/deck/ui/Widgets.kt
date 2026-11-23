@@ -164,8 +164,11 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
 
     override fun act(w: Widget, a: WidgetAction) {
         sound(w, a)
+        if (vm.settings.haptics && !vm.editing && (a == WidgetAction.Press || a == WidgetAction.Toggle || a == WidgetAction.IconTap || a is WidgetAction.Media)) {
+            vm.haptic()
+        }
         when (a) {
-            WidgetAction.Edit -> vm.editing = true
+            WidgetAction.Edit -> vm.requestEdit()
             WidgetAction.ClearFailed -> { vm.link.failed.remove(w.id); vm.web.failed.remove(w.id) }
             // Web widgets: a tap that isn't set up yet opens the widget's editor.
             // A tap on a widget with nothing to do yet (no endpoint or entity) opens its settings.
@@ -279,7 +282,6 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
 
     /** Not set up yet (no app, no command): open its editor instead. */
     private fun editWidget(w: Widget) {
-        vm.editing = true
-        vm.editingWidget = w.id
+        if (vm.requestEdit()) vm.editingWidget = w.id
     }
 }

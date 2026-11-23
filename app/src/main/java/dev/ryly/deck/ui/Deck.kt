@@ -1,5 +1,7 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.data.PageDotsMode
+
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.*
 
@@ -395,7 +397,7 @@ fun DeckScreen(vm: MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures(onLongPress = { vm.editing = true }) },
+                    .pointerInput(Unit) { detectTapGestures(onLongPress = { vm.requestEdit() }) },
                 contentAlignment = Alignment.Center,
             ) {
                 val motion = MaterialTheme.motionScheme
@@ -454,14 +456,50 @@ fun DeckScreen(vm: MainViewModel) {
         BlendedPageTheme(vm, pager) {
             val motion = MaterialTheme.motionScheme
             Box(Modifier.fillMaxSize()) {
-                if (layout.pages > 1 || (vm.editing && layout.pages > 0)) {
-                    PageDots(
-                        count = layout.pages,
-                        current = pager.currentPage,
+                // Page dots: always in edit mode; otherwise as set (always, while swiping, or never).
+                var swiping by remember { mutableStateOf(false) }
+                LaunchedEffect(pager.isScrollInProgress) {
+                    if (pager.isScrollInProgress) swiping = true else { kotlinx.coroutines.delay(1000); swiping = false }
+                }
+                val dotsWanted = vm.editing || when (vm.settings.pageDots) {
+                    PageDotsMode.SHOW -> true
+                    PageDotsMode.SWIPING -> swiping
+                    PageDotsMode.HIDE -> false
+                }
+                AnimatedVisibility(
+                    dotsWanted && (layout.pages > 1 || (vm.editing && layout.pages > 0)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(shift.x.dp, shift.y.dp)
+                        .padding(bottom = if (vm.editing) 96.dp else 18.dp),
+                    enter = fadeIn(motion.fastEffectsSpec()),
+                    exit = fadeOut(motion.defaultEffectsSpec()),
+                ) {
+                    PageDots(count = layout.pages, current = pager.currentPage)
+                }
+
+                // Hold to edit is Locked: a hold explains where editing went instead.
+                var lockedNote by remember { mutableStateOf(false) }
+                LaunchedEffect(vm.editLockedTick) {
+                    if (vm.editLockedTick == 0) return@LaunchedEffect
+                    lockedNote = true
+                    kotlinx.coroutines.delay(2500)
+                    lockedNote = false
+                }
+                AnimatedVisibility(
+                    lockedNote,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp),
+                    enter = fadeIn(motion.fastEffectsSpec()),
+                    exit = fadeOut(motion.defaultEffectsSpec()),
+                ) {
+                    Text(
+                        "Editing is locked. Edit from Settings › Deck.",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .offset(shift.x.dp, shift.y.dp)
-                            .padding(bottom = if (vm.editing) 96.dp else 18.dp),
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                     )
                 }
 
@@ -788,7 +826,7 @@ private fun DeckPage(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { vm.editingWidget = null },
-                    onLongPress = { vm.editing = true },
+                    onLongPress = { vm.requestEdit() },
                 )
             },
     ) {

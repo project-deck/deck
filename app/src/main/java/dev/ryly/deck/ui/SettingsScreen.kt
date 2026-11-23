@@ -1,5 +1,13 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.data.HoldToEdit
+
+import dev.ryly.deck.data.PageDotsMode
+
+import dev.ryly.deck.data.StartScreen
+
+import dev.ryly.deck.data.RecentNames
+
 import dev.ryly.deck.res.*
 import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
@@ -656,6 +664,16 @@ private fun ActionRow(
     if (detail != null) Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/** A read-only value. Still one focus stop, so the gamepad can scroll through it. */
+@Composable
+private fun InfoRow(title: String, value: String) = SettingRow(title, onClick = {}) {
+    Text(
+        value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 480.dp),
+    )
+}
+
 /**
  * Color swatch: a circle that turns into a rounded square with a check when selected.
  * With [dot], unselected swatches show a dot in the content color (for light-on-dark variants).
@@ -766,6 +784,11 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
         ChoiceRow("Recent apps", listOf(8, 12, 16, 24).map { it to "$it" }, s.recentCount) {
             vm.updateSettings(s.copy(recentCount = it))
         }
+        ChoiceRow(
+            "App names",
+            listOf(RecentNames.FOCUSED to "Focused app", RecentNames.ALWAYS to "All apps"),
+            s.recentNames,
+        ) { vm.updateSettings(s.copy(recentNames = it)) }
         fun count(n: Int) = if (n > 0) "$n hidden" else "None"
         ActionRow(
             null,
@@ -837,7 +860,13 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             onLock = { vm.updateSettings(s.copy(homeSleepAfterMin = it)) },
         )
     }
-    Group("Default home app") {
+    Group("Startup") {
+        ChoiceRow(
+            "Start on",
+            listOf(StartScreen.HOME to "Home", StartScreen.DECK to "Deck mode"),
+            s.startScreen,
+            description = "The screen Deck opens to when the device starts.",
+        ) { vm.updateSettings(s.copy(startScreen = it)) }
         ActionRow(
             Res.drawable.ic_home_app_logo,
             "Set Deck as home app",
@@ -850,13 +879,34 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
 private fun DeckSection(vm: MainViewModel) {
     val s = vm.settings
     DisposableEffect(Unit) { onDispose { vm.brightnessPreview = null } }
-    Group("Grid") {
+    Group("Layout") {
         StepperRow("Columns", vm.layout.cols, 3, 8) { vm.setGrid(it, vm.layout.rows) }
         StepperRow("Rows", vm.layout.rows, 2, 5) { vm.setGrid(vm.layout.cols, it) }
+        ChoiceRow(
+            "Page dots",
+            listOf(PageDotsMode.SHOW to "Show", PageDotsMode.SWIPING to "While swiping", PageDotsMode.HIDE to "Hide"),
+            s.pageDots,
+        ) { vm.updateSettings(s.copy(pageDots = it)) }
+        ChoiceRow(
+            "Hold to edit",
+            listOf(HoldToEdit.SHORT to "Short", HoldToEdit.LONG to "Long", HoldToEdit.LOCKED to "Locked"),
+            s.holdToEdit,
+            description = when (s.holdToEdit) {
+                HoldToEdit.SHORT -> null
+                HoldToEdit.LONG -> "Hold for longer to avoid editing by accident."
+                HoldToEdit.LOCKED -> "Holding a widget does nothing. Use Edit layout below."
+            },
+        ) { vm.updateSettings(s.copy(holdToEdit = it)) }
+        ActionRow(Res.drawable.ic_g_edit, "Edit layout") { vm.editLayout() }
     }
     Group("Docking") {
         SwitchRow("Open Deck mode when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }
         SwitchRow("Go Home when undocked", s.autoHome) { vm.updateSettings(s.copy(autoHome = it)) }
+        SwitchRow(
+            "Wake when docked",
+            s.wakeOnDock,
+            description = "Turn the screen on when the deck is docked while asleep.",
+        ) { vm.updateSettings(s.copy(wakeOnDock = it)) }
     }
     Group("Sound") {
         SwitchRow("Tap sounds", s.tapSounds) { vm.setTapSounds(it) }
@@ -884,6 +934,20 @@ private fun DeckSection(vm: MainViewModel) {
             ) { vm.updateSettings(vm.settings.copy(deckSoundVolume = it)) }
         }
     }
+    Group("Vibration") {
+        SwitchRow("Vibrate on tap", s.haptics) { vm.updateSettings(s.copy(haptics = it)) }
+        if (s.haptics) {
+            // Preview on release; skip the finish the row reports when it first shows.
+            var felt by remember { mutableFloatStateOf(s.hapticStrength) }
+            SliderRow(
+                "Strength", s.hapticStrength, 0f..1f,
+                onChangeFinished = {
+                    val v = vm.settings.hapticStrength
+                    if (v != felt) { felt = v; vm.haptic(v) }
+                },
+            ) { vm.updateSettings(vm.settings.copy(hapticStrength = it)) }
+        }
+    }
     Group("Screen") {
         SwitchRow(
             "Separate brightness",
@@ -901,6 +965,39 @@ private fun DeckSection(vm: MainViewModel) {
             s.pixelShift,
             description = "Move widgets slightly every minute to prevent OLED burn-in.",
         ) { vm.updateSettings(s.copy(pixelShift = it)) }
+    }
+    Group("Schedule") {
+        val context = LocalContext.current
+        val h24 = when (s.clock) {
+            ClockFormat.H24 -> true
+            ClockFormat.H12 -> false
+            ClockFormat.AUTO -> android.text.format.DateFormat.is24HourFormat(context)
+        }
+        fun hour(h: Int) = if (h24) "%02d:00".format(h) else "${(h + 11) % 12 + 1} ${if (h < 12) "AM" else "PM"}"
+        val evenings = (18..23).map { it to hour(it) }
+        val mornings = (5..9).map { it to hour(it) }
+        SwitchRow(
+            "Night brightness",
+            s.nightOn,
+            description = "Use a lower brightness in Deck mode at night.",
+        ) { vm.updateSettings(s.copy(nightOn = it)) }
+        if (s.nightOn) {
+            SliderRow("Brightness at night", s.nightBrightness, 0.02f..1f, onChangeFinished = { vm.brightnessPreview = null }) {
+                vm.brightnessPreview = it
+                vm.updateSettings(vm.settings.copy(nightBrightness = it))
+            }
+            ChoiceRow("From", evenings, s.nightFrom) { vm.updateSettings(s.copy(nightFrom = it)) }
+            ChoiceRow("Until", mornings, s.nightUntil) { vm.updateSettings(s.copy(nightUntil = it)) }
+        }
+        SwitchRow(
+            "Screen off at night",
+            s.offScheduleOn,
+            description = "Turn the screen off after a minute untouched, using Turn off by and Lock after below.",
+        ) { vm.updateSettings(s.copy(offScheduleOn = it)) }
+        if (s.offScheduleOn) {
+            ChoiceRow("From", evenings, s.offFrom) { vm.updateSettings(s.copy(offFrom = it)) }
+            ChoiceRow("Until", mornings, s.offUntil) { vm.updateSettings(s.copy(offUntil = it)) }
+        }
     }
     Group("When idle") {
         ChoiceRow(
@@ -926,6 +1023,7 @@ private fun DeckSection(vm: MainViewModel) {
             onOff = { vm.updateSettings(s.copy(offAfterMin = it)) },
             onMethod = { vm.updateSettings(s.copy(screenOffMethod = it)) },
             onLock = { vm.updateSettings(s.copy(sleepAfterMin = it)) },
+            keepMethod = s.offScheduleOn,
         )
     }
 }
@@ -942,9 +1040,11 @@ private fun ScreenOffRows(
     onOff: (Int) -> Unit,
     onMethod: (ScreenOffMethod) -> Unit,
     onLock: (Int) -> Unit,
+    /** Show how it turns off even when [offMin] is Off (a schedule still uses it). */
+    keepMethod: Boolean = false,
 ) {
     ChoiceRow("Screen off after", offOptions, offMin, description = offDescription, onSelect = onOff)
-    if (offMin <= 0) return
+    if (offMin <= 0 && !keepMethod) return
     ChoiceRow(
         "Turn off by",
         listOf(ScreenOffMethod.BLANK to "Blank", ScreenOffMethod.LOCK to "Lock"),
@@ -1281,11 +1381,19 @@ internal fun WizardSteps(labels: List<String>, active: Int) {
 @Composable
 private fun AboutSection(vm: MainViewModel) {
     val context = LocalContext.current
-    val version = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
-    }
+    val env = remember(vm.settings.uiScale) { dev.ryly.deck.sys.EnvInfo.read(context, vm.settings.uiScale) }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2000); copied = false } }
     Group("Deck") {
-        ActionRow(null, "Version", detail = version) {}
+        env.deck.forEach { InfoRow(it.label, it.value) }
+        SettingRow("Copy for bug report", onClick = {
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("Deck info", env.asText()))
+            copied = true
+        }) { Ico(if (copied) Res.drawable.ic_check else Res.drawable.ic_g_content_copy, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+    Group("Device") {
+        env.device.forEach { InfoRow(it.label, it.value) }
     }
     Group("Debug") {
         SwitchRow("Show resource usage", vm.settings.showResourceUsage) { vm.setShowResourceUsage(it) }

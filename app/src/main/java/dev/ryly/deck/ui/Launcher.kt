@@ -1,5 +1,7 @@
 package dev.ryly.deck.ui
 
+import androidx.compose.foundation.layout.wrapContentHeight
+
 import android.graphics.drawable.Drawable
 import dev.ryly.deck.res.*
 import org.jetbrains.compose.resources.DrawableResource
@@ -179,10 +181,11 @@ fun LauncherScreen(vm: MainViewModel) {
                 .padding(horizontal = w * 0.045f),
         )
 
-        // Name of the focused tile, centered over it.
+        // Name of the focused tile, centered over it (unless every tile shows its own).
+        val allNames = vm.settings.recentNames == dev.ryly.deck.data.RecentNames.ALWAYS
         val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
         AnimatedContent(
-            focusedLabel,
+            focusedLabel.takeUnless { allNames },
             transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
             // Sits well clear of the focused tile's ring (the tile scales up on focus).
             modifier = Modifier.fillMaxWidth().offset(y = h * ROW_TOP - 50.dp),
@@ -218,45 +221,48 @@ fun LauncherScreen(vm: MainViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(w * 0.019f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .offset(y = h * ROW_TOP - 16.dp)
+                    // Names sit above the tiles; lift the row so the tiles stay where they were.
+                    .offset(y = h * ROW_TOP - 16.dp - if (allNames) NAME_SPACE else 0.dp)
                     .focusRestorer(),
             ) {
                 itemsIndexed(recents, key = { _, a -> a.key }) { index, app ->
-                    AppTile(
-                        size = tile,
-                        selected = touchedKey == app.key,
-                        onSelect = { touchedKey = app.key },
-                        onClick = { touchedKey = null; vm.launch(app) },
-                        onOptions = { vm.panel = Panel.AppOptions(app) },
-                        onFocus = { x ->
-                            focusedKey = app.key; focusedLabel = app.label to app.hostIcon; labelX = x
-                        },
-                        onBlur = {
-                            if (focusedKey == app.key) {
-                                focusedKey = null; focusedLabel = null
-                            }
-                        },
-                        // Left off the row's start would jump up to the notifications button; it's reached with Up.
-                        modifier = Modifier.animateItem().then(
-                            if (index == 0) Modifier.focusRequester(firstTile)
+                    TileName(if (allNames) app.label else null, tile, Modifier.animateItem()) {
+                        AppTile(
+                            size = tile,
+                            selected = touchedKey == app.key,
+                            onSelect = { touchedKey = app.key },
+                            onClick = { touchedKey = null; vm.launch(app) },
+                            onOptions = { vm.panel = Panel.AppOptions(app) },
+                            onFocus = { x ->
+                                focusedKey = app.key; focusedLabel = app.label to app.hostIcon; labelX = x
+                            },
+                            onBlur = {
+                                if (focusedKey == app.key) {
+                                    focusedKey = null; focusedLabel = null
+                                }
+                            },
+                            // Left off the row's start would jump up to the notifications button; it's reached with Up.
+                            modifier = if (index == 0) Modifier.focusRequester(firstTile)
                                 .focusProperties { left = FocusRequester.Cancel } else Modifier,
-                        ),
-                    ) { AppIcon(app.icon, Modifier.fillMaxSize(), fill = app.fillIcon) }
+                        ) { AppIcon(app.icon, Modifier.fillMaxSize(), fill = app.fillIcon) }
+                    }
                 }
                 item(key = "all") {
-                    AppTile(
-                        size = tile,
-                        onClick = { touchedKey = null; vm.allApps = true },
-                        onOptions = {},
-                        onFocus = { x ->
-                            focusedKey = "all"; focusedLabel = "All apps" to null; labelX = x
-                        },
-                        onBlur = {
-                            if (focusedKey == "all") {
-                                focusedKey = null; focusedLabel = null
-                            }
-                        },
-                    ) { AllAppsArt(tile) }
+                    TileName(if (allNames) "All apps" else null, tile) {
+                        AppTile(
+                            size = tile,
+                            onClick = { touchedKey = null; vm.allApps = true },
+                            onOptions = {},
+                            onFocus = { x ->
+                                focusedKey = "all"; focusedLabel = "All apps" to null; labelX = x
+                            },
+                            onBlur = {
+                                if (focusedKey == "all") {
+                                    focusedKey = null; focusedLabel = null
+                                }
+                            },
+                        ) { AllAppsArt(tile) }
+                    }
                 }
             }
         }
@@ -648,3 +654,23 @@ private fun WifiGlyph(level: Int, on: Color) {
     }
 }
 
+
+/** Room above each Recents tile for its name: the name's line plus a gap clear of the focus ring. */
+private val NAME_SPACE = 44.dp
+
+/** A Recents tile with its [name] above it (where the focused name shows otherwise), when names always show. */
+@Composable
+private fun TileName(name: String?, width: Dp, modifier: Modifier = Modifier, tile: @Composable () -> Unit) {
+    if (name == null) return Box(modifier) { tile() }
+    androidx.compose.foundation.layout.Column(modifier.width(width), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            name,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.height(NAME_SPACE).wrapContentHeight(Alignment.Top),
+        )
+        tile()
+    }
+}

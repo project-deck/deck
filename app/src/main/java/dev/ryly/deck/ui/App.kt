@@ -262,7 +262,7 @@ private fun AppContent(vm: MainViewModel) {
                 Themed(true) {
                     FocusLayer(blocked = overlay || vm.screen != Screen.DECK, Modifier.fillMaxSize()) {
                         // Compose's own click sounds for widgets; the view flag above doesn't reach them.
-                        SoundEffectOnInteraction(s.tapSounds && (!s.deckSounds || vm.editing)) { DeckScreen(vm) }
+                        SoundEffectOnInteraction(s.tapSounds && (!s.deckSounds || vm.editing)) { HoldToEditTimeout(vm) { DeckScreen(vm) } }
                     }
                 }
             }
@@ -331,4 +331,18 @@ private fun AppContent(vm: MainViewModel) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = shade }.background(Color.Black))
         }
     }
+}
+
+/** Hold to edit: Long makes a hold in Deck mode take longer before edit mode opens. */
+@Composable
+private fun HoldToEditTimeout(vm: MainViewModel, content: @Composable () -> Unit) {
+    val base = androidx.compose.ui.platform.LocalViewConfiguration.current
+    // Always provided (only the timeout changes) so Deck mode's state survives entering edit mode.
+    val long = !vm.editing && vm.settings.holdToEdit == dev.ryly.deck.data.HoldToEdit.LONG
+    val config = remember(base, long) {
+        object : androidx.compose.ui.platform.ViewConfiguration by base {
+            override val longPressTimeoutMillis = if (long) dev.ryly.deck.data.HoldToEdit.LONG.ms else base.longPressTimeoutMillis
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides config, content = content)
 }

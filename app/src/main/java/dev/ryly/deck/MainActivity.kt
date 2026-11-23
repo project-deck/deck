@@ -69,12 +69,37 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             snapshotFlow {
                 val st = vm.settings
-                listOf(vm.screen, vm.idle, st.dimFactor, st.deckBrightnessOn, st.deckBrightness, st.homeOffAfterMin, vm.brightnessPreview)
+                listOf(
+                    vm.screen, vm.idle, st.dimFactor, st.deckBrightnessOn, st.deckBrightness, st.homeOffAfterMin, vm.brightnessPreview,
+                    vm.night && st.nightOn, st.nightBrightness,
+                )
             }.collect { applyWindow() }
         }
         // System brightness is a StateFlow, not snapshot state; dimming is relative to it.
         lifecycleScope.launch {
             vm.device.brightness.collect { if (vm.idle == Idle.DIM) applyWindow() }
+        }
+        // Night brightness and screen-off hours; checked every half minute.
+        lifecycleScope.launch {
+            while (true) {
+                val s = vm.settings
+                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                vm.night = dev.ryly.deck.data.inHours(hour, s.nightFrom, s.nightUntil)
+                vm.offHours = dev.ryly.deck.data.inHours(hour, s.offFrom, s.offUntil)
+                delay(30_000)
+            }
+        }
+        // Wake on dock: USB power turns the screen on, even while the deck sleeps (the activity
+        // isn't resumed then, so the dock watcher below doesn't run).
+        registerReceiver(powerReceiver, android.content.IntentFilter(Intent.ACTION_POWER_CONNECTED))
+    }
+
+    private val powerReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (!vm.settings.wakeOnDock) return
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            if (pm?.isInteractive == true) return
+            lifecycleScope.launch { dev.ryly.deck.sys.Root.run("input keyevent KEYCODE_WAKEUP") }
         }
     }
 
@@ -92,6 +117,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ValueAnimator.unregisterDurationScaleChangeListener(durationScaleListener)
+        runCatching { unregisterReceiver(powerReceiver) }
         super.onDestroy()
     }
 
@@ -159,7 +185,13 @@ class MainActivity : ComponentActivity() {
                 blankSince = 0L
                 continue
             }
-            val offMin = if (deck) s.offAfterMin else s.homeOffAfterMin
+            // Scheduled hours turn Deck mode's screen off after a minute untouched.
+            val scheduled = deck && s.offScheduleOn && vm.offHours
+            val offMin = when {
+                scheduled -> 1
+                deck -> s.offAfterMin
+                else -> s.homeOffAfterMin
+            }
             val method = if (deck) s.screenOffMethod else s.homeScreenOffMethod
             val sleepMin = if (deck) s.sleepAfterMin else s.homeSleepAfterMin
             val dimSec = if (deck) s.dimAfterSec else 0
@@ -213,7 +245,12 @@ class MainActivity : ComponentActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         // Perceptual 0..1; the backlight is linear, so square it (same curve as DeviceState).
-        val base = if (deck && s.deckBrightnessOn) s.deckBrightness else vm.device.brightness.value
+        val night = deck && s.nightOn && vm.night
+        val base = when {
+            night -> s.nightBrightness
+            deck && s.deckBrightnessOn -> s.deckBrightness
+            else -> vm.device.brightness.value
+        }
         fun linear(v: Float) = (v * v).coerceIn(0.002f, 1f)
         val preview = vm.brightnessPreview
         window.attributes = window.attributes.apply {
@@ -221,7 +258,7 @@ class MainActivity : ComponentActivity() {
                 vm.idle == Idle.OFF -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
                 vm.idle == Idle.DIM -> linear(base * s.dimFactor)
                 preview != null -> linear(preview)
-                deck && s.deckBrightnessOn -> linear(base)
+                night || (deck && s.deckBrightnessOn) -> linear(base)
                 else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             }
         }
