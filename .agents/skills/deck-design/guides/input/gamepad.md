@@ -36,7 +36,7 @@ Every scrolling screen can be scrolled from top to bottom with gamepad focus alo
 
 #### 7. A enters, B leaves one level
 
-Adjustable controls (choices, sliders, steppers, colors) and nested actions are entered with A. Then Left/Right adjusts the value, and A or B leaves the control. Never let Left/Right change a focused row directly. B always goes back exactly one level: from a text field to its row, from a sub-editor to the menu that opened it, never out of the whole popup at once.
+Sliders, steppers and nested actions are entered with A. Then Left/Right adjusts the value, and A or B leaves. Choices and pickers open a popup with A instead ([settings](../components/settings.md)). Never let Left/Right change a focused row directly. B always goes back exactly one level: from a text field to its row, from a sub-editor to the menu that opened it, never out of the whole popup at once.
 
 #### 8. Start on the sensible item
 

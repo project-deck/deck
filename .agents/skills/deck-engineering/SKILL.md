@@ -13,7 +13,7 @@ Small guides, one topic each. Read the ones that match the task. When the user g
 | Guide | Read when |
 |---|---|
 | [safety](guides/workflow/safety.md) | Before touching the deck, the desktop session, OBS, Home Assistant, root or charging. Always |
-| [planning](guides/workflow/planning.md) | Starting anything bigger than a small fix |
+| [process](guides/workflow/process.md) | Starting a task, and deciding whether to test |
 | [docs-and-screenshots](guides/workflow/docs-and-screenshots.md) | Finishing a change to behavior, commands or UI |
 
 ## Testing

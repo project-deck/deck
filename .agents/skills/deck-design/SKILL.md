@@ -33,10 +33,8 @@ When the user gives a new design rule, add it to the most specific guide it fits
 | [icons](guides/style/icons.md) | Adding or choosing icons |
 | [motion](guides/style/motion.md) | Any animation or transition |
 | **Components** | |
-| [controls](guides/components/controls.md) | Buttons, switches, choices, sliders, steppers |
-| [text-fields](guides/components/text-fields.md) | Any typing |
-| [popups](guides/components/popups.md) | Popups, pickers, confirmations |
-| [settings](guides/components/settings.md) | Adding, moving or grouping a setting |
+| [settings](guides/components/settings.md) | Any setting or control, in Settings, an inspector or a popup, including text fields |
+| [popups](guides/components/popups.md) | Popups and pickers |
 | **Widgets** | |
 | [widgets](guides/widgets/widgets.md) | Adding a widget type, changing how one looks, edit mode |
 | [live-state](guides/widgets/live-state.md) | Widgets that show or change something outside the deck |

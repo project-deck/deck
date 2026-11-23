@@ -10,6 +10,7 @@
 #   desktop-uninstall  remove what desktop-install added (config in ~/.config/deck-desktop stays)
 #
 # The RP5 is found by model among `adb devices` (USB preferred over Wi-Fi); set DECK_SERIAL to pick one.
+# Agents: installing takes your turn on the deck (scripts/device-lock.sh); release it when you're done.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -33,9 +34,21 @@ rp5() {
     echo "${usb:-$net}"
 }
 
+# Agents take turns on the deck (scripts/device-lock.sh). An agent waits for its turn before
+# installing. Without an agent identity (you, from a terminal or a project button), it just warns.
+take_device() {
+    if [[ -n "${DECK_LOCK_OWNER:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}" ]]; then
+        scripts/device-lock.sh acquire --wait "${DECK_LOCK_WAIT:-540}" --note "$1" || die "the deck is busy; try again"
+    else
+        scripts/device-lock.sh status | grep -q '^held' && echo "deck.sh: note: an agent is testing on the deck ($(scripts/device-lock.sh status | head -1))" >&2
+        return 0
+    fi
+}
+
 install_apk() {
     local variant=$1 serial
     ./gradlew "assemble${variant^}"
+    take_device "install $variant"
     serial=$(rp5)
     echo "Installing $variant on $serial"
     adb -s "$serial" install -r "app/build/outputs/apk/$variant/app-$variant.apk"

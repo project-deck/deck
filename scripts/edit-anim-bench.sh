@@ -12,6 +12,9 @@ runs=${1:-5}; X=${2:-650}; Y=${3:-372}
 S=${DECK_SERIAL:-$(adb devices -l | awk '/model:Retroid_Pocket_5/ && /usb:/ {print $1; exit}')}
 [[ -n "$S" ]] || S=$(adb devices -l | awk '/model:Retroid_Pocket_5/ {print $1; exit}')
 PKG=dev.ryly.deck
+if [[ -n "${DECK_LOCK_OWNER:-${T3CODE_THREAD_ID:-${CLAUDE_CODE_SESSION_ID:-}}}" ]]; then
+    scripts/device-lock.sh acquire --wait 540 --note "edit-anim-bench" || exit 1
+fi
 a() { adb -s "$S" "$@"; }
 
 # Summarizes the frames recorded since the last reset. The first frame is the one that reacts

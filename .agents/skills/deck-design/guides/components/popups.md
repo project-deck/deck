@@ -13,8 +13,7 @@
 ## Content
 
 - **No redundant rows.** Don't add a row that does what tapping the item already does (an "Open" row in an app's options).
-- **Destructive actions confirm first,** or go somewhere they can be undone (Recently removed).
-- Don't make popups too wide if not needed. The wider the more difficult to read.
+- **Only as wide as needed.** Wide popups are harder to read.
 
 ## Pickers
 
@@ -24,3 +23,5 @@ A picker is a popup for choosing from a long list: icons, apps, Home Assistant e
 - **Icons** on every item where the items have one.
 - **Searchable** when the list is long.
 - **The current choice is marked** and focused when the picker opens, and a default choice says it's the default.
+
+A short, fixed list of options (a setting's values) uses the same popup without groups or search ([settings](settings.md)).

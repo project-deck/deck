@@ -1,12 +1,12 @@
 # Safety
 
-You are working on the user's live devices. The deck, the desktop session, OBS and Home Assistant are all in real use, often while you work.
+You are working on the user's live devices. The deck, the desktop session, OBS and Home Assistant are all in real use.
 
 ## Live devices
 
 - **Deck layout.** Back up `/data/data/dev.ryly.deck/shared_prefs/deck.xml` before anything that could change the layout, and diff against the backup afterwards. Keep on-device tests read-only where you can. How to back up and restore: [deck-device](../testing/deck-device.md).
-- **The deck's screen.** Take a screenshot right before every tap, because the user may be using the device. Stay inside Deck: don't open other apps.
-- **Shared device.** If the user says another agent is using the deck, don't install builds on it.
+- **Take your turn.** Other agents test on the same deck. Hold the device lock while you change anything on it ([deck-device](../testing/deck-device.md#taking-turns)). Interrupting the user is fine.
+- **Stay inside Deck:** don't open other apps on the deck.
 - **Desktop session.** Never send real keystrokes, text or mouse input to the user's GNOME session. Only F24 is allowed, read back from the uinput event device. Desktop tests must not open windows ([desktop](../testing/desktop.md)). Put back any audio volume or mute you change.
 - **Home Assistant** controls real devices in the user's home. Keep tests short and put everything back as it was.
 - **OBS** is the user's live OBS. Read its state freely, but never start or stop streaming, recording or the virtual camera. Ask before switching scenes or changing sources. Put back any mute or volume you change.

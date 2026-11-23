@@ -1,8 +1,22 @@
 # Testing on the deck
 
-There are no automated tests. A clean compile is not a test: UI behavior is only verified once you've seen it on the device. Follow the user's testing instruction exactly. If they say they'll test, or only want a build, just build and install. When you do test, reproduce the exact condition they described (for example "only in edit mode"), check that the new build is the one installed, and say what you didn't test.
+There are no automated tests; UI behavior is only verified on the device. When to test at all: [process](../workflow/process.md#testing). Read [safety](../workflow/safety.md) first.
 
-Read [safety](../workflow/safety.md) first.
+## Taking turns
+
+Several agents share one deck. Hold the device lock (`scripts/device-lock.sh`) whenever you change anything on it: installing, tapping or sending keys, root commands, restoring files. Read-only commands (screenshots, `dumpsys`, logs) don't need it.
+
+```sh
+scripts/device-lock.sh acquire --wait 540 --note "what you're testing"   # waits in a queue for your turn
+scripts/device-lock.sh release                                            # as soon as you're done with the device
+scripts/device-lock.sh status
+```
+
+- `deck.sh deck` and `deck-release` acquire it for you before installing (after building), and keep it.
+- Acquiring again renews your hold. A hold expires 20 minutes after it was last acquired, so renew it during long sessions.
+- If `acquire` exits 1, the deck is still busy. You keep your place in the queue for 60 s: work on something else or run it again.
+- Always release when you're done, including when you stop early. Never `--force` someone else's hold unless the user says so.
+- You're identified by your T3 thread (`T3CODE_THREAD_ID`). Outside T3, set `DECK_LOCK_OWNER` to a name of your own.
 
 ## Build and install
 
@@ -17,7 +31,7 @@ scripts/deck.sh deck-release   # R8-minified build
 
 ## Using the device
 
-- Take a screenshot right before every tap: `adb -s <serial> exec-out screencap -p > x.png`.
+- Screenshot: `adb -s <serial> exec-out screencap -p > x.png`.
 - The deck dims after 30 s. The first tap after that only wakes it.
 - Gamepad: `adb -s <serial> shell input keyevent DPAD_UP|DPAD_DOWN|DPAD_LEFT|DPAD_RIGHT|DPAD_CENTER|BACK` (A is D-pad center, B is Back). After any focus change, check with the d-pad that focus lands somewhere sensible, and that touch still works.
 

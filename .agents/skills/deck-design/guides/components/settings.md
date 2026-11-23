@@ -1,31 +1,38 @@
 # Settings
 
-<!-- How settings are organized: settings tabs, rows, grouping, defaults, options that only show when they apply, live preview. -->
+Settings appear in two places: full-screen Settings pages (with the settings tabs), and narrow popups and inspectors. The same rules apply to both, and to every control in them.
 
+## Organization
 
-There are two types of settings that are somewhat similar: full screen Settings Pages and narrow popups or inspectors.
+- **A vertical list of uniform rows.** Settings pages are split into titled groups.
+- **Order by use:** common and shared settings at the top, advanced and rare ones at the bottom. A setting that affects others goes above them.
+- **Settings live with their screen.** A screen's settings go in that screen's tab (Home settings in Home, Deck mode settings in Deck).
+- **Hide what has no effect, gray out what's unavailable.** Hide a setting when another setting makes it pointless (with "Show icon" off, there's no icon picker). Gray it out when it's unavailable for an outside reason (no root, the desktop is offline, a permission is missing).
+- **Sensible defaults.** New options default to what most people want, and extras default to off. New things copy the current ones (a new page copies the current page's colors).
 
-## Organization & Layout
+## Rows
 
-Settings should always be a simple vertical list of uniform rows.
+Each setting is one row and one focus stop: its name on the left, its current value on the right. Never show every possible value inline; it makes the screen dense and intimidating.
 
-Settings pages should be sectioned into titled groups.
+| Setting | Row shows | Editing |
+|---|---|---|
+| On or off | A switch (`SwitchRow`) | A or tap toggles it |
+| One of several options | The current value ("Theme: Dark") | A or tap opens a popup listing the options. Add a description under an option only if its name isn't clear |
+| One of many, or a list that can grow (icons, apps, entities, limits) | The current choice (`PickerButton`) | A or tap opens a [picker](popups.md#pickers) |
+| A number in a range | A slider (`SliderRow`, or `BigSlider` in popups) | A enters it, Left/Right adjusts it, A or B leaves |
+| A small whole number | A stepper (`StepperRow`) | The same as a slider |
+| A color | The current swatch | A or tap opens the swatches |
+| Text | The current text | See [Text](#text) |
 
-Order settings in a sensible way, common or shared items at the top. Put advanced and rare settings towards the bottom.
+- **Reuse the components** in `SettingsScreen.kt` (`SettingRow` and the rows built on it) and `Pickers.kt`. The desktop uses the same kinds of row, with the same look.
+- **The existing `ChoiceRow`s and inline swatches** show every option and predate these rules. Switch them to a value plus a popup when you work on them.
+- **Live preview:** when a setting changes something visible (brightness, colors), show the change while it's being adjusted, not after.
+- **Descriptions:** most settings have none ([copy](../style/copy.md)).
 
-Put settings that may affect other settings above those settings.
+## Text
 
-Only show settings that actually have an effect. For example if the "Show icon" toggle is off then don't show the icon picker button. Unavailable settings should still be grayed out.
-
-## Control structure
-
-On the left side show setting name, on the right side inline show the selected setting value. Never show all possible settings this makes the UI too dense and scary.
-
-For example a theme setting that has three values "Light", "Dark", "Auto":
-- In settings list: "Theme: Dark"
-- When editing show an popup list with the options. If options are unclear then put a [description](descriptions) under each one.
-
-
-## Descriptions
-
-Only give descriptions for settings that absolutely need them such as when they are complex or. Most settings should not have description. Keep descriptions short (never more than 2 sentences, ideally 1).
+- **A text setting is a row like any other.** A or tap starts editing. Focusing the row never opens the keyboard ([gamepad](../input/gamepad.md) rule 1).
+- When editing starts, put the cursor at the end, or select the whole text so typing replaces it.
+- **B, or the keyboard's Enter, Done or Send button, closes the keyboard and only the keyboard.** A common bug is B closing the whole popup instead.
+- **Closing the keyboard returns focus to the row.**
+- In code, use `InlineKeyboard` from `app/.../ui/Focus.kt`.
