@@ -1,5 +1,6 @@
 package dev.ryly.deck.keyboard
 
+import android.icu.text.BreakIterator
 import android.text.InputType
 import android.text.TextUtils
 import android.view.inputmethod.EditorInfo
@@ -73,6 +74,9 @@ interface EditSink {
 /** The accent options shown while holding A on a key, or after a long press. */
 data class Accents(val key: Key, val chars: List<Char>, val index: Int)
 
+/** Which area of the emoji layout has gamepad focus. */
+enum class EmojiZone { SIDEBAR, GRID, ACTIONS }
+
 /**
  * Everything the keyboard shows: its own text and cursor, the layer and shift, and which key
  * has gamepad focus. All edits go through here; [sink] hears about each one.
@@ -84,6 +88,8 @@ class KeyboardState(private val sink: EditSink) {
         private set
     var cursor by mutableIntStateOf(0)
         private set
+    var activeLayout by mutableStateOf(KeyboardLayout.ENGLISH)
+        private set
     var layer by mutableStateOf(Layer.LETTERS)
         private set
     var shift by mutableStateOf(Shift.OFF)
@@ -91,6 +97,7 @@ class KeyboardState(private val sink: EditSink) {
     var showPassword by mutableStateOf(false)
         private set
     var suggestions by mutableStateOf<List<String>>(emptyList())
+    var recentEmojis by mutableStateOf<List<String>>(emptyList())
     var offerShowOffensive by mutableStateOf(false)
 
     /** The focused cell. For keys spanning several cells, which one the focus entered by. */
@@ -103,21 +110,49 @@ class KeyboardState(private val sink: EditSink) {
         private set
     var accents by mutableStateOf<Accents?>(null)
         private set
+    /** Focused index in the layout picker popup, or null when closed. */
+    var layoutPickerIndex by mutableStateOf<Int?>(null)
+        private set
+    /** Gamepad focus within the emoji layout. */
+    var emojiZone by mutableStateOf(EmojiZone.GRID)
+        private set
+    var emojiCategory by mutableIntStateOf(0)
+        private set
+    var emojiRow by mutableIntStateOf(0)
+        private set
+    var emojiCol by mutableIntStateOf(0)
+        private set
+    var emojiAction by mutableIntStateOf(0)
+        private set
+    /** Bumped to scroll the emoji grid to [emojiScrollTargetCategory]'s header. */
+    var emojiScrollVersion by mutableIntStateOf(0)
+        private set
+    var emojiScrollTargetCategory by mutableIntStateOf(0)
+        private set
     /** The keys, with the optional ones that are turned on in Settings. */
     var grid by mutableStateOf(Grid())
     /** The gamepad was used last: show the focus ring. */
     var usingPad by mutableStateOf(true)
     /** Per-key press counters; bumped on each tap or repeat to flash a slight tint on that key. */
     val keyFlashes = mutableStateMapOf<Key, Int>()
+    val emojiFlashes = mutableStateMapOf<String, Int>()
+    val emojiActionFlashes = mutableStateMapOf<Fn, Int>()
 
     fun flash(key: Key) { keyFlashes[key] = (keyFlashes[key] ?: 0) + 1 }
-    fun clearFlashes() { keyFlashes.clear() }
+    fun flashEmoji(emoji: String) { emojiFlashes[emoji] = (emojiFlashes[emoji] ?: 0) + 1 }
+    fun flashEmojiAction(fn: Fn) { emojiActionFlashes[fn] = (emojiActionFlashes[fn] ?: 0) + 1 }
+    fun clearFlashes() {
+        keyFlashes.clear()
+        emojiFlashes.clear()
+        emojiActionFlashes.clear()
+    }
 
     val focusedKey: Key? get() = if (topFocus >= 0) null else grid.at(focusRow, focusCol)
 
-    /** Suggestions (or the show-password toggle) on the left of the top row. */
+    /** Suggestions (or recent emojis, or the show-password toggle) on the left of the top row. */
     val leftTopCount: Int get() = when {
         this.field.password && !this.field.visiblePassword -> 1
+        activeLayout == KeyboardLayout.EMOJI -> recentEmojis.size
         offerShowOffensive -> 1
         else -> suggestions.size
     }
@@ -125,16 +160,23 @@ class KeyboardState(private val sink: EditSink) {
     /** Items in the row above the keys: suggestions (or show-password), plus the close button. */
     val topCount: Int get() = leftTopCount + 1
 
-    fun start(field: Field, text: String, grid: Grid) {
+    fun start(field: Field, text: String, grid: Grid, initialLayout: KeyboardLayout = KeyboardLayout.ENGLISH) {
         this.field = field
         this.grid = grid
         this.text = text
         cursor = text.length
+        activeLayout = initialLayout
         layer = Layer.LETTERS
         shift = Shift.OFF
         showPassword = field.visiblePassword
         accents = null
-        keyFlashes.clear()
+        layoutPickerIndex = null
+        emojiZone = EmojiZone.GRID
+        emojiCategory = 0
+        emojiRow = 0
+        emojiCol = 0
+        emojiAction = 0
+        clearFlashes()
         if (topFocus >= 0) topFocus = -1
         if (!enabled(grid.at(focusRow, focusCol))) { focusRow = 1; focusCol = 0 }
         autoShift()
@@ -165,7 +207,7 @@ class KeyboardState(private val sink: EditSink) {
 
     fun backspace() {
         if (cursor == 0) return
-        val start = text.offsetByCodePoints(cursor, -1)
+        val start = prevGrapheme(text, cursor)
         val n = cursor - start
         text = text.removeRange(start, cursor)
         cursor = start
@@ -175,8 +217,26 @@ class KeyboardState(private val sink: EditSink) {
 
     fun moveCursor(delta: Int) {
         if (delta == 0) return
-        val to = runCatching { text.offsetByCodePoints(cursor, delta) }.getOrElse { if (delta < 0) 0 else text.length }
+        var to = cursor
+        if (delta < 0) repeat(-delta) { to = prevGrapheme(text, to) }
+        else repeat(delta) { to = nextGrapheme(text, to) }
         placeCursor(to)
+    }
+
+    private fun prevGrapheme(s: String, index: Int): Int {
+        if (index <= 0) return 0
+        val it = BreakIterator.getCharacterInstance()
+        it.setText(s)
+        val prev = it.preceding(index.coerceAtMost(s.length))
+        return if (prev == BreakIterator.DONE) 0 else prev
+    }
+
+    private fun nextGrapheme(s: String, index: Int): Int {
+        if (index >= s.length) return s.length
+        val it = BreakIterator.getCharacterInstance()
+        it.setText(s)
+        val next = it.following(index.coerceAtLeast(0))
+        return if (next == BreakIterator.DONE) s.length else next
     }
 
     fun placeCursor(to: Int) {
@@ -308,5 +368,131 @@ class KeyboardState(private val sink: EditSink) {
     /** Suggestions changed: keep focus on a real item. */
     fun clampTopFocus() {
         if (topFocus >= topCount) topFocus = if (topCount == 0) -1 else topCount - 1
+    }
+
+    // ---- Layouts & Emoji navigation -------------------------------------------------------------
+
+    fun openLayoutPicker(layouts: List<KeyboardLayout>) {
+        if (layouts.size <= 1) return
+        accents = null
+        layoutPickerIndex = layouts.indexOf(activeLayout).coerceAtLeast(0)
+    }
+
+    fun moveLayoutPicker(delta: Int, count: Int) {
+        val idx = layoutPickerIndex ?: return
+        if (count <= 0) return
+        layoutPickerIndex = (idx + delta).mod(count)
+    }
+
+    fun closeLayoutPicker() {
+        layoutPickerIndex = null
+    }
+
+    fun switchLayout(layout: KeyboardLayout) {
+        accents = null
+        layoutPickerIndex = null
+        topFocus = -1
+        if (activeLayout == layout) return
+        activeLayout = layout
+        if (layout == KeyboardLayout.EMOJI) {
+            emojiZone = EmojiZone.GRID
+        } else if (!enabled(grid.at(focusRow, focusCol))) {
+            focusRow = 1
+            focusCol = 0
+        }
+    }
+
+    fun emojiActions(hasGlobe: Boolean): List<Fn> =
+        if (hasGlobe) listOf(Fn.BACKSPACE, Fn.SPACE, Fn.GLOBE, Fn.OK)
+        else listOf(Fn.BACKSPACE, Fn.SPACE, Fn.OK)
+
+    fun focusedEmoji(): String? {
+        if (topFocus >= 0 || emojiZone != EmojiZone.GRID) return null
+        return EMOJI_GRID.rows.getOrNull(emojiRow)?.emojis?.getOrNull(emojiCol)
+    }
+
+    fun focusedEmojiAction(hasGlobe: Boolean): Fn? {
+        if (topFocus >= 0 || emojiZone != EmojiZone.ACTIONS) return null
+        return emojiActions(hasGlobe).getOrNull(emojiAction)
+    }
+
+    fun jumpEmojiCategory(categoryIndex: Int, enterGrid: Boolean = false) {
+        val cat = categoryIndex.coerceIn(0, EMOJI_CATEGORIES.lastIndex)
+        emojiCategory = cat
+        emojiRow = EMOJI_GRID.firstRowOf(cat)
+        emojiCol = 0
+        emojiScrollTargetCategory = cat
+        emojiScrollVersion++
+        if (enterGrid) {
+            topFocus = -1
+            emojiZone = EmojiZone.GRID
+        }
+    }
+
+    fun moveEmoji(dRow: Int, dCol: Int, hasGlobe: Boolean) {
+        val actions = emojiActions(hasGlobe)
+        if (topFocus >= 0) {
+            if (dCol != 0) topFocus = (topFocus + dCol).mod(topCount)
+            else if (dRow != 0) {
+                topFocus = -1
+                if (emojiZone == EmojiZone.ACTIONS) emojiAction = if (dRow > 0) 0 else actions.lastIndex
+            }
+            return
+        }
+        when (emojiZone) {
+            EmojiZone.SIDEBAR -> {
+                if (dRow != 0) {
+                    val next = emojiCategory + dRow
+                    if (next < 0) {
+                        if (topCount > 0) topFocus = 0
+                    } else if (next <= EMOJI_CATEGORIES.lastIndex) {
+                        jumpEmojiCategory(next, enterGrid = false)
+                    }
+                } else if (dCol > 0) {
+                    emojiRow = EMOJI_GRID.firstRowOf(emojiCategory)
+                    emojiCol = 0
+                    emojiZone = EmojiZone.GRID
+                }
+            }
+            EmojiZone.GRID -> {
+                if (dCol < 0) {
+                    if (emojiCol > 0) {
+                        emojiCol--
+                    } else {
+                        emojiCategory = EMOJI_GRID.rows[emojiRow].categoryIndex
+                        emojiZone = EmojiZone.SIDEBAR
+                    }
+                } else if (dCol > 0) {
+                    val rowLen = EMOJI_GRID.rows[emojiRow].emojis.size
+                    if (emojiCol + 1 < rowLen) {
+                        emojiCol++
+                    } else {
+                        emojiAction = emojiAction.coerceIn(0, actions.lastIndex)
+                        emojiZone = EmojiZone.ACTIONS
+                    }
+                } else if (dRow != 0) {
+                    val next = emojiRow + dRow
+                    if (next < 0) {
+                        if (topCount > 0) topFocus = 0
+                    } else if (next <= EMOJI_GRID.rows.lastIndex) {
+                        emojiRow = next
+                        emojiCol = emojiCol.coerceAtMost(EMOJI_GRID.rows[emojiRow].emojis.lastIndex)
+                        emojiCategory = EMOJI_GRID.rows[emojiRow].categoryIndex
+                    }
+                }
+            }
+            EmojiZone.ACTIONS -> {
+                if (dCol < 0) {
+                    emojiZone = EmojiZone.GRID
+                } else if (dRow != 0) {
+                    val next = emojiAction + dRow
+                    if (next < 0) {
+                        if (topCount > 0) topFocus = 0
+                    } else if (next <= actions.lastIndex) {
+                        emojiAction = next
+                    }
+                }
+            }
+        }
     }
 }

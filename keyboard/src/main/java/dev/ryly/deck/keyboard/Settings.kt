@@ -9,6 +9,15 @@ import androidx.compose.runtime.setValue
 /** What holding a letter key does. */
 enum class HoldFor(val label: String) { NONE("None"), ACCENTS("Accents"), REPEAT("Repeat") }
 
+/**
+ * Keyboard layouts that can be turned on in Settings and switched with the globe key.
+ * Prepared for additional languages and symbol sets alongside English and Emojis.
+ */
+enum class KeyboardLayout(val label: String) {
+    ENGLISH("English"),
+    EMOJI("Emojis"),
+}
+
 /** Gamepad buttons that can be bound to a shortcut. A and the d-pad are fixed. */
 enum class Pad(val keyCode: Int, val label: String) {
     B(KeyEvent.KEYCODE_BUTTON_B, "B"),
@@ -71,9 +80,14 @@ data class KbSettings(
     val animations: Boolean = true,
     /** Filter offensive words out of suggestions. */
     val hideOffensiveWords: Boolean = true,
+    /** Enabled keyboard layouts, in the order shown by the layout picker. */
+    val layouts: List<KeyboardLayout> = listOf(KeyboardLayout.ENGLISH, KeyboardLayout.EMOJI),
 ) {
     fun actionFor(pad: Pad): Action? = bindings.entries.firstOrNull { it.value == pad }?.key
     fun padFor(action: Action): Pad? = bindings[action]
+    fun availableLayouts(): List<KeyboardLayout> = KeyboardLayout.entries.filter { it !in layouts }
+    fun addLayout(layout: KeyboardLayout): KbSettings = if (layout in layouts) this else copy(layouts = layouts + layout)
+    fun removeLayout(layout: KeyboardLayout): KbSettings = if (layouts.size <= 1) this else copy(layouts = layouts - layout)
 
     /** Binds [pad] to [action]. The action that had [pad] takes [action]'s old button, if any. */
     fun bind(action: Action, pad: Pad?): KbSettings {
@@ -88,7 +102,12 @@ data class KbSettings(
 
 /** The settings, shared by the keyboard and its settings screen (one process). */
 object Store {
+    private const val MAX_RECENT_EMOJIS = 16
+    private const val EMOJI_SEP = "\u001F"
+
     var settings by mutableStateOf(KbSettings())
+        private set
+    var recentEmojis by mutableStateOf<List<String>>(emptyList())
         private set
     private var loaded = false
 
@@ -96,6 +115,11 @@ object Store {
         if (loaded) return settings
         val sp = prefs(context)
         val d = KbSettings()
+        recentEmojis = sp.getString("recent_emojis", "").orEmpty()
+            .split(EMOJI_SEP)
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(MAX_RECENT_EMOJIS)
         settings = KbSettings(
             liveTyping = sp.getBoolean("live_typing", d.liveTyping),
             holdFor = runCatching { HoldFor.valueOf(sp.getString("hold_for", null)!!) }.getOrDefault(d.holdFor),
@@ -112,6 +136,13 @@ object Store {
             showArrows = sp.getBoolean("show_arrows", d.showArrows),
             animations = sp.getBoolean("animations", d.animations),
             hideOffensiveWords = sp.getBoolean("hide_offensive_words", d.hideOffensiveWords),
+            layouts = if (!sp.contains("layouts")) d.layouts else {
+                sp.getString("layouts", "").orEmpty()
+                    .split(',')
+                    .mapNotNull { name -> runCatching { KeyboardLayout.valueOf(name) }.getOrNull() }
+                    .distinct()
+                    .ifEmpty { listOf(KeyboardLayout.ENGLISH) }
+            },
         )
         loaded = true
         return settings
@@ -132,8 +163,16 @@ object Store {
             putBoolean("show_arrows", s.showArrows)
             putBoolean("animations", s.animations)
             putBoolean("hide_offensive_words", s.hideOffensiveWords)
+            putString("layouts", s.layouts.joinToString(",") { it.name })
             Action.entries.forEach { putString("bind_${it.name}", s.bindings[it]?.name ?: "") }
         }.apply()
+    }
+
+    fun recordEmoji(context: Context, emoji: String) {
+        load(context)
+        val next = (listOf(emoji) + recentEmojis.filter { it != emoji }).take(MAX_RECENT_EMOJIS)
+        recentEmojis = next
+        prefs(context).edit().putString("recent_emojis", next.joinToString(EMOJI_SEP)).apply()
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences("keyboard", Context.MODE_PRIVATE)

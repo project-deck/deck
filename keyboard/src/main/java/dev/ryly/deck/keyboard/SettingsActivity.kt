@@ -264,6 +264,35 @@ class SettingsActivity : ComponentActivity() {
                 getSystemService(InputMethodManager::class.java).showInputMethodPicker()
             }
         }
+        Group("Layouts") {
+            val last = LocalLastRow.current
+            val canRemove = s.layouts.size > 1
+            s.layouts.forEach { layout ->
+                SettingRow(
+                    layout.label,
+                    onClick = if (canRemove) {
+                        {
+                            popups.open(Popup("Remove ${layout.label}?", listOf("Remove"), -1) {
+                                runCatching { last?.first?.requestFocus() }
+                                update { it.removeLayout(layout) }
+                            }, last?.row)
+                        }
+                    } else null,
+                )
+            }
+            val available = s.availableLayouts()
+            SettingRow(
+                "Add layout",
+                enabled = available.isNotEmpty(),
+                onClick = {
+                    popups.open(Popup("Add layout", available.map { it.label }, -1) { i ->
+                        update { it.addLayout(available[i]) }
+                    }, last?.row)
+                },
+            ) {
+                if (available.isEmpty()) ValueText("All added")
+            }
+        }
         Group("Typing") {
             ChoiceRow("Send text", listOf(false to "On submit", true to "As you type"), s.liveTyping, popups) { v -> update { it.copy(liveTyping = v) } }
             ChoiceRow("Hold for", HoldFor.entries.map { it to it.label }, s.holdFor, popups) { v -> update { it.copy(holdFor = v) } }

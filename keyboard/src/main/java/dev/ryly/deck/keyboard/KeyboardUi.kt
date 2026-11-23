@@ -6,6 +6,8 @@ import androidx.compose.animation.core.EaseInCubic
 import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -15,8 +17,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -29,6 +33,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -182,11 +193,17 @@ fun KeyboardUi(svc: KeyboardService) {
                 ) {
                     TopRow(svc, hints, Modifier.width(gridW).height(TOP_ROW))
                     Box(Modifier.padding(top = GAP).size(gridW, gridH)) {
-                        for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
-                        svc.state.accents?.let { AccentsPopup(svc, it, cw, ch, gridW) }
+                        when (svc.state.activeLayout) {
+                            KeyboardLayout.ENGLISH -> {
+                                for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
+                                svc.state.accents?.let { AccentsPopup(svc, it, cw, ch, gridW) }
+                            }
+                            KeyboardLayout.EMOJI -> EmojiPanel(svc, hints, cw, ch, gridH)
+                        }
                     }
                 }
             }
+            svc.state.layoutPickerIndex?.let { LayoutPickerPopup(svc, it) }
         }
     }
 }
@@ -306,6 +323,7 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
     val pickTopPad = svc.settings.padFor(Action.PICK_TOP_SUGGESTION)
     val pickTopHint = if (hints) pickTopPad?.label else null
     val cancelHint = if (hints) svc.settings.padFor(Action.CANCEL)?.label else null
+    val noPopup = s.layoutPickerIndex == null
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(GAP), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -315,15 +333,25 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
             if (s.field.password && !s.field.visiblePassword) {
                 val on = s.showPassword
                 Chip(
-                    focused = s.usingPad && s.topFocus == 0,
+                    focused = s.usingPad && noPopup && s.topFocus == 0,
                     container = if (on) scheme.secondary else scheme.surfaceContainerHigh,
                     content = if (on) scheme.onSecondary else scheme.onSurfaceVariant,
                     hint = hint,
                     onClick = { s.usingPad = false; svc.pressTop(0) },
                 ) { Icon(painterResource(if (on) R.drawable.ic_show else R.drawable.ic_hide), null, Modifier.size(22.dp)) }
+            } else if (s.activeLayout == KeyboardLayout.EMOJI) {
+                s.recentEmojis.forEachIndexed { i, emoji ->
+                    Chip(
+                        focused = s.usingPad && noPopup && s.topFocus == i,
+                        container = if (i == 0 && pickTopPad != null) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,
+                        content = scheme.onSurface,
+                        hint = (pickTopHint ?: hint).takeIf { i == 0 },
+                        onClick = { s.usingPad = false; svc.pickEmoji(emoji) },
+                    ) { Text(emoji, style = MaterialTheme.typography.titleLarge) }
+                }
             } else if (s.offerShowOffensive) {
                 Chip(
-                    focused = s.usingPad && s.topFocus == 0,
+                    focused = s.usingPad && noPopup && s.topFocus == 0,
                     container = scheme.surfaceContainerHigh,
                     content = scheme.onSurfaceVariant,
                     hint = hint,
@@ -332,7 +360,7 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
             } else {
                 s.suggestions.forEachIndexed { i, word ->
                     Chip(
-                        focused = s.usingPad && s.topFocus == i,
+                        focused = s.usingPad && noPopup && s.topFocus == i,
                         container = if (i == 0 && pickTopPad != null) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,
                         content = scheme.onSurface,
                         hint = (pickTopHint ?: hint).takeIf { i == 0 },
@@ -342,7 +370,7 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
             }
         }
         Chip(
-            focused = s.usingPad && s.topFocus == s.leftTopCount,
+            focused = s.usingPad && noPopup && s.topFocus == s.leftTopCount,
             container = scheme.surfaceContainerHigh,
             content = scheme.onSurfaceVariant,
             hint = cancelHint,
@@ -387,7 +415,7 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
         flash.snapTo(1f)
         flash.animateTo(0f, tween(FLASH_MS, easing = EaseOutCubic))
     }
-    val focused = s.usingPad && s.accents == null && s.focusedKey == key
+    val focused = s.usingPad && s.accents == null && s.layoutPickerIndex == null && s.focusedKey == key
     val active = when (key.fn) {
         Fn.SHIFT -> s.shift != Shift.OFF && enabled
         Fn.SYMBOLS -> s.layer == Layer.SYMBOLS
@@ -498,6 +526,7 @@ private fun iconOf(fn: Fn, s: KeyboardState): Int = when (fn) {
     Fn.BACKSPACE -> R.drawable.ic_backspace
     Fn.RETURN -> R.drawable.ic_return
     Fn.SHIFT -> if (s.shift == Shift.LOCK) R.drawable.ic_shift_lock else R.drawable.ic_shift
+    Fn.GLOBE -> R.drawable.ic_globe
     Fn.LEFT -> R.drawable.ic_left
     Fn.RIGHT -> R.drawable.ic_right
     Fn.SPACE -> R.drawable.ic_space
@@ -604,4 +633,316 @@ private suspend fun awaitFrameOnScreen(view: android.view.View) {
         view.invalidate()
     }
     repeat(5) { withFrameNanos { } }
+}
+
+// ---- Emoji layout ---------------------------------------------------------------------------------
+
+/**
+ * Emoji layout: a left sidebar of category bookmarks, a main grid sectioned by category,
+ * and the right-hand action column (Backspace, Space, Globe when >1 layout, OK).
+ */
+@Composable
+private fun EmojiPanel(svc: KeyboardService, hints: Boolean, cw: Dp, ch: Dp, gridH: Dp) {
+    val s = svc.state
+    val scheme = MaterialTheme.colorScheme
+    val cell = min(cw, ch)
+    val panelShape = keyShape(cell)
+    val noPopup = s.layoutPickerIndex == null && s.topFocus < 0
+    val hasGlobe = svc.settings.layouts.size > 1
+    val actions = remember(hasGlobe) { s.emojiActions(hasGlobe) }
+    val gridState = rememberLazyGridState()
+
+    val visibleCategory by remember {
+        derivedStateOf {
+            if (s.usingPad) s.emojiCategory
+            else EMOJI_GRID.categoryOfGridItem(gridState.firstVisibleItemIndex)
+        }
+    }
+
+    // Jump straight to a category's section header when a sidebar bookmark is chosen.
+    LaunchedEffect(s.emojiScrollVersion) {
+        if (s.emojiScrollVersion > 0) {
+            gridState.scrollToItem(EMOJI_GRID.headerItemIndex(s.emojiScrollTargetCategory))
+        }
+    }
+
+    // Smoothly scroll the focused emoji row into view with a full row of look-ahead in both directions.
+    var prevEmojiZone by remember { mutableStateOf(s.emojiZone) }
+    LaunchedEffect(s.emojiRow, s.emojiZone, s.usingPad) {
+        val enteredGrid = prevEmojiZone != EmojiZone.GRID && s.emojiZone == EmojiZone.GRID
+        prevEmojiZone = s.emojiZone
+        if (!s.usingPad || s.emojiZone != EmojiZone.GRID) return@LaunchedEffect
+        val target = EMOJI_GRID.gridItemIndex(s.emojiRow, s.emojiCol)
+        val info = gridState.layoutInfo
+        val contentTop = info.viewportStartOffset + info.beforeContentPadding
+        val contentBottom = info.viewportEndOffset - info.afterContentPadding
+        val item = info.visibleItemsInfo.firstOrNull { it.index == target }
+        if (item == null) {
+            gridState.scrollToItem(target)
+            return@LaunchedEffect
+        }
+        if (enteredGrid && item.offset.y >= contentTop && item.offset.y + item.size.height <= contentBottom) {
+            return@LaunchedEffect
+        }
+        val lookAhead = minOf(item.size.height, ((contentBottom - contentTop - item.size.height) / 2).coerceAtLeast(0))
+        val desiredTop = contentTop + lookAhead
+        val desiredBottom = contentBottom - lookAhead
+        val delta = when {
+            item.offset.y < desiredTop -> (item.offset.y - desiredTop).toFloat()
+            item.offset.y + item.size.height > desiredBottom -> (item.offset.y + item.size.height - desiredBottom).toFloat()
+            else -> 0f
+        }
+        if (delta != 0f) gridState.animateScrollBy(delta)
+    }
+
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        // Left sidebar: category bookmarks.
+        val sidebarPad = 4.dp
+        val bookmarkGap = 4.dp
+        val bookmarkH = ((gridH - sidebarPad * 2 - bookmarkGap * (EMOJI_CATEGORIES.size - 1)) / EMOJI_CATEGORIES.size).coerceAtLeast(32.dp)
+        val bookmarkShape = RoundedCornerShape(cell * 0.2f)
+        Column(
+            Modifier.width(cw).fillMaxHeight().clip(panelShape).background(scheme.surfaceContainer)
+                .verticalScroll(rememberScrollState()).padding(sidebarPad),
+            verticalArrangement = Arrangement.spacedBy(bookmarkGap),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            EMOJI_CATEGORIES.forEachIndexed { idx, cat ->
+                val active = visibleCategory == idx
+                val focused = s.usingPad && noPopup && s.emojiZone == EmojiZone.SIDEBAR && s.emojiCategory == idx
+                Box(
+                    Modifier.fillMaxWidth().height(bookmarkH).clip(bookmarkShape)
+                        .background(if (active) scheme.secondaryContainer else Color.Transparent)
+                        .innerFocusRing(focused, bookmarkShape)
+                        .pointerInput(idx) {
+                            detectTapGestures {
+                                s.usingPad = false
+                                svc.jumpEmojiCategory(idx)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(cat.icon),
+                        contentDescription = cat.label,
+                        tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        modifier = Modifier.size((bookmarkH * 0.56f).coerceIn(18.dp, 24.dp)),
+                    )
+                }
+            }
+        }
+
+        // Main emoji grid sectioned by category.
+        val emojiFontSize = with(LocalDensity.current) { (cell * 0.62f).toSp() }
+        val tileShape = RoundedCornerShape(12.dp)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(EMOJI_COLS),
+            state = gridState,
+            modifier = Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(scheme.surfaceContainer),
+            contentPadding = PaddingValues(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            EMOJI_CATEGORIES.forEachIndexed { catIdx, cat ->
+                item(key = "hdr_${cat.id}", span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        cat.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 6.dp, top = if (catIdx == 0) 2.dp else 10.dp, bottom = 4.dp),
+                    )
+                }
+                val firstRow = EMOJI_GRID.firstRowOf(catIdx)
+                itemsIndexed(cat.emojis, key = { idx, _ -> "${cat.id}_$idx" }) { idx, emoji ->
+                    val r = firstRow + idx / EMOJI_COLS
+                    val c = idx % EMOJI_COLS
+                    val focused = s.usingPad && noPopup && s.emojiZone == EmojiZone.GRID && s.emojiRow == r && s.emojiCol == c
+                    EmojiTile(
+                        emoji = emoji,
+                        focused = focused,
+                        flashTick = s.emojiFlashes[emoji] ?: 0,
+                        fontSize = emojiFontSize,
+                        shape = tileShape,
+                        onClick = { s.usingPad = false; svc.pickEmoji(emoji) },
+                    )
+                }
+            }
+        }
+
+        // Right-hand action column: Backspace, Space, Globe (when >1 layout), OK.
+        Column(Modifier.width(cw * 2 + GAP).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GAP)) {
+            actions.forEachIndexed { idx, fn ->
+                val height = when {
+                    fn == Fn.OK -> ch * 2 + GAP
+                    fn == Fn.SPACE && !hasGlobe -> ch * 2 + GAP
+                    else -> ch
+                }
+                val focused = s.usingPad && noPopup && s.emojiZone == EmojiZone.ACTIONS && s.emojiAction == idx
+                EmojiActionButton(svc, fn, focused, hints, cell, height)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmojiTile(
+    emoji: String,
+    focused: Boolean,
+    flashTick: Int,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val flash = remember { Animatable(0f) }
+    LaunchedEffect(flashTick) {
+        if (flashTick == 0) { flash.snapTo(0f); return@LaunchedEffect }
+        flash.snapTo(1f)
+        flash.animateTo(0f, tween(FLASH_MS, easing = EaseOutCubic))
+    }
+    Box(
+        Modifier.aspectRatio(1f).clip(shape)
+            .background(if (focused) scheme.surfaceContainerHighest else Color.Transparent)
+            .drawWithContent {
+                val f = flash.value
+                if (f > 0f) drawRect(scheme.primary.copy(alpha = 0.25f * f))
+                drawContent()
+            }
+            .pointerInput(emoji) { detectTapGestures { onClick() } }
+            .innerFocusRing(focused, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(emoji, fontSize = fontSize, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun EmojiActionButton(
+    svc: KeyboardService,
+    fn: Fn,
+    focused: Boolean,
+    hints: Boolean,
+    cell: Dp,
+    height: Dp,
+) {
+    val s = svc.state
+    val scheme = MaterialTheme.colorScheme
+    val flash = remember { Animatable(0f) }
+    val tick = s.emojiActionFlashes[fn] ?: 0
+    LaunchedEffect(tick) {
+        if (tick == 0) { flash.snapTo(0f); return@LaunchedEffect }
+        flash.snapTo(1f)
+        flash.animateTo(0f, tween(FLASH_MS, easing = EaseOutCubic))
+    }
+    val (container, content) = when (fn) {
+        Fn.OK -> scheme.primary to scheme.onPrimary
+        Fn.SPACE -> scheme.surfaceContainerHigh to scheme.onSurface
+        else -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+    }
+    val flashColor = if (fn == Fn.OK) content else scheme.primary
+    val shape = keyShape(cell)
+    val repeats = fn == Fn.BACKSPACE || fn == Fn.SPACE
+    Box(
+        Modifier.fillMaxWidth().height(height).clip(shape).background(container)
+            .drawWithContent {
+                val f = flash.value
+                if (f > 0f) drawRect(flashColor.copy(alpha = 0.25f * f))
+                drawContent()
+            }
+            .pointerInput(fn) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    s.usingPad = false
+                    if (repeats) {
+                        svc.pressEmojiAction(fn)
+                        var wait = svc.settings.repeatDelay.toLong()
+                        val interval = 1000L / svc.settings.repeatRate.coerceAtLeast(1)
+                        while (withTimeoutOrNull(wait) { waitForUpOrCancellation(); true } == null) {
+                            svc.pressEmojiAction(fn)
+                            wait = interval
+                        }
+                    } else if (waitForUpOrCancellation() != null) {
+                        svc.pressEmojiAction(fn)
+                    }
+                }
+            }
+            .innerFocusRing(focused, shape)
+            .ringGap(focused && fn == Fn.OK, cell * 0.28f, scheme.surfaceContainerLow),
+        contentAlignment = Alignment.Center,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides content) {
+            Icon(painterResource(iconOf(fn, s)), null, Modifier.size(cell * 0.4f))
+            val action = when (fn) {
+                Fn.BACKSPACE -> Action.BACKSPACE
+                Fn.SPACE -> Action.SPACE
+                Fn.OK -> Action.OK
+                else -> null
+            }
+            val badge = if (hints) action?.let { svc.settings.padFor(it)?.label } else null
+            badge?.let { Badge(it, Modifier.align(Alignment.TopEnd)) }
+        }
+    }
+}
+
+// ---- Layout picker popup --------------------------------------------------------------------------
+
+/** Modal picker opened by the globe key. Tap outside or press B to close. */
+@Composable
+private fun LayoutPickerPopup(svc: KeyboardService, focusedIndex: Int) {
+    val s = svc.state
+    val scheme = MaterialTheme.colorScheme
+    val layouts = svc.settings.layouts
+    Box(
+        Modifier.fillMaxSize().zIndex(10f)
+            .background(scheme.scrim.copy(alpha = 0.6f))
+            .pointerInput(Unit) { detectTapGestures { s.closeLayoutPicker() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.widthIn(min = 280.dp, max = 380.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(scheme.surfaceContainerHigh)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                "Layout",
+                style = MaterialTheme.typography.headlineSmall,
+                color = scheme.onSurface,
+                modifier = Modifier.padding(start = 18.dp, bottom = 14.dp),
+            )
+            layouts.forEachIndexed { idx, layout ->
+                val focused = s.usingPad && focusedIndex == idx
+                val selected = s.activeLayout == layout
+                val shape = RoundedCornerShape(18.dp)
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).clip(shape)
+                        .background(if (focused) scheme.secondaryContainer else Color.Transparent)
+                        .innerFocusRing(focused, shape)
+                        .pointerInput(layout) {
+                            detectTapGestures {
+                                s.usingPad = false
+                                svc.pickLayout(layout)
+                            }
+                        }
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        layout.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (focused) scheme.onSecondaryContainer else scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        Modifier.size(22.dp)
+                            .border(2.dp, if (selected) scheme.primary else scheme.outline, CircleShape)
+                            .padding(5.dp).clip(CircleShape)
+                            .background(if (selected) scheme.primary else Color.Transparent),
+                    )
+                }
+            }
+        }
+    }
 }

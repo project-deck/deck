@@ -183,7 +183,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         // Tell native EditText/TextView fields we're full-screen so they hide touch caret handles.
         currentInputConnection?.reportFullscreenMode(true)
         // Without the app's text (games, terminals), start empty and insert at its cursor.
-        state.start(Field.of(info), if (et != null) text else "", Grid.of(settings))
+        state.recentEmojis = Store.recentEmojis
+        state.start(Field.of(info), if (et != null) text else "", Grid.of(settings), settings.layouts.firstOrNull() ?: KeyboardLayout.ENGLISH)
         if (et != null && live) moveAppCursor(et, state.cursor)
         refreshSuggestions()
     }
@@ -197,6 +198,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         KeyboardShown.shown = false
         currentInputConnection?.reportFullscreenMode(false)
         state.closeAccents()
+        state.closeLayoutPicker()
         state.clearFlashes()
         super.onFinishInputView(finishingInput)
     }
@@ -269,6 +271,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     private fun close() {
         closing = true
         state.closeAccents()
+        state.closeLayoutPicker()
         endHold(tap = false)
         if (!settings.animations) {
             hideNow()
@@ -302,9 +305,44 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             Fn.SHIFT -> state.toggleShift()
             Fn.SYMBOLS -> state.toggleLayer(Layer.SYMBOLS)
             Fn.ACCENTS -> state.toggleLayer(Layer.ACCENTS)
+            Fn.GLOBE -> openLayoutPicker()
             Fn.LEFT -> state.moveCursor(-1)
             Fn.RIGHT -> state.moveCursor(1)
             Fn.SPACE -> state.insert(" ")
+        }
+    }
+
+    fun openLayoutPicker() {
+        if (settings.layouts.size > 1) state.openLayoutPicker(settings.layouts)
+    }
+
+    fun pickLayout(layout: KeyboardLayout) {
+        feedback.press(settings, Fn.SYMBOLS)
+        state.switchLayout(layout)
+    }
+
+    fun pickEmoji(emoji: String) {
+        Store.recordEmoji(this, emoji)
+        state.recentEmojis = Store.recentEmojis
+        state.flashEmoji(emoji)
+        feedback.press(settings, Fn.CHAR)
+        state.insert(emoji)
+    }
+
+    fun jumpEmojiCategory(categoryIndex: Int) {
+        feedback.press(settings, Fn.SYMBOLS)
+        state.jumpEmojiCategory(categoryIndex, enterGrid = false)
+    }
+
+    fun pressEmojiAction(fn: Fn) {
+        state.flashEmojiAction(fn)
+        feedback.press(settings, fn)
+        when (fn) {
+            Fn.BACKSPACE -> state.backspace()
+            Fn.SPACE -> state.insert(" ")
+            Fn.GLOBE -> openLayoutPicker()
+            Fn.OK -> submit()
+            else -> {}
         }
     }
 
@@ -347,6 +385,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
                 feedback.press(settings, Fn.SHIFT)
                 state.togglePasswordShown()
             }
+            state.activeLayout == KeyboardLayout.EMOJI -> state.recentEmojis.getOrNull(index)?.let(::pickEmoji)
             state.offerShowOffensive && index == 0 -> showOffensiveWords()
             else -> state.suggestions.getOrNull(index)?.let(::pickSuggestion)
         }
@@ -427,13 +466,46 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         if (gamepad) state.usingPad = true
         // Holds repeat on their own timer, at the speed set in Settings.
         if (event.repeatCount > 0 && keyCode !in DPAD) return gamepad || super.onKeyDown(keyCode, event)
+        val picker = state.layoutPickerIndex
+        if (picker != null) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> state.moveLayoutPicker(-1, settings.layouts.size)
+                KeyEvent.KEYCODE_DPAD_DOWN -> state.moveLayoutPicker(1, settings.layouts.size)
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {}
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> settings.layouts.getOrNull(picker)?.let(::pickLayout)
+                else -> {
+                    if (pad == null) return super.onKeyDown(keyCode, event)
+                    val act = settings.actionFor(pad)
+                    if (act == Action.BACKSPACE || act == Action.CANCEL) state.closeLayoutPicker()
+                }
+            }
+            return true
+        }
         val accents = state.accents
+        val emoji = state.activeLayout == KeyboardLayout.EMOJI
+        val hasGlobe = settings.layouts.size > 1
         when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> if (accents == null) state.move(-1, 0)
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (accents == null) state.move(1, 0)
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (accents != null) state.moveAccent(-1) else state.move(0, -1)
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (accents != null) state.moveAccent(1) else state.move(0, 1)
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> pressA(keyCode)
+            KeyEvent.KEYCODE_DPAD_UP -> when {
+                accents != null -> {}
+                emoji -> state.moveEmoji(-1, 0, hasGlobe)
+                else -> state.move(-1, 0)
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> when {
+                accents != null -> {}
+                emoji -> state.moveEmoji(1, 0, hasGlobe)
+                else -> state.move(1, 0)
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> when {
+                accents != null -> state.moveAccent(-1)
+                emoji -> state.moveEmoji(0, -1, hasGlobe)
+                else -> state.move(0, -1)
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> when {
+                accents != null -> state.moveAccent(1)
+                emoji -> state.moveEmoji(0, 1, hasGlobe)
+                else -> state.move(0, 1)
+            }
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> if (emoji) pressAEmoji(keyCode, hasGlobe) else pressA(keyCode)
             else -> {
                 if (pad == null) return typeHardware(keyCode, event) || super.onKeyDown(keyCode, event)
                 settings.actionFor(pad)?.let { doAction(it, keyCode) }
@@ -446,11 +518,41 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         if (!isInputViewShown) return super.onKeyUp(keyCode, event)
         if (keyCode in PASS_THROUGH) return super.onKeyUp(keyCode, event)
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (!event.isCanceled) { if (state.accents != null) state.closeAccents() else cancel() }
+            if (!event.isCanceled) {
+                when {
+                    state.layoutPickerIndex != null -> state.closeLayoutPicker()
+                    state.accents != null -> state.closeAccents()
+                    else -> cancel()
+                }
+            }
             return true
         }
         if (hold?.keyCode == keyCode) endHold(tap = true)
         return Pad.of(keyCode) != null || keyCode in FIXED_KEYS || super.onKeyUp(keyCode, event)
+    }
+
+    /** A on the emoji layout: picks a sidebar bookmark, inserts an emoji, or runs a right-column action. */
+    private fun pressAEmoji(keyCode: Int, hasGlobe: Boolean) {
+        if (state.topFocus >= 0) { pressTop(state.topFocus); return }
+        when (state.emojiZone) {
+            EmojiZone.SIDEBAR -> {
+                feedback.press(settings, Fn.SYMBOLS)
+                state.jumpEmojiCategory(state.emojiCategory, enterGrid = true)
+            }
+            EmojiZone.GRID -> {
+                val emoji = state.focusedEmoji() ?: return
+                if (settings.holdFor == HoldFor.REPEAT) {
+                    startHold(keyCode, onDown = { pickEmoji(emoji) }, onRepeat = { pickEmoji(emoji) })
+                } else {
+                    pickEmoji(emoji)
+                }
+            }
+            EmojiZone.ACTIONS -> {
+                val fn = state.focusedEmojiAction(hasGlobe) ?: return
+                if (fn in REPEATING) startHold(keyCode, onDown = { pressEmojiAction(fn) }, onRepeat = { pressEmojiAction(fn) })
+                else pressEmojiAction(fn)
+            }
+        }
     }
 
     /** A presses the focused key, picks the focused accent, or the focused suggestion. */
@@ -478,15 +580,21 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     }
 
     private fun doAction(action: Action, keyCode: Int) {
+        val emoji = state.activeLayout == KeyboardLayout.EMOJI
         when (action) {
             Action.BACKSPACE -> when {
+                state.layoutPickerIndex != null -> state.closeLayoutPicker()
                 state.accents != null -> state.closeAccents()
                 state.cursor == 0 -> cancel()
+                emoji -> startHold(keyCode, onDown = { pressEmojiAction(Fn.BACKSPACE) }, onRepeat = { pressEmojiAction(Fn.BACKSPACE) })
                 else -> holdKey(keyCode, Fn.BACKSPACE)
             }
-            Action.SPACE -> if (state.accents == null) holdKey(keyCode, Fn.SPACE)
+            Action.SPACE -> if (state.accents == null) {
+                if (emoji) startHold(keyCode, onDown = { pressEmojiAction(Fn.SPACE) }, onRepeat = { pressEmojiAction(Fn.SPACE) })
+                else holdKey(keyCode, Fn.SPACE)
+            }
             Action.OK -> {
-                state.grid.key(Fn.OK)?.let(state::flash)
+                if (emoji) state.flashEmojiAction(Fn.OK) else state.grid.key(Fn.OK)?.let(state::flash)
                 feedback.press(settings, Fn.OK)
                 submit()
             }
@@ -501,15 +609,18 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
                 }
             }
             Action.PICK_TOP_SUGGESTION -> if (state.accents == null) {
-                if (state.offerShowOffensive) showOffensiveWords()
-                else state.suggestions.firstOrNull()?.let(::pickSuggestion)
+                when {
+                    emoji -> state.recentEmojis.firstOrNull()?.let(::pickEmoji)
+                    state.offerShowOffensive -> showOffensiveWords()
+                    else -> state.suggestions.firstOrNull()?.let(::pickSuggestion)
+                }
             }
             Action.CURSOR_LEFT -> holdKey(keyCode, Fn.LEFT) { feedback.press(settings, Fn.LEFT); state.moveCursor(-1) }
             Action.CURSOR_RIGHT -> holdKey(keyCode, Fn.RIGHT) { feedback.press(settings, Fn.RIGHT); state.moveCursor(1) }
             Action.TO_START -> state.placeCursor(0)
             Action.TO_END -> state.placeCursor(state.text.length)
-            Action.SHIFT -> if (state.layer != Layer.SYMBOLS) pressShift()
-            Action.SYMBOLS -> {
+            Action.SHIFT -> if (!emoji && state.layer != Layer.SYMBOLS) pressShift()
+            Action.SYMBOLS -> if (!emoji) {
                 state.grid.key(Fn.SYMBOLS)?.let(state::flash)
                 feedback.press(settings, Fn.SYMBOLS)
                 state.toggleLayer(Layer.SYMBOLS)

@@ -2,36 +2,38 @@ package dev.ryly.deck.keyboard
 
 // The key grid: an ortholinear 13 x 5 grid of cells. Character keys fill the left 11 columns
 // of the top 4 rows; the rest are function keys, some spanning several cells. The bottom row's
-// Symbols, Accents and cursor keys are optional (Settings); Space takes the room they leave.
+// Symbols, Accents, Globe (when more than one layout is enabled) and cursor keys are optional;
+// Space takes the room they leave.
 //
 //   1 2 3 4 5 6 7 8 9 0 -  | ⌫  ⌫ |
 //   q w e r t y u i o p /  | ↵  ↵ |
 //   a s d f g h j k l : '  | ↵  ↵ |
 //   z x c v b n m , . ? !  | OK OK |
-//   ⇧ ⇧ #+ àá [ space ] ◀ ▶ | OK OK |
+//   ⇧ ⇧ #+ àá 🌐 [ space ] ◀ ▶ | OK OK |
 
 enum class Layer { LETTERS, SYMBOLS, ACCENTS }
 
 enum class Shift { OFF, ONCE, LOCK }
 
-enum class Fn { CHAR, BACKSPACE, RETURN, OK, SHIFT, SYMBOLS, ACCENTS, LEFT, RIGHT, SPACE }
+enum class Fn { CHAR, BACKSPACE, RETURN, OK, SHIFT, SYMBOLS, ACCENTS, GLOBE, LEFT, RIGHT, SPACE }
 
 data class Key(val fn: Fn, val row: Int, val col: Int, val w: Int = 1, val h: Int = 1) {
     fun contains(r: Int, c: Int) = r in row until row + h && c in col until col + w
 }
 
 /** The keys, with the optional bottom-row keys that are turned on. */
-class Grid(symbols: Boolean = true, accents: Boolean = false, arrows: Boolean = true) {
+class Grid(symbols: Boolean = true, accents: Boolean = false, arrows: Boolean = true, globe: Boolean = false) {
     val keys: List<Key> = buildList {
         for (r in 0 until CHAR_ROWS) for (c in 0 until CHAR_COLS) add(Key(Fn.CHAR, r, c))
         add(Key(Fn.BACKSPACE, 0, 11, w = 2))
         add(Key(Fn.RETURN, 1, 11, w = 2, h = 2))
         add(Key(Fn.OK, 3, 11, w = 2, h = 2))
         add(Key(Fn.SHIFT, 4, 0, w = 2))
-        // The layer keys sit right of Shift, the cursor keys at the right; Space fills between.
+        // The layer keys and Globe sit right of Shift, the cursor keys at the right; Space fills between.
         var col = 2
         if (symbols) add(Key(Fn.SYMBOLS, 4, col++))
         if (accents) add(Key(Fn.ACCENTS, 4, col++))
+        if (globe) add(Key(Fn.GLOBE, 4, col++))
         val spaceEnd = if (arrows) CHAR_COLS - 2 else CHAR_COLS
         add(Key(Fn.SPACE, 4, col, w = spaceEnd - col))
         if (arrows) { add(Key(Fn.LEFT, 4, spaceEnd)); add(Key(Fn.RIGHT, 4, spaceEnd + 1)) }
@@ -49,7 +51,7 @@ class Grid(symbols: Boolean = true, accents: Boolean = false, arrows: Boolean = 
         const val CHAR_COLS = 11
         const val CHAR_ROWS = 4
 
-        fun of(s: KbSettings) = Grid(s.showSymbols, s.showAccents, s.showArrows)
+        fun of(s: KbSettings) = Grid(s.showSymbols, s.showAccents, s.showArrows, globe = s.layouts.size > 1)
 
         private val LETTERS = listOf("1234567890-", "qwertyuiop/", "asdfghjkl:'", "zxcvbnm,.?!")
         private val EMAIL = listOf("1234567890-", "qwertyuiop/", "asdfghjkl@'", "zxcvbnm,._!")
