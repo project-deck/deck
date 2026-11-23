@@ -57,6 +57,12 @@ data class Settings(
     val pixelShift: Boolean = true,
     /** The deck's own tap sounds; off is handy while streaming the screen with audio. */
     val tapSounds: Boolean = true,
+    /** Deck mode plays its own toggle and press sounds instead of the system tap sound. */
+    val deckSounds: Boolean = true,
+    /** Volume of the Deck sounds, 0..1 of the system sound volume. */
+    val deckSoundVolume: Float = 1f,
+    /** Deck sounds play on the alarm stream (through DND) rather than the system sound one. */
+    val deckSoundsAsAlarm: Boolean = true,
     // About
     /** Debug overlay with Deck's own CPU, memory and frame stats. */
     val showResourceUsage: Boolean = false,
@@ -115,6 +121,9 @@ class SettingsStore(context: Context) {
             sleepAfterMin = o.optInt("sleepAfterMin", d.sleepAfterMin),
             pixelShift = o.optBoolean("pixelShift", d.pixelShift),
             tapSounds = o.optBoolean("tapSounds", d.tapSounds),
+            deckSounds = o.optBoolean("deckSounds", d.deckSounds),
+            deckSoundsAsAlarm = o.optBoolean("deckSoundsAsAlarm", d.deckSoundsAsAlarm),
+            deckSoundVolume = o.optDouble("deckSoundVolume", d.deckSoundVolume.toDouble()).toFloat(),
             showResourceUsage = o.optBoolean("showResourceUsage", d.showResourceUsage),
         )
     }
@@ -148,6 +157,9 @@ class SettingsStore(context: Context) {
             .put("screenOffMethod", s.screenOffMethod.name).put("sleepAfterMin", s.sleepAfterMin)
             .put("pixelShift", s.pixelShift)
             .put("tapSounds", s.tapSounds)
+            .put("deckSounds", s.deckSounds)
+            .put("deckSoundVolume", s.deckSoundVolume.toDouble())
+            .put("deckSoundsAsAlarm", s.deckSoundsAsAlarm)
             .put("showResourceUsage", s.showResourceUsage)
         prefs.edit { putString("v1", o.toString()) }
     }

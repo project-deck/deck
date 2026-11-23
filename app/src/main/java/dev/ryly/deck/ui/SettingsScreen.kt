@@ -66,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -859,6 +860,29 @@ private fun DeckSection(vm: MainViewModel) {
     }
     Group("Sound") {
         SwitchRow("Tap sounds", s.tapSounds) { vm.setTapSounds(it) }
+        ChoiceRow(
+            "Sound style",
+            listOf(true to "Deck sounds", false to "System taps"),
+            s.deckSounds,
+            enabled = s.tapSounds,
+        ) { vm.updateSettings(s.copy(deckSounds = it)) }
+        if (s.tapSounds && s.deckSounds) {
+            ChoiceRow(
+                "Play sounds using",
+                listOf(true to "Alarm volume", false to "System volume"),
+                s.deckSoundsAsAlarm,
+                description = "Alarm volume plays even in Do not disturb.",
+            ) { vm.updateSettings(s.copy(deckSoundsAsAlarm = it)) }
+            // Preview on release; the row also reports a finish when it first shows, so skip unchanged values.
+            var previewed by remember { mutableFloatStateOf(s.deckSoundVolume) }
+            SliderRow(
+                "Sound volume", s.deckSoundVolume, 0f..1f,
+                onChangeFinished = {
+                    val v = vm.settings.deckSoundVolume
+                    if (v != previewed) { previewed = v; vm.sounds.play(dev.ryly.deck.sys.DeckSounds.Kind.PRESS, v, vm.settings.deckSoundsAsAlarm) }
+                },
+            ) { vm.updateSettings(vm.settings.copy(deckSoundVolume = it)) }
+        }
     }
     Group("Screen") {
         SwitchRow(

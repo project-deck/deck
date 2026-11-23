@@ -91,7 +91,8 @@ private fun AppContent(vm: MainViewModel) {
 
     // Compose plays click sounds through the view; the deck can turn them off (e.g. while streaming).
     val view = LocalView.current
-    val sounds = vm.screen != Screen.DECK || s.tapSounds
+    // With Deck sounds, widgets play their own sounds instead (edit mode keeps the system ones).
+    val sounds = vm.screen != Screen.DECK || (s.tapSounds && (!s.deckSounds || vm.editing))
     SideEffect { view.isSoundEffectsEnabled = sounds }
 
     val inputMode = LocalInputModeManager.current

@@ -21,6 +21,7 @@ import dev.ryly.deck.link.LinkStatus
 import dev.ryly.deck.protocol.Actions
 import dev.ryly.deck.protocol.Event
 import dev.ryly.deck.protocol.StateKeys
+import dev.ryly.deck.sys.DeckSounds
 import dev.ryly.deck.sys.Root
 import dev.ryly.deck.ui.common.MediaKey
 import dev.ryly.deck.ui.common.WidgetAction
@@ -52,7 +53,10 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
     override val editing get() = vm.editing
 
     @Composable
-    override fun live(w: Widget): WidgetLive = when {
+    override fun live(w: Widget): WidgetLive = liveOf(w).also { shownOn[w.id] = it.on; shownMuted[w.id] = it.muted }
+
+    @Composable
+    private fun liveOf(w: Widget): WidgetLive = when {
         w.type.web -> webLive(w, vm.web.views[w.id], online = vm.web.offline[w.id] != true, failedAt = vm.web.failed[w.id])
         w.type == WidgetType.PICTURE -> WidgetLive(image = vm.web.pictures[w.id])
         w.type.obs -> {
@@ -122,7 +126,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             val durMs = if (w.type == WidgetType.PC_SCRUBBER) conn?.extras?.get(StateKeys.MEDIA) ?: 0L else 0L
             WidgetLive(
                 level = st?.first ?: 0f,
-                on = st?.second == true,
+                on = if (w.type == WidgetType.PC_MIC_MUTE) st?.second == false else st?.second == true, // mic mute: on = mic live
                 muted = !isMedia && st?.second == true,
                 format = if (durMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * durMs).toLong()) } else null,
                 label = if (w.type == WidgetType.PC_COMMAND) conn?.commands?.find { it.id == w.opt("cmd") }?.name else null,
@@ -141,7 +145,25 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
 
     private fun app(w: Widget) = w.opt("app")?.let { ComponentName.unflattenFromString(it) }?.let { c -> vm.appList.find { it.component == c && !it.isShortcut } }
 
+    /** Each toggle's last drawn state, so a tap knows which way it turns. */
+    private val shownOn = mutableMapOf<Long, Boolean>()
+    private val shownMuted = mutableMapOf<Long, Boolean>()
+
+    private fun sound(w: Widget, a: WidgetAction) {
+        val s = vm.settings
+        if (!s.tapSounds || !s.deckSounds || vm.editing) return
+        val kind = when (a) {
+            WidgetAction.Toggle -> if (shownOn[w.id] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
+            // The slider's mute tap: muting turns it on.
+            WidgetAction.IconTap -> if (shownMuted[w.id] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
+            WidgetAction.Press, is WidgetAction.Media -> DeckSounds.Kind.PRESS
+            else -> return
+        }
+        vm.sounds.play(kind, s.deckSoundVolume, s.deckSoundsAsAlarm)
+    }
+
     override fun act(w: Widget, a: WidgetAction) {
+        sound(w, a)
         when (a) {
             WidgetAction.Edit -> vm.editing = true
             WidgetAction.ClearFailed -> { vm.link.failed.remove(w.id); vm.web.failed.remove(w.id) }

@@ -103,6 +103,7 @@ sealed interface Panel {
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val apps = AppRepository(app)
     val device = DeviceState(app)
+    val sounds = dev.ryly.deck.sys.DeckSounds(app)
     private val deckStore = DeckStore(app)
     private val settingsStore = SettingsStore(app)
     private val appPrefsStore = AppPrefsStore(app)
@@ -872,6 +873,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         unregisterApps()
         link.stop()
+        sounds.release()
     }
 
     private companion object {
