@@ -490,7 +490,8 @@ private class PreviewEnv(
             }
             WidgetType.APP -> WidgetLive(label = deck.apps[w.opt("app")]?.label)
             WidgetType.PC_VOLUME, WidgetType.PC_MUTE -> WidgetLive(level = sink?.first ?: 0.5f, on = mine && sink?.second == true, muted = mine && sink?.second == true)
-            WidgetType.PC_MIC, WidgetType.PC_MIC_MUTE -> WidgetLive(level = source?.first ?: 0.5f, on = mine && source?.second == true, muted = mine && source?.second == true)
+            WidgetType.PC_MIC -> WidgetLive(level = source?.first ?: 0.5f, on = mine && source?.second == true, muted = mine && source?.second == true)
+            WidgetType.PC_MIC_MUTE -> WidgetLive(on = mine && source?.second == false, muted = mine && source?.second == true)
             WidgetType.PC_COMMAND -> WidgetLive(label = if (mine) commands[w.opt("cmd")] else null)
             WidgetType.PC_MEDIA, WidgetType.PC_PLAY_PAUSE -> WidgetLive(on = mine && media.playing)
             WidgetType.PC_SCRUBBER -> WidgetLive(

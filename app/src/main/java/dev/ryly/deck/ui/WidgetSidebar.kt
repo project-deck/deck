@@ -287,7 +287,10 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             w.opt("action") ?: "off",
                         ) { set(w.withOpt("action", it)) }
                     }
-                    WidgetType.CLOCK -> SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
+                    WidgetType.CLOCK -> {
+                        SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
+                        SwitchLine("AM/PM", w.opt("ampm") != "0") { set(w.withOpt("ampm", if (it) null else "0")) }
+                    }
                     WidgetType.BATTERY -> {
                         Field("Fill direction") {
                             Choice(

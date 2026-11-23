@@ -460,7 +460,10 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
         }
         when (t) {
             WidgetType.POWER -> Field("Action") { Choice(listOf("off" to "Power off", "restart" to "Restart", "sleep" to "Sleep"), w.opt("action") ?: "off") { set(w.withOpt("action", it)) } }
-            WidgetType.CLOCK -> SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
+            WidgetType.CLOCK -> {
+                SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
+                SwitchLine("AM/PM", w.opt("ampm") != "0") { set(w.withOpt("ampm", if (it) null else "0")) }
+            }
             WidgetType.BATTERY -> {
                 Field("Fill direction") { Choice(listOf("up" to "Up", "down" to "Down", "right" to "Right", "left" to "Left"), w.opt("dir") ?: "up") { set(w.withOpt("dir", if (it == "up") null else it)) } }
                 Field("Fill edge") { Choice(listOf(false to "Flat", true to "Wave"), w.opt("wave") == "1") { set(w.withOpt("wave", if (it) "1" else null)) } }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
@@ -197,7 +198,8 @@ private fun toggleIcons(t: WidgetType): Pair<DrawableResource, DrawableResource>
     WidgetType.DND -> Res.drawable.ic_do_not_disturb_on to Res.drawable.ic_do_not_disturb_off
     WidgetType.TAP_SOUND -> Res.drawable.ic_touch_app to Res.drawable.ic_g_do_not_touch
     WidgetType.PC_MUTE -> Res.drawable.ic_volume_off to Res.drawable.ic_volume_up
-    WidgetType.PC_MIC_MUTE -> Res.drawable.ic_g_mic_off to Res.drawable.ic_g_mic
+    // Mic mute reads as on while the mic is live.
+    WidgetType.PC_MIC_MUTE -> Res.drawable.ic_g_mic to Res.drawable.ic_g_mic_off
     WidgetType.PLAY_PAUSE, WidgetType.PC_PLAY_PAUSE -> Res.drawable.ic_pause to Res.drawable.ic_play_arrow
     WidgetType.OBS_SOURCE -> Res.drawable.ic_visibility to Res.drawable.ic_visibility_off
     WidgetType.OBS_VCAM -> Res.drawable.ic_g_videocam to Res.drawable.ic_g_videocam_off
@@ -773,30 +775,40 @@ private fun MediaButton(
     ) { Ico(icon, tint = if (primary) colors.onFill else colors.onContainer, size = (size * 0.45f).coerceAtMost(64.dp)) }
 }
 
+/** Options: "date" = "0" hides the date, "ampm" = "0" hides AM/PM. */
 @Composable
 private fun ClockWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
     val time = live.time
-    val ampm = live.ampm
+    val ampm = if (w.opt("ampm") == "0") "" else live.ampm
     val showDate = (w.h >= 2 || w.w >= 3) && w.opt("date") != "0"
     Box(
         Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container),
         contentAlignment = Alignment.Center,
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
             val d = LocalDensity.current
-            val size = with(d) { min(maxHeight.toPx() * if (showDate) 0.42f else 0.6f, maxWidth.toPx() * 0.26f).toSp() }
+            val measurer = rememberTextMeasurer()
+            fun text(size: TextUnit) = buildAnnotatedString {
+                append(time)
+                if (ampm.isNotEmpty()) withStyle(SpanStyle(fontSize = size * 0.4f)) { append(ampm) }
+            }
+            // Fit the time (and date) to the tile: measure at 100sp in the style actually drawn, then scale.
+            val style = LocalTextStyle.current.merge(TextStyle(fontSize = 100.sp, fontWeight = FontWeight.Medium, lineHeight = TextUnit.Unspecified))
+            val t = measurer.measure(text(100.sp), style, maxLines = 1, softWrap = false).size
+            val dateH = if (showDate) measurer.measure(live.date, style.copy(fontSize = 28.sp, fontWeight = FontWeight.Normal), maxLines = 1, softWrap = false).size.height else 0
+            val size = with(d) {
+                val k = min(maxWidth.toPx() * 0.90f / t.width.coerceAtLeast(1), maxHeight.toPx() * 0.90f / (t.height + dateH).coerceAtLeast(1))
+                (100f * k).sp
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    buildAnnotatedString {
-                        append(time)
-                        if (ampm.isNotEmpty()) withStyle(SpanStyle(fontSize = size * 0.4f)) { append(ampm) }
-                    },
-                    fontSize = size, fontWeight = FontWeight.Medium, color = colors.onContainer, maxLines = 1,
+                    text(size),
+                    fontSize = size, fontWeight = FontWeight.Medium, lineHeight = TextUnit.Unspecified, color = colors.onContainer, maxLines = 1, softWrap = false,
                 )
                 if (showDate) {
                     Text(
                         live.date,
-                        fontSize = size * 0.28f, color = colors.onContainer.copy(alpha = 0.75f), maxLines = 1,
+                        fontSize = size * 0.28f, lineHeight = TextUnit.Unspecified, color = colors.onContainer.copy(alpha = 0.75f), maxLines = 1, softWrap = false,
                     )
                 }
             }
