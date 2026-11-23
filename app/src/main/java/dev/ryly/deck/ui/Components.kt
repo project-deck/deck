@@ -195,6 +195,8 @@ fun BoxScope.Overlay(
     hidden: Boolean = false,
     bare: Boolean = false,
     blocked: Boolean = false,
+    /** Back / B, when it should go back one level inside the panel instead of closing it. */
+    onBack: () -> Unit = onDismiss,
     content: @Composable () -> Unit,
 ) {
     val spatial = MaterialTheme.motionScheme
@@ -230,5 +232,5 @@ fun BoxScope.Overlay(
             }
         }
     }
-    if (visible) BackHandler(enabled = !blocked, onBack = onDismiss)
+    if (visible) BackHandler(enabled = !blocked, onBack = onBack)
 }

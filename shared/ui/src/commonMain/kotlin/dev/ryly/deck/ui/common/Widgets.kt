@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -123,6 +124,11 @@ data class WidgetLive(
     val graph: GraphData? = null,
     /** Progress: false when there's no value yet (e.g. host disconnected), so we don't draw a fake 0. */
     val hasValue: Boolean = true,
+    /**
+     * Add widget's previews: the widget's name, which widgets that never show a label (sliders,
+     * media, clock, picture, duration) draw small. See [WidgetPreview].
+     */
+    val previewLabel: String? = null,
 )
 
 enum class MediaKey { PREVIOUS, PLAY_PAUSE, NEXT }
@@ -264,6 +270,7 @@ fun WidgetContent(env: WidgetEnv, widget: Widget, enabled: Boolean) {
                 format = live.format,
                 onIconTap = if (w.type == WidgetType.OBS_VOLUME) { { env.act(w, WidgetAction.IconTap) } } else null,
                 meter = live.meter,
+                label = live.previewLabel,
             )
             Kind.TOGGLE -> {
                 val (onIcon, offIcon) = toggleIcons(w.type)
@@ -277,7 +284,7 @@ fun WidgetContent(env: WidgetEnv, widget: Widget, enabled: Boolean) {
             Kind.DISPLAY -> if (w.type == WidgetType.CLOCK) ClockWidget(live, w, colors) else BatteryWidget(live, w, colors)
             Kind.LABEL -> when (w.type) {
                 WidgetType.TEXT, WidgetType.WEB_TEXT, WidgetType.HA_VALUE -> TextWidget(w, colors)
-                WidgetType.OBS_TIMER -> TextWidget(w.copy(label = live.label.orEmpty()), colors, live.icon)
+                WidgetType.OBS_TIMER -> TextWidget(w.copy(label = live.previewLabel ?: live.label.orEmpty()), colors, live.icon)
                 else -> IconWidget(w, colors)
             }
             Kind.BUTTON -> when (w.type) {
@@ -728,11 +735,12 @@ private fun MediaWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors: Acc
     val playing = live.on
     val wide = w.w >= 2 || w.h >= 2
     val vertical = w.h > w.w
-    Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container),
-        contentAlignment = Alignment.Center,
+    Column(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container).padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+        live.previewLabel?.let { PreviewLabel(it, colors.onContainer) }
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             val n = if (wide) 3 else 1
             val along = if (vertical) maxHeight else maxWidth
             val cross = if (vertical) maxWidth else maxHeight
@@ -780,7 +788,9 @@ private fun MediaButton(
 private fun ClockWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
     val time = live.time
     val ampm = if (w.opt("ampm") == "0") "" else live.ampm
-    val showDate = (w.h >= 2 || w.w >= 3) && w.opt("date") != "0"
+    // Add widget's preview names the widget where the date would go.
+    val date = live.previewLabel ?: live.date
+    val showDate = live.previewLabel != null || ((w.h >= 2 || w.w >= 3) && w.opt("date") != "0")
     Box(
         Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(colors.container),
         contentAlignment = Alignment.Center,
@@ -795,7 +805,7 @@ private fun ClockWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
             // Fit the time (and date) to the tile: measure at 100sp in the style actually drawn, then scale.
             val style = LocalTextStyle.current.merge(TextStyle(fontSize = 100.sp, fontWeight = FontWeight.Medium, lineHeight = TextUnit.Unspecified))
             val t = measurer.measure(text(100.sp), style, maxLines = 1, softWrap = false).size
-            val dateH = if (showDate) measurer.measure(live.date, style.copy(fontSize = 28.sp, fontWeight = FontWeight.Normal), maxLines = 1, softWrap = false).size.height else 0
+            val dateH = if (showDate) measurer.measure(date, style.copy(fontSize = 28.sp, fontWeight = FontWeight.Normal), maxLines = 1, softWrap = false).size.height else 0
             val size = with(d) {
                 val k = min(maxWidth.toPx() * 0.90f / t.width.coerceAtLeast(1), maxHeight.toPx() * 0.90f / (t.height + dateH).coerceAtLeast(1))
                 (100f * k).sp
@@ -807,7 +817,7 @@ private fun ClockWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
                 )
                 if (showDate) {
                     Text(
-                        live.date,
+                        date,
                         fontSize = size * 0.28f, lineHeight = TextUnit.Unspecified, color = colors.onContainer.copy(alpha = 0.75f), maxLines = 1, softWrap = false,
                     )
                 }
@@ -904,3 +914,10 @@ internal fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean,
     path.close()
     drawPath(path, color)
 }
+
+/** The small name on Add widget's previews of widgets that never show a label. */
+@Composable
+internal fun PreviewLabel(text: String, color: Color, modifier: Modifier = Modifier) = Text(
+    text, modifier, style = MaterialTheme.typography.labelMedium, color = color,
+    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+)

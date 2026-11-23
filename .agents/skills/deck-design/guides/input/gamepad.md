@@ -1,6 +1,6 @@
 # Gamepad
 
-Home, Settings and every menu are gamepad first: everything must work with only a gamepad. Deck mode is the exception: it takes no gamepad input except B and Home, so it never shows gamepad focus or button hints. Menus opened over it still take the gamepad.
+Home, Settings and every menu are gamepad first: everything must work with only a gamepad. Deck mode is the exception: it takes no gamepad input except B and Home, so it never shows gamepad focus or button hints. Menus opened over it still take the gamepad, except Add widget, which is touch only like Deck mode (B still goes back).
 
 ## Rules
 

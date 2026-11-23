@@ -297,7 +297,11 @@ internal fun PictureWidget(live: WidgetLive, w: Widget) {
             Image(img, w.label.ifBlank { null }, Modifier.fillMaxSize(), contentScale = pictureScale(w))
         } else {
             BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Ico(Res.drawable.ic_g_image, tint = c.onSurfaceVariant.copy(alpha = 0.5f), size = (min(maxWidth.value, maxHeight.value) * 0.3f).dp)
+                val side = min(maxWidth.value, maxHeight.value)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Ico(Res.drawable.ic_g_image, tint = c.onSurfaceVariant.copy(alpha = 0.5f), size = (side * 0.3f).dp)
+                    live.previewLabel?.let { PreviewLabel(it, c.onSurfaceVariant, Modifier.padding(top = 6.dp)) }
+                }
             }
         }
     }

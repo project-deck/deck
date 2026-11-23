@@ -76,7 +76,8 @@ sealed interface Panel {
     data class HideApp(val app: AppEntry) : Panel
     data class EditApp(val app: AppEntry) : Panel
     /** [cell] is the empty grid cell that was tapped, if any. */
-    data class AddWidget(val cell: Pair<Int, Int>? = null) : Panel
+    /** [allRemoved]: showing every recently removed widget instead of the whole list. */
+    data class AddWidget(val cell: Pair<Int, Int>? = null, val allRemoved: Boolean = false) : Panel
     /** Icon / app choosers for the widget editor. */
     data class PickIcon(val widget: Long, val badge: Boolean = false) : Panel
     data class PickApp(val widget: Long) : Panel

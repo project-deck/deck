@@ -29,6 +29,7 @@ Reference screenshots of every major page across the **Deck** (Android launcher/
   - [Edit mode](deck/deck/edit-mode.png)
     - [Widget sidebar](deck/deck/widget-sidebar.png)
     - [Add widget panel](deck/deck/add-widget.png)
+      - [Recently removed, all](deck/deck/add-widget-removed.png)
     - [Page settings panel](deck/deck/page-settings.png)
 
 ## Desktop App (`desktop/`)

@@ -246,6 +246,8 @@ fun BigSlider(
     onIconTap: (() -> Unit)? = null,
     /** An audio meter along the edge: [level, peak, hold] as 0..1 positions, read while drawing. */
     meter: (() -> List<Float>?)? = null,
+    /** A small name at the far end from the icon (Add widget's previews). */
+    label: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val iconTap by rememberUpdatedState(if (showIcon) onIconTap else null)
@@ -425,6 +427,28 @@ fun BigSlider(
                     .then(if (vertical) Modifier.fillMaxWidth().height(minFill) else Modifier.fillMaxHeight().width(minFill)),
                 contentAlignment = Alignment.Center,
             ) { Ico(icon, tint = colors.onFill, size = iconSize) }
+        }
+        if (label != null) {
+            val fillPx = with(LocalDensity.current) { fillExtent.toPx() }
+            // Like the value below: drawn twice, so it inverts where the fill crosses it.
+            @Composable
+            fun LabelText(color: Color, clip: Modifier) = Box(
+                Modifier.matchParentSize().then(clip),
+                contentAlignment = if (vertical) Alignment.TopCenter else Alignment.CenterEnd,
+            ) {
+                PreviewLabel(
+                    label, color,
+                    Modifier.padding(if (vertical) PaddingValues(top = 12.dp, start = 6.dp, end = 6.dp) else PaddingValues(end = 16.dp)),
+                )
+            }
+            LabelText(MaterialTheme.colorScheme.onSurface, Modifier)
+            LabelText(
+                colors.onFill,
+                Modifier.drawWithContent {
+                    if (vertical) clipRect(top = size.height - fillPx) { this@drawWithContent.drawContent() }
+                    else clipRect(right = fillPx) { this@drawWithContent.drawContent() }
+                },
+            )
         }
         if (valueAlpha > 0.01f) {
             val d = LocalDensity.current

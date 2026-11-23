@@ -30,7 +30,7 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **Page**: one screen of the grid, with its own colors (a page's `Look`).
 - **Edit mode**: entered with a long press in Deck mode. Move, resize, add and remove widgets, and manage pages.
 - **Inspector**: the per-widget editor, in edit mode on the deck and in the desktop's editor. (Older code and docs call the deck's one the sidebar.)
-- **Add widget**: the panel of new widgets, grouped by **source**: each integration (This device, each desktop, Home Assistant, ...), then Web and Plugins.
+- **Add widget**: the panel of new widgets, grouped by **source**: Basics (self-contained widgets), then each integration (This device, each desktop, Home Assistant, ...), then Web and Plugins. Within a source, related widgets share a **group** (Playback, OBS), shown as a card of **previews**: each widget drawn small by its real widget code, with its name on it.
 - **Recently removed**: removed or **parked** widgets (ones that no longer fit), kept for 24 hours.
 - **Dim**, **Blank**, **Lock**: idle states of the screen. Blank is pure black with the backlight off, without locking.
 

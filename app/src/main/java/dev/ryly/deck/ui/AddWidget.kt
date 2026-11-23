@@ -1,0 +1,517 @@
+package dev.ryly.deck.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.ryly.deck.MainViewModel
+import dev.ryly.deck.Panel
+import dev.ryly.deck.data.LOCAL_SOURCE
+import dev.ryly.deck.data.Packing
+import dev.ryly.deck.data.PackedCard
+import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.WidgetCatalog
+import dev.ryly.deck.data.WidgetGroup
+import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.newWidget
+import dev.ryly.deck.data.pickerName
+import dev.ryly.deck.data.previewSize
+import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.PreviewEnv
+import dev.ryly.deck.ui.common.WidgetEnv
+import dev.ryly.deck.ui.common.WidgetPreview
+import dev.ryly.deck.ui.common.asPreview
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.DrawableResource
+import kotlin.math.floor
+
+// Add widget: every widget a source offers, as small previews drawn by the deck's own widget code,
+// packed into cards of related widgets (Packing.kt). Touch only, like Deck mode under it.
+
+/** A preview cell and the gap between cells. */
+private val CELL = 64.dp
+private val GAP = 8.dp
+private val CARD_PAD = 12.dp
+
+/** Previews draw as if each cell were this much bigger, so icons and labels stay readable. */
+private const val PREVIEW_SCALE = 0.6f
+
+/** Narrowest card, in cells: room for its title and description. */
+private const val MIN_CARD_COLS = 3
+
+/** A card's title and description, in cells (for comparing layouts). */
+private const val HEADER_CELLS = 1.1f
+
+/** A Recently removed preview's box. */
+private val REMOVED_W = 88.dp
+private val REMOVED_H = 64.dp
+
+/** Add widget's Home Assistant source key (desktops use their ids). */
+private const val HA_SOURCE = "ha"
+private const val REMOVED = "\u0000removed"
+private const val BASICS = "\u0000basics"
+
+/** Separates a source's key from a group's name in scroll anchors. */
+private const val SEP = '\n'
+
+/** One source of widgets: Basics, this device, a Home Assistant server, a desktop. */
+private class Source(
+    val key: String,
+    val title: String,
+    val icon: DrawableResource,
+    val groups: List<WidgetGroup>,
+    /** Where new widgets point: "" for this device, a desktop's id, or the Home Assistant key. */
+    val src: String = key,
+    /** Home Assistant before it's connected: offers to connect instead. */
+    val connect: Boolean = false,
+)
+
+private fun span(cells: Int): Dp = CELL * cells + GAP * (cells - 1)
+private fun cardWidth(cols: Int): Dp = span(cols) + CARD_PAD * 2
+
+@Composable
+fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
+    var query by remember { mutableStateOf("") }
+    val q = query.trim()
+    val haInstances = vm.web.ha.status.allInstances
+    val sources = buildList {
+        add(Source(BASICS, "Basics", Res.drawable.ic_dashboard, listOf(WidgetCatalog.basics), src = ""))
+        add(Source("", LOCAL_SOURCE, Res.drawable.ic_sports_esports, WidgetCatalog.device))
+        when (haInstances.size) {
+            0 -> add(Source(HA_SOURCE, "Home Assistant", Res.drawable.ic_home, WidgetCatalog.homeAssistant, connect = true))
+            1 -> add(Source("$HA_SOURCE:${haInstances[0].id}", "Home Assistant", Res.drawable.ic_home, WidgetCatalog.homeAssistant))
+            else -> haInstances.forEach { add(Source("$HA_SOURCE:${it.id}", it.displayName, Res.drawable.ic_home, WidgetCatalog.homeAssistant)) }
+        }
+        vm.link.pcs.forEach { add(Source(it.pc.id, it.pc.name, Res.drawable.ic_g_computer, WidgetCatalog.desktop)) }
+    }
+    fun matches(vararg names: String) = q.isEmpty() || names.any { it.contains(q, ignoreCase = true) }
+    // Each source with the groups (and widgets in them) that match the search.
+    val shown = sources.mapNotNull { s ->
+        val groups = s.groups.mapNotNull { g ->
+            g.types.filter { matches(it.pickerName, it.title, g.name, s.title) }.takeIf { it.isNotEmpty() }?.let { g.copy(types = it) }
+        }
+        when {
+            s.connect -> s.takeIf { matches(s.title) }?.let { it to emptyList<WidgetGroup>() }
+            groups.isEmpty() -> null
+            else -> s to groups
+        }
+    }
+    // Removed widgets keep their settings for a day, newest first.
+    val removed = vm.layout.pruned().parked.filter { matches(parkedName(vm, it), it.type.title) }
+
+    fun haSourceId(key: String): String? = key.removePrefix("$HA_SOURCE:").takeIf { key.startsWith("$HA_SOURCE:") }
+    fun make(t: WidgetType, src: String) = vm.newWidget(t).let {
+        when {
+            src.isEmpty() -> it
+            t.ha -> haSourceId(src)?.let { id -> it.withOpt("ha", id) } ?: it
+            else -> it.withOpt("src", src)
+        }
+    }.let { w ->
+        // AI usage starts on the desktop's first limit (the inspector picks another).
+        val a = if (t.ai) vm.link.pc(src)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() } else null
+        val first = a?.windows?.firstOrNull()
+        if (a == null || first == null) w else w.withOpt("ai", a.provider).withOpt("win", first.id).withOpt("title", first.title)
+    }
+    /** Close the panel; if the page was full, overflow mode has taken over. An HA widget asks for its entity next. */
+    fun added(w: Widget?) {
+        vm.panel = if (w != null && w.type.ha) Panel.PickEntity(w.id) else null
+        if (w != null) vm.editingWidget = w.id
+    }
+
+    val deckEnv = rememberDeckEnv(vm)
+    val previewEnv = remember(deckEnv) { PreviewEnv(deckEnv) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    // Where each source and card sits in the scrolling content, for the rail.
+    val anchors = remember { mutableMapOf<String, LayoutCoordinates>() }
+    val content = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    fun yOf(key: String): Float? {
+        val c = content[0]?.takeIf { it.isAttached } ?: return null
+        val a = anchors[key]?.takeIf { it.isAttached } ?: return null
+        return c.localPositionOf(a, Offset.Zero).y
+    }
+    fun jump(key: String) { yOf(key)?.let { y -> scope.launch { scroll.animateScrollTo(y.toInt()) } } }
+    val railKeys = (if (removed.isNotEmpty()) listOf(REMOVED) else emptyList()) + shown.map { it.first.key }
+    val keys by rememberUpdatedState(railKeys)
+    val threshold = with(LocalDensity.current) { 120.dp.toPx() }
+    // The source being read: the last one whose top has scrolled past the top of the list.
+    val current by remember {
+        derivedStateOf {
+            val top = scroll.value + threshold
+            if (scroll.value >= scroll.maxValue && scroll.maxValue > 0) keys.lastOrNull()
+            else keys.lastOrNull { (yOf(it) ?: Float.MAX_VALUE) <= top } ?: keys.firstOrNull()
+        }
+    }
+
+    // The rail keeps the source being read, and its groups, in view.
+    val railShown = remember { BringIntoViewRequester() }
+    LaunchedEffect(current, p.allRemoved) { railShown.bringIntoView() }
+
+    Row(Modifier.height(440.dp)) {
+        // Rail: search, then a link to each source; the one being read lists its groups.
+        Column(
+            Modifier.width(240.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it.take(32) },
+                placeholder = { Text("Search") },
+                leadingIcon = { Ico(Res.drawable.ic_search) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    { IconButton({ query = "" }) { Ico(Res.drawable.ic_close) } }
+                } else null,
+                singleLine = true,
+                shape = CircleShape,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            )
+            if (removed.isNotEmpty()) {
+                val here = p.allRemoved || current == REMOVED
+                NavItem(Res.drawable.ic_g_undo, "Recently removed", here, if (here) Modifier.bringIntoViewRequester(railShown) else Modifier, selectOnFocus = false) {
+                    if (p.allRemoved) vm.panel = p.copy(allRemoved = false)
+                    jump(REMOVED)
+                }
+            }
+            shown.forEach { (s, groups) ->
+                val here = current == s.key && !p.allRemoved
+                Column(
+                    if (here) Modifier.bringIntoViewRequester(railShown) else Modifier,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    NavItem(s.icon, s.title, here, Modifier, selectOnFocus = false) {
+                        if (p.allRemoved) vm.panel = p.copy(allRemoved = false)
+                        jump(s.key)
+                    }
+                    if (here && groups.size > 1) groups.forEach { g -> RailLink(g.name) { jump("${s.key}$SEP${g.name}") } }
+                }
+            }
+        }
+        Spacer(Modifier.width(24.dp))
+        BoxWithConstraints(Modifier.width(640.dp).fillMaxHeight()) {
+            // Columns that fit even when two cards share a row (each card has its own padding).
+            val cols = maxOf(MIN_CARD_COLS, floor(((maxWidth - CARD_PAD * 4 + GAP) / (CELL + GAP))).toInt())
+            when {
+                p.allRemoved -> RemovedOverview(vm, deckEnv, removed, back = { vm.panel = p.copy(allRemoved = false) }) { added(vm.addParked(it, p.cell)) }
+                shown.isEmpty() && removed.isEmpty() ->
+                    Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center).alpha(0.3f), size = 56.dp)
+                else -> Column(
+                    Modifier.fillMaxSize().verticalScroll(scroll).onPlaced { content[0] = it }.padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(GAP),
+                ) {
+                    if (removed.isNotEmpty()) {
+                        RemovedRow(
+                            vm, deckEnv, removed, Modifier.onPlaced { anchors[REMOVED] = it },
+                            more = { vm.panel = p.copy(allRemoved = true) },
+                        ) { added(vm.addParked(it, p.cell)) }
+                    }
+                    shown.forEach { (s, groups) ->
+                        key(s.key) {
+                            // A source that is just one group of the same name (Basics) needs no header of its own.
+                            val single = groups.size == 1 && groups[0].name == s.title
+                            if (!single) SourceHeader(s.icon, s.title, Modifier.onPlaced { anchors[s.key] = it })
+                            if (s.connect) {
+                                ShapeAction(
+                                    Res.drawable.ic_home, "Connect", RoundedCornerShape(20.dp),
+                                    MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer,
+                                    Modifier.padding(start = CARD_PAD), size = CELL,
+                                ) { vm.panel = Panel.HaSetup(returnToAddWidget = true) }
+                            } else {
+                                val rows = remember(groups, cols) {
+                                    Packing.rows(groups.map { g -> g.types.map { it.previewSize } }, cols, MIN_CARD_COLS, HEADER_CELLS)
+                                }
+                                rows.forEach { row ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                                        row.cards.forEachIndexed { i, card ->
+                                            val g = groups[card.group]
+                                            val anchor = "${s.key}$SEP${g.name}"
+                                            // The last card in a row takes what's left of it.
+                                            val width = if (i == row.cards.lastIndex) Modifier.weight(1f) else Modifier.width(cardWidth(card.cols))
+                                            GroupCard(
+                                                g, card, row.rows, previewEnv,
+                                                width.onPlaced {
+                                                    anchors[anchor] = it
+                                                    if (single) anchors[s.key] = it
+                                                },
+                                                carry = { t -> carryOut(vm) { make(t, s.src) } },
+                                            ) { t -> added(vm.addWidget(make(t, s.src), p.cell)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailLink(text: String, onClick: () -> Unit) = Text(
+    text,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    // Lines up with the source names above (NavItem: 20 + 24 icon + 16).
+    modifier = Modifier.fillMaxWidth().height(36.dp).clip(CircleShape).clickable(onClick = onClick)
+        .padding(start = 60.dp, end = 16.dp).wrapContentHeight(Alignment.CenterVertically),
+)
+
+@Composable
+private fun SourceHeader(icon: DrawableResource, title: String, modifier: Modifier) = Row(
+    modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Ico(icon, tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp)
+    Spacer(Modifier.width(10.dp))
+    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A card's title and its one line of description. */
+@Composable
+private fun CardHeader(title: String, description: String) {
+    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+        description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(10.dp))
+}
+
+/** Cards are drawn like a small piece of a deck page. */
+@Composable
+private fun cardModifier() = Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.background).padding(CARD_PAD)
+
+/** One group's widgets, packed into [rows] rows of cells as [card] places them. */
+@Composable
+private fun GroupCard(
+    g: WidgetGroup,
+    card: PackedCard,
+    rows: Int,
+    env: WidgetEnv,
+    modifier: Modifier,
+    carry: @Composable (WidgetType) -> Modifier,
+    onAdd: (WidgetType) -> Unit,
+) {
+    Column(modifier.then(cardModifier())) {
+        CardHeader(g.name, g.description)
+        Box(Modifier.size(span(card.block.cols), span(rows))) {
+            g.types.forEachIndexed { i, t ->
+                key(t) {
+                    val (w, h) = t.previewSize
+                    val preview = remember(t) { newWidget(t, -1L - t.ordinal, 0).copy(w = w, h = h).asPreview() }
+                    PreviewTile(
+                        env, preview, PREVIEW_SCALE,
+                        Modifier.offset((CELL + GAP) * card.block.x[i], (CELL + GAP) * card.block.y[i]).size(span(w), span(h)),
+                        carry(t),
+                    ) { onAdd(t) }
+                }
+            }
+        }
+    }
+}
+
+/** A widget preview that adds on tap, or is carried out onto the deck with a long press. */
+@Composable
+private fun PreviewTile(env: WidgetEnv, w: Widget, scale: Float, modifier: Modifier, carry: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val s by animateFloatAsState(if (pressed) 0.92f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "press")
+    Box(modifier.graphicsLayer { scaleX = s; scaleY = s }) {
+        WidgetPreview(env, w, scale, Modifier.fillMaxSize())
+        Box(Modifier.matchParentSize().then(carry).clickable(interaction, null, onClick = onClick))
+    }
+}
+
+/** One row of recently removed widgets, ending in a button for the rest when they don't all fit. */
+@Composable
+private fun RemovedRow(vm: MainViewModel, env: WidgetEnv, removed: List<Widget>, modifier: Modifier, more: () -> Unit, onAdd: (Widget) -> Unit) {
+    Column(modifier.fillMaxWidth().then(cardModifier())) {
+        CardHeader("Recently removed", "Kept for 24 hours")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fit = maxOf(1, floor(((maxWidth + GAP) / (REMOVED_W + GAP))).toInt())
+            val all = removed.size <= fit
+            val first = if (all) removed else removed.take(fit - 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                first.forEach { w -> key(w.id) { RemovedTile(vm, env, w) { onAdd(w) } } }
+                if (!all) MoreTile(removed.size - first.size, more)
+            }
+        }
+    }
+}
+
+/** Every recently removed widget, opened from the end of [RemovedRow]. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RemovedOverview(vm: MainViewModel, env: WidgetEnv, removed: List<Widget>, back: () -> Unit, onAdd: (Widget) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+            IconButton(back, Modifier.noFocus()) { Ico(Res.drawable.ic_arrow_back) }
+            Spacer(Modifier.width(8.dp))
+            Text("Recently removed", style = MaterialTheme.typography.titleLarge)
+        }
+        FlowRow(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = CARD_PAD),
+            horizontalArrangement = Arrangement.spacedBy(GAP),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            removed.forEach { w -> key(w.id) { RemovedTile(vm, env, w) { onAdd(w) } } }
+        }
+    }
+}
+
+/** A removed widget with its own size, look and state, scaled down to fit, and its name under it. */
+@Composable
+private fun RemovedTile(vm: MainViewModel, env: WidgetEnv, w: Widget, onClick: () -> Unit) {
+    // Its size at the preview scale, then shrunk further until it fits the box.
+    val cell = CELL / PREVIEW_SCALE
+    val gap = GAP / PREVIEW_SCALE
+    val fullW = cell * w.w + gap * (w.w - 1)
+    val fullH = cell * w.h + gap * (w.h - 1)
+    val scale = minOf(REMOVED_W / fullW, REMOVED_H / fullH)
+    Column(Modifier.width(REMOVED_W), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(REMOVED_W, REMOVED_H), contentAlignment = Alignment.Center) {
+            PreviewTile(env, w, scale, Modifier.size(fullW * scale, fullH * scale), carryOut(vm) { w }, onClick)
+        }
+        Spacer(Modifier.height(6.dp))
+        // Where it came from, then its name.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Ico(sourceIcon(w), tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 14.dp)
+            Spacer(Modifier.width(4.dp))
+            Text(
+                parkedName(vm, w), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** The icon of the source a widget comes from, as the rail shows it. */
+private fun sourceIcon(w: Widget): DrawableResource = when {
+    w.type in WidgetCatalog.basics.types -> Res.drawable.ic_dashboard
+    w.type.ha -> Res.drawable.ic_home
+    w.type.web -> Res.drawable.ic_g_link
+    w.type.remote -> Res.drawable.ic_g_computer
+    else -> Res.drawable.ic_sports_esports
+}
+
+@Composable
+private fun MoreTile(count: Int, onClick: () -> Unit) {
+    Column(Modifier.width(REMOVED_W).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(REMOVED_H).clip(RoundedCornerShape(20.dp))
+                .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Text("+$count", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface) }
+        Spacer(Modifier.height(6.dp))
+        Text("See all", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+    }
+}
+
+/**
+ * Long-press a tile (long enough that a scroll gets in first) and drag it out of the panel onto
+ * the deck. The panel hides while the widget is carried, but stays alive so this gesture keeps
+ * running; the deck screen follows [MainViewModel.carry] and places the widget on release.
+ */
+@Composable
+private fun carryOut(vm: MainViewModel, make: () -> Widget): Modifier {
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val makeNow by rememberUpdatedState(make)
+    val haptics = LocalHapticFeedback.current
+    return Modifier
+        .onPlaced { coords[0] = it }
+        .pointerInput(Unit) {
+            val timeout = viewConfiguration.longPressTimeoutMillis + 100
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // Null = held still long enough; false = let go or moved first (a tap or a scroll).
+                val early = withTimeoutOrNull(timeout) {
+                    var r: Boolean? = null
+                    while (r == null) {
+                        val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                        if (ch == null || !ch.pressed || (ch.position - down.position).getDistance() > slop) r = false
+                    }
+                    r
+                }
+                if (early != null) return@awaitEachGesture
+                val start = coords[0]?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                vm.startCarry(makeNow(), start.localToWindow(down.position))
+                // From here on everything is ours, so the tile's click and the scroll never fire.
+                while (true) {
+                    val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    ch.consume()
+                    coords[0]?.takeIf { it.isAttached }?.let { vm.carry?.window = it.localToWindow(ch.position) }
+                    if (!ch.pressed) break
+                }
+                vm.carry?.released = true
+            }
+        }
+}
+
+private fun parkedName(vm: MainViewModel, w: Widget): String =
+    w.label.ifBlank { if (w.type == WidgetType.APP) widgetApp(vm, w)?.label ?: w.type.title else w.type.title }
