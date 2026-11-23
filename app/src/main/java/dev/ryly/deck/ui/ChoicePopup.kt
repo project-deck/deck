@@ -90,7 +90,7 @@ private val lastChoice = arrayOfNulls<ChoicePopup>(1)
 @Composable
 fun androidx.compose.foundation.layout.BoxScope.ChoicePopupHost() {
     openChoice?.let { lastChoice[0] = it }
-    Overlay(openChoice != null, onDismiss = { openChoice = null }, closeButton = false) {
+    Overlay(openChoice != null, onDismiss = { openChoice = null }) {
         val p = lastChoice[0] ?: return@Overlay
         val pick = { i: Int -> openChoice = null; p.onSelect(i) }
         Column(Modifier.widthIn(min = 320.dp, max = 560.dp)) {

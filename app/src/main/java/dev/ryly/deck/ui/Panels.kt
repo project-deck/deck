@@ -123,8 +123,6 @@ fun BoxScope.Panels(vm: MainViewModel) {
         onDismiss = { vm.panel = null },
         hidden = vm.carry != null || (vm.panel == null && carried),
         bare = bare,
-        closeButton = last.value !is Panel.AppOptions && last.value !is Panel.HideApp && last.value !is Panel.EditApp &&
-            last.value !is Panel.DeletePhotos,
         blocked = openChoice != null,
     ) {
         when (val p = last.value) {
@@ -228,7 +226,7 @@ private fun PowerPanel(vm: MainViewModel) {
 
 @Composable
 private fun AppHeader(app: dev.ryly.deck.data.AppEntry, title: (@Composable () -> Unit)? = null) {
-    Row(Modifier.padding(start = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 18.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         // Same rounded square as the launcher tiles.
         Box(Modifier.size(64.dp).clip(RoundedCornerShape(10))) { AppIcon(app.icon, Modifier.size(64.dp), fill = app.fillIcon) }
         Spacer(Modifier.width(16.dp))
@@ -382,7 +380,7 @@ private fun HideAppPanel(vm: MainViewModel, p: Panel.HideApp) {
 private fun PageSettingsPanel(vm: MainViewModel, page: Int) {
     val info = vm.layout.pageInfo.getOrNull(page) ?: return
     val own = info.look
-    Column(Modifier.width(760.dp)) {
+    Column(Modifier.width(520.dp)) {
         Text(
             "Page ${page + 1}", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(start = 16.dp, bottom = 16.dp),
@@ -405,7 +403,7 @@ private fun NewCommandPanel(vm: MainViewModel, w: Widget) {
     var name by remember { mutableStateOf("") }
     var command by remember { mutableStateOf("") }
     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("New command", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 8.dp))
+        Text("New command", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp))
         OutlinedTextField(
             name, { name = it.take(40) }, Modifier.fillMaxWidth().focusRequester(autoFocus()),
             placeholder = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(20.dp),
@@ -433,7 +431,7 @@ private fun DeletePagePanel(vm: MainViewModel, page: Int) {
         Text(
             if (n == 1) "Delete page and its widget?" else "Delete page and its $n widgets?",
             style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(start = 8.dp, bottom = 16.dp),
+            modifier = Modifier.padding(start = 18.dp, bottom = 16.dp),
         )
         MenuItem(Res.drawable.ic_close, "Cancel", Modifier.focusRequester(autoFocus())) { vm.panel = null }
         MenuItem(Res.drawable.ic_delete, "Delete", danger = true) {
@@ -657,7 +655,7 @@ private const val HA_SOURCE = "ha"
 /** Settings -> Quick bar -> Buttons: one switch per button that can be hidden. */
 @Composable
 private fun QuickButtonsPanel(vm: MainViewModel) {
-    Column(Modifier.width(560.dp)) {
+    Column(Modifier.width(440.dp)) {
         Text("Quick bar buttons", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
             QUICK_BUTTONS.forEachIndexed { i, (q, label) ->
@@ -709,7 +707,7 @@ private fun DeletePhotosPanel(vm: MainViewModel, ids: List<Long>) {
         Text(
             if (ids.size == 1) "Delete photo?" else "Delete ${ids.size} photos?",
             style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(start = 8.dp, bottom = 16.dp),
+            modifier = Modifier.padding(start = 18.dp, bottom = 16.dp),
         )
         MenuItem(Res.drawable.ic_close, "Cancel", Modifier.focusRequester(autoFocus())) { vm.panel = null }
         MenuItem(Res.drawable.ic_delete, "Delete", danger = true) {

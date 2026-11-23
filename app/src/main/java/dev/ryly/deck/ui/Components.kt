@@ -5,7 +5,6 @@ import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.IconButton
 import android.graphics.Matrix
 import android.graphics.SweepGradient
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -185,7 +184,8 @@ fun MenuItem(
 }
 
 /**
- * Modal panel floating over a scrim; the close button, back / B or tapping outside dismisses.
+ * Modal panel floating over a scrim; back / B or tapping outside dismisses. No close button:
+ * popups leave enough backdrop to tap (deck-design popups guide).
  * [hidden] makes it invisible but keeps it alive (a widget is being dragged out of it).
  */
 @Composable
@@ -194,7 +194,6 @@ fun BoxScope.Overlay(
     onDismiss: () -> Unit,
     hidden: Boolean = false,
     bare: Boolean = false,
-    closeButton: Boolean = true,
     blocked: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -227,16 +226,7 @@ fun BoxScope.Overlay(
                 // Swallow taps so they don't reach the scrim.
                 modifier = Modifier.pointerInput(Unit) { detectTapGestures { } },
             ) {
-                Column(horizontalAlignment = Alignment.End) {
-                    // Touch-only; the gamepad closes with B.
-                    if (closeButton) IconButton(onDismiss, Modifier.padding(top = 12.dp, end = 12.dp).noFocus()) {
-                        Ico(Res.drawable.ic_close, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    FocusLayer(
-                        blocked = !visible || blocked,
-                        Modifier.padding(start = 28.dp, end = 28.dp, bottom = 28.dp, top = if (closeButton) 0.dp else 28.dp),
-                    ) { content() }
-                }
+                FocusLayer(blocked = !visible || blocked, Modifier.padding(28.dp)) { content() }
             }
         }
     }
