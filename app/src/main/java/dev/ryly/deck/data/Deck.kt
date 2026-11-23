@@ -12,7 +12,7 @@ fun Look.toJson(): JSONObject = JSONObject()
 
 fun lookFromJson(o: JSONObject, d: Look = Look()) = Look(
     seed = o.optInt("seed", d.seed),
-    style = o.optString("style", d.style).takeIf { it in PALETTE_STYLES } ?: d.style,
+    style = o.optString("style", d.style).takeIf { it in LOOK_STYLES } ?: d.style,
     theme = ThemeMode.entries.firstOrNull { it.name == o.optString("theme") } ?: d.theme,
     pureBlack = o.optBoolean("pureBlack", d.pureBlack),
 )

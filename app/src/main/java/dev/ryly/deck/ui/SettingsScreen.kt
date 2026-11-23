@@ -88,8 +88,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -106,13 +109,11 @@ import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
-import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.QuickButton
 import dev.ryly.deck.data.SwipeDown
 import dev.ryly.deck.data.SwipeUp
-import dev.ryly.deck.data.PALETTE_STYLES
 import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
 import dev.ryly.deck.data.ScreenOffMethod
@@ -682,7 +683,10 @@ private fun InfoRow(title: String, value: String) = SettingRow(title, onClick = 
 fun Swatch(
     color: Color, selected: Boolean, check: Color, size: androidx.compose.ui.unit.Dp = 48.dp,
     dot: Boolean = false, focused: Boolean = false,
-    modifier: Modifier = Modifier, interaction: MutableInteractionSource? = null, onClick: () -> Unit,
+    modifier: Modifier = Modifier, interaction: MutableInteractionSource? = null,
+    /** Paints the swatch instead of [color], for swatches that stand for several colors. */
+    brush: androidx.compose.ui.graphics.Brush? = null,
+    onClick: () -> Unit,
 ) {
     val corner by animateFloatAsState(if (selected) 28f else 50f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "corner")
     val shape = RoundedCornerShape(percent = corner.roundToInt())
@@ -691,8 +695,8 @@ fun Swatch(
             .size(size)
             .focusRing(focused, shape, gap = 3.dp, width = 3.dp)
             .clip(shape)
-            .background(color)
-            .then(if (color.luminance() < 0.06f) Modifier.border(1.dp, check.copy(alpha = 0.25f), shape) else Modifier)
+            .then(if (brush != null) Modifier.background(brush) else Modifier.background(color))
+            .then(if (brush == null && color.luminance() < 0.06f) Modifier.border(1.dp, check.copy(alpha = 0.25f), shape) else Modifier)
             .then(
                 if (interaction != null) Modifier.clickable(interaction, ripple(), onClick = onClick)
                 else Modifier.clickable(onClick = onClick),
@@ -725,44 +729,136 @@ private fun AppearanceSection(vm: MainViewModel) {
     }
 }
 
-/** Color, palette style, theme and pure black for Home or one deck page. */
+/** Style, hue, theme and pure black for Home or one deck page. */
 @Composable
 internal fun ColumnScope.LookRows(look: Look, onChange: (Look) -> Unit) {
-    val dark = MaterialTheme.colorScheme.isDark
-    val c = MaterialTheme.colorScheme
-    val seeds = remember { listOf(SEED_SYSTEM, SEED_WHITE) + COLOR_PRESETS }
-    val current by rememberUpdatedState(look)
-    val change by rememberUpdatedState(onChange)
-    val swatches = seeds.map { seed ->
-        if (seed == SEED_SYSTEM) ChoiceOption("System", c.surfaceContainerHighest to c.onSurface, Res.drawable.ic_android)
-        else seedScheme(seed, look.style, dark).let { ChoiceOption("", it.primary to it.onPrimary) }
-    }
-    val opener = rememberChoiceOpener()
-    SettingRow(
-        "Color",
-        modifier = Modifier.focusRequester(opener.row),
-        onClick = {
-            opener.open(ChoicePopup("Color", swatches, seeds.indexOf(look.seed), swatches = true) { i ->
-                change(current.copy(seed = seeds[i]))
-            })
-        },
-    ) {
-        val sw = swatches[seeds.indexOf(look.seed).coerceAtLeast(0)]
-        SwatchDot(sw.color!!.first, sw.color.second, 36.dp)
-    }
-    // Palette styles only apply to preset colors, not the system colors or monochrome.
-    if (look.seed != SEED_SYSTEM && look.seed != SEED_WHITE) {
-        ChoiceRow(
-            "Style",
-            PALETTE_STYLES.map { it to it.replace("TonalSpot", "Tonal") },
-            look.style,
-        ) { onChange(look.copy(style = it)) }
-    }
+    HueRows(look, onChange)
     ChoiceRow("Theme", THEME_OPTIONS, look.theme) { onChange(look.copy(theme = it)) }
     SwitchRow("Pure black", look.pureBlack, description = "Use black backgrounds to save power on OLED screens.") {
         onChange(look.copy(pureBlack = it))
     }
 }
+
+/**
+ * Palette styles by their Android 17 names, from least to most colorful. Bold is Fidelity, not
+ * Expressive: Expressive turns the main color to another hue, so it wouldn't match the slider.
+ */
+private val HUE_STYLES = listOf("Neutral" to "Neutral", "TonalSpot" to "Soft", "Vibrant" to "Bright", "Fidelity" to "Bold")
+
+/** Style (System, Monochrome or one of [HUE_STYLES]), then the hue slider for those four. */
+@Composable
+private fun ColumnScope.HueRows(look: Look, onChange: (Look) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val dark = c.isDark
+    val current by rememberUpdatedState(look)
+    val change by rememberUpdatedState(onChange)
+    val custom = look.seed != SEED_SYSTEM && look.seed != SEED_WHITE
+    // Styles preview in the chosen hue, or in the hue on screen until one is chosen, which is
+    // also where picking a style from System or Monochrome starts.
+    val seed = if (custom) look.seed else hueSeed(seedHue(c.primary.toArgb()))
+    val white = seedScheme(SEED_WHITE, look.style, dark)
+    val options = listOf(
+        ChoiceOption("System", c.surfaceContainerHighest to c.onSurface, Res.drawable.ic_android),
+        ChoiceOption("Monochrome", white.primary to white.onPrimary),
+    ) + HUE_STYLES.map { (style, name) ->
+        val s = seedScheme(seed, style, dark)
+        ChoiceOption(
+            name, s.primary to s.onPrimary,
+            brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(s.primary, s.tertiary)),
+        )
+    }
+    val styleIndex = HUE_STYLES.indexOfFirst { it.first == look.style }
+    val selected = when {
+        look.seed == SEED_SYSTEM -> 0
+        look.seed == SEED_WHITE -> 1
+        styleIndex >= 0 -> styleIndex + 2
+        else -> -1 // A style from before these four (Expressive).
+    }
+    val opener = rememberChoiceOpener()
+    SettingRow(
+        "Style",
+        modifier = Modifier.focusRequester(opener.row),
+        onClick = {
+            opener.open(ChoicePopup("Style", options, selected, swatches = true, labeled = true) { i ->
+                val l = current
+                when (i) {
+                    0 -> change(l.copy(seed = SEED_SYSTEM))
+                    1 -> change(l.copy(seed = SEED_WHITE))
+                    else -> change(l.copy(seed = seed, style = HUE_STYLES[i - 2].first))
+                }
+            })
+        },
+    ) { ValueText(options.getOrNull(selected)?.label ?: look.style) }
+    if (!custom) return
+    // Keep the hue the slider set: turning it into a color and back drifts a little, and near
+    // 0° it comes back as 359°, which threw the handle to the other end.
+    val lastHue = remember { floatArrayOf(-1f) }
+    val hue = remember(look.seed) {
+        lastHue[0].takeIf { it >= 0f && hueSeed(it) == look.seed }
+            ?: seedHue(look.seed).let { if (it >= HUE_MAX) 0f else it }
+    }
+    HueRow(hue) { lastHue[0] = it; change(current.copy(seed = hueSeed(it))) }
+}
+
+/** The hue slider's end: 360° is 0° again. */
+private const val HUE_MAX = 359f
+
+/** A slider over every hue; the theme follows it while it moves. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun HueRow(hue: Float, onChange: (Float) -> Unit) {
+    val range = 0f..HUE_MAX
+    SettingRow("Hue", onStep = { d -> onChange((hue + d * 10f).coerceIn(range)) }) { editing ->
+        val state = remember { androidx.compose.material3.SliderState(hue, trackRange = range) }
+        // The stored hue is the source of truth; the slider only reports moves.
+        androidx.compose.runtime.SideEffect { if (state.value != hue) state.value = hue }
+        Slider(
+            state, onChange,
+            modifier = Modifier
+                .width(360.dp)
+                .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp)
+                // Its own layer, so the handle's outline can cut through the track to whatever
+                // is behind the row, focused or not.
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen },
+            thumb = { HueThumb() },
+            track = {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .clip(CircleShape)
+                        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(HUE_STOPS)),
+                )
+            },
+        )
+    }
+}
+
+/** The hue slider's handle: a bar with a see-through outline cut out of the track around it. */
+@Composable
+private fun HueThumb() {
+    val bar = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier
+            .size(width = HUE_THUMB_WIDTH + HUE_THUMB_CUT * 2, height = 44.dp)
+            .drawBehind {
+                val cut = HUE_THUMB_CUT.toPx()
+                drawRoundRect(
+                    Color.Black, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.width / 2),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.Clear,
+                )
+                drawRoundRect(
+                    bar,
+                    topLeft = androidx.compose.ui.geometry.Offset(cut, 0f),
+                    size = androidx.compose.ui.geometry.Size(size.width - cut * 2, size.height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius((size.width - cut * 2) / 2),
+                )
+            },
+    )
+}
+
+private val HUE_THUMB_WIDTH = 4.dp
+private val HUE_THUMB_CUT = 4.dp
 
 /** Quick bar buttons in bar order; Settings and Power always show. */
 internal val QUICK_BUTTONS = listOf(

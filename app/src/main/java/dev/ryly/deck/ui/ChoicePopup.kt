@@ -47,6 +47,8 @@ data class ChoiceOption(
     val label: String,
     val color: Pair<Color, Color>? = null,
     val icon: DrawableResource? = null,
+    /** Paints the swatch instead of [color]'s fill, for swatches that stand for several colors. */
+    val brush: androidx.compose.ui.graphics.Brush? = null,
 )
 
 /** A setting's options, shown in a popup over Settings or over the current panel. */
@@ -55,6 +57,8 @@ class ChoicePopup(
     val options: List<ChoiceOption>,
     val selected: Int,
     val swatches: Boolean = false,
+    /** Shows each swatch's label under it. */
+    val labeled: Boolean = false,
     val onSelect: (Int) -> Unit,
 )
 
@@ -123,24 +127,47 @@ private fun OptionList(p: ChoicePopup, pick: (Int) -> Unit) {
 @Composable
 private fun SwatchGrid(p: ChoicePopup, pick: (Int) -> Unit) {
     val first = autoFocus()
-    FlowRow(
-        Modifier.width(56.dp * 7 + 12.dp * 6),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        p.options.forEachIndexed { i, o ->
-            val (fill, check) = o.color ?: (Color.Gray to Color.White)
-            val interaction = remember { MutableInteractionSource() }
-            val focused by interaction.collectIsFocusedAsState()
+    val item: @Composable (Int, ChoiceOption) -> Unit = { i, o ->
+        val (fill, check) = o.color ?: (Color.Gray to Color.White)
+        val interaction = remember { MutableInteractionSource() }
+        val focused by interaction.collectIsFocusedAsState()
+        Column(
+            if (p.labeled) Modifier.widthIn(min = 80.dp) else Modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Box(contentAlignment = Alignment.Center) {
                 Swatch(
                     fill, i == p.selected, check, size = 56.dp, focused = focused,
-                    interaction = interaction,
+                    interaction = interaction, brush = o.brush,
                     modifier = if (i == p.selected.coerceAtLeast(0)) Modifier.focusRequester(first) else Modifier,
                 ) { pick(i) }
                 if (o.icon != null && i != p.selected) Ico(o.icon, tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
             }
+            if (p.labeled) {
+                Text(
+                    o.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (i == p.selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
+    }
+    // Labeled swatches are a short list of styles: one row, never wrapped.
+    if (p.labeled) {
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            p.options.forEachIndexed { i, o -> item(i, o) }
+        }
+    } else {
+        // Up to 7 a row, and no wider than the swatches need. FlowRow counts a gap after the
+        // last swatch too, so leave room for one per swatch or the last one wraps.
+        val cols = p.options.size.coerceIn(1, 7)
+        FlowRow(
+            Modifier.width((56.dp + 12.dp) * cols),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) { p.options.forEachIndexed { i, o -> item(i, o) } }
     }
 }
 

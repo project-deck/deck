@@ -375,7 +375,7 @@ private fun HideAppPanel(vm: MainViewModel, p: Panel.HideApp) {
     }
 }
 
-/** Colors of one deck page: inherit Home's, or its own. */
+/** Colors of one deck page: Home's, or its own custom theme. */
 @Composable
 private fun PageSettingsPanel(vm: MainViewModel, page: Int) {
     val info = vm.layout.pageInfo.getOrNull(page) ?: return
@@ -385,8 +385,9 @@ private fun PageSettingsPanel(vm: MainViewModel, page: Int) {
             "Page ${page + 1}", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(start = 16.dp, bottom = 16.dp),
         )
-        ChoiceRow("Colors", listOf(false to "Same as Home", true to "Custom"), own != null) { override ->
-            vm.setPageLook(page, if (override) own ?: vm.settings.home else null)
+        // Off, the page follows Home's colors (Settings → Appearance).
+        SwitchRow("Use custom theme", own != null) { custom ->
+            vm.setPageLook(page, if (custom) vm.settings.home else null)
         }
         AnimatedVisibility(own != null) {
             Column {

@@ -113,7 +113,7 @@ class SettingsStore(context: Context) {
             val mono = o.optString("style") == "Monochrome"
             return Look(
                 seed = if (mono) SEED_WHITE else o.optInt("seed", SEED_SYSTEM),
-                style = o.optString("style").takeIf { it in PALETTE_STYLES } ?: "TonalSpot",
+                style = o.optString("style").takeIf { it in LOOK_STYLES } ?: "TonalSpot",
                 theme = e(themeKey, ThemeMode.DARK, ThemeMode.entries.toTypedArray()),
                 pureBlack = o.optBoolean("pureBlack", true),
             )

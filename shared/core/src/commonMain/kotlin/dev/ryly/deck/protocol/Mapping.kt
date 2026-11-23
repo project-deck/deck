@@ -2,7 +2,7 @@ package dev.ryly.deck.protocol
 
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Look
-import dev.ryly.deck.data.PALETTE_STYLES
+import dev.ryly.deck.data.LOOK_STYLES
 import dev.ryly.deck.data.PageInfo
 import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.ThemeMode
@@ -23,7 +23,7 @@ fun Look.toDto() = LookDto(seed, style, theme.name, pureBlack)
 
 fun LookDto.toLook() = Look(
     seed = seed,
-    style = style.takeIf { it in PALETTE_STYLES } ?: "TonalSpot",
+    style = style.takeIf { it in LOOK_STYLES } ?: "TonalSpot",
     theme = ThemeMode.entries.firstOrNull { it.name == theme } ?: ThemeMode.DARK,
     pureBlack = pureBlack,
 )

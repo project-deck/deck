@@ -54,6 +54,18 @@ fun seedScheme(seed: Int, style: String, dark: Boolean): ColorScheme = dynamicCo
     else runCatching { PaletteStyle.valueOf(style) }.getOrDefault(PaletteStyle.TonalSpot),
 )
 
+/**
+ * A seed color for [hue] (0..360), as vivid as the screen can show. Only Fidelity (Bold) uses
+ * the seed's own chroma; the other styles set their own.
+ */
+fun hueSeed(hue: Float): Int = Hct.from(hue.toDouble(), 150.0, 50.0).toInt()
+
+/** The hue (0..360) of a seed color. */
+fun seedHue(seed: Int): Float = Hct.fromInt(seed).hue.toFloat()
+
+/** The hues every 30°, at an even brightness, for drawing a hue slider's track. */
+val HUE_STOPS: List<Color> = (0..12).map { Color(Hct.from(it * 30.0, 48.0, 65.0).toInt()) }
+
 /** The color scheme for [look] in light or [dark] mode. */
 @Composable
 fun rememberScheme(dark: Boolean, look: Look): ColorScheme {

@@ -14,6 +14,9 @@ enum class ThemeMode { DARK, LIGHT, AUTO }
 /** Palette styles offered for preset colors (names match com.materialkolor.PaletteStyle). */
 val PALETTE_STYLES = listOf("TonalSpot", "Vibrant", "Expressive", "Neutral")
 
+/** Every style a look can store: [PALETTE_STYLES] plus Fidelity (Home's Bold, which keeps the chosen hue). */
+val LOOK_STYLES = PALETTE_STYLES + "Fidelity"
+
 /** Seed 0 follows the system (Material You); [SEED_WHITE] is the monochrome palette. */
 const val SEED_SYSTEM = 0
 const val SEED_WHITE = -1 // 0xFFFFFFFF
