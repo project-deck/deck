@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.SoundEffectOnInteraction
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -259,7 +260,10 @@ private fun AppContent(vm: MainViewModel) {
                 },
             ) {
                 Themed(true) {
-                    FocusLayer(blocked = overlay || vm.screen != Screen.DECK, Modifier.fillMaxSize()) { DeckScreen(vm) }
+                    FocusLayer(blocked = overlay || vm.screen != Screen.DECK, Modifier.fillMaxSize()) {
+                        // Compose's own click sounds for widgets; the view flag above doesn't reach them.
+                        SoundEffectOnInteraction(s.tapSounds && (!s.deckSounds || vm.editing)) { DeckScreen(vm) }
+                    }
                 }
             }
         }
