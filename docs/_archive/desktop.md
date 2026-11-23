@@ -30,7 +30,7 @@ Config is in `~/.config/deck-desktop/` (mode 0700):
 
 ## Pairing
 
-1. On the deck, open Settings → Computers. Desktops show up under Found: on the network through mDNS, and as **USB** when the deck is plugged into this PC.
+1. On the deck, open Settings → Integrations → Add desktop. Desktops show up under Nearby: on the network through mDNS, and as **USB** when the deck is plugged into this PC (or enter an IP/host manually).
 2. Pick one. Both screens show the same 6-digit code; confirm it in the desktop's dialog.
 3. The deck pins the desktop's certificate and stores a token. The desktop stores a hash of the token.
 

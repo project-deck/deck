@@ -1,0 +1,51 @@
+# App Screenshots Reference
+
+Reference screenshots of every major page across the **Deck** (Android launcher/macro pad) and **Desktop** companion apps.
+
+## Deck App (`app/`)
+
+- **Home**
+  - [Home screen](deck/home/home.png)
+  - [Notifications panel](deck/home/notifications.png)
+  - [All apps (Games)](deck/home/all-apps.png)
+    - [All apps (Software)](deck/home/all-apps-software.png)
+    - [App options popup](deck/home/app-options.png)
+  - [App switcher](deck/home/app-switcher.png)
+  - [Brightness popup](deck/home/brightness.png)
+  - [Volume popup](deck/home/volume.png)
+  - [Power popup](deck/home/power.png)
+- **Settings**
+  - [Appearance](deck/settings/appearance.png)
+  - [Home](deck/settings/home.png)
+    - [Hidden apps](deck/settings/hidden-apps.png)
+  - [Deck](deck/settings/deck.png)
+  - [Integrations](deck/settings/integrations.png)
+    - [Add desktop](deck/settings/add-desktop.png)
+    - [Add Home Assistant](deck/settings/add-home-assistant.png)
+  - [Setup](deck/settings/setup.png)
+  - [About](deck/settings/about.png)
+- **Deck**
+  - [Deck grid](deck/deck/deck.png)
+  - [Edit mode](deck/deck/edit-mode.png)
+    - [Widget sidebar](deck/deck/widget-sidebar.png)
+    - [Add widget panel](deck/deck/add-widget.png)
+    - [Page settings panel](deck/deck/page-settings.png)
+
+## Desktop App (`desktop/`)
+
+- **Deck (Editor)**
+  - [Editor & Page settings](desktop/editor/editor.png)
+  - [Add widget panel](desktop/editor/add-widget.png)
+  - [Widget inspector](desktop/editor/widget-inspector.png)
+- **Commands**
+  - [Commands](desktop/commands/commands.png)
+- **Devices**
+  - [Devices & Activity](desktop/devices/devices.png)
+- **Settings**
+  - [Settings](desktop/settings/settings.png)
+
+## Notes & Bugs Observed
+
+1. **Deck — Settings focus after closing sub-screens/modals (`Hidden apps`, `Add desktop`)**: Pressing Back (`B`) to close `Hidden apps` (from Settings → Home) or `Add desktop` (from Settings → Integrations) does not restore controller focus to the row that opened it; focus falls back to the Settings rail / another section instead.
+2. **Deck — Page settings duplicate label**: In Deck edit mode → Page settings (`deck/deck/page-settings.png`), both the `Inherit from Home / Override` row and the `Dark / Light / Auto` row are labeled **Theme** (the desktop editor labels the first one **Colors**).
+3. **Desktop — Settings page doesn't scroll**: In `desktop/settings/settings.png`, the Settings screen uses a non-scrolling `Column`, so when both OBS and AI usage are enabled, the bottom of the **AI usage** card (e.g. its "Settings from T3 Code" / manual config controls) is clipped below the 860 px window height.

@@ -1,0 +1,29 @@
+# Compose pitfalls
+
+Bugs we've already hit. Check for these when touching state, gestures or input.
+
+## State
+
+- **No state writes in constructors.** `MainViewModel` and `DeckLink` can be created inside a composition, where state can't be written. Pass the starting value to `mutableStateOf(initial)` instead.
+- **Pagers keep their page by key** when pages are reordered. Track pages by id, never by index.
+
+## Gestures
+
+- **Drag and resize previews:** compute them from the geometry at gesture start plus the pointer delta. Never compute from the already-previewed layout: the error compounds by one cell each time.
+- **Gesture endings:** a gesture can stop without its end callback, so clean up in `try/finally`. Coroutines launched from drag callbacks can run after the gesture ends, so they must not write gesture state. A cancelled gesture ends with a fake, already-consumed release, so check `isConsumed` before treating an up as a drop.
+- **Widget previews keep their (disabled) click handlers,** and those take presses first. That's why the desktop editor reads input in `PointerEventPass.Initial`.
+- **The deck is single-pointer** (`MainActivity.dispatchPrimaryOnly`). Extra fingers are dropped. Don't add multi-touch gestures to the deck.
+
+## Gamepad and keyboard
+
+- **The bare deck ignores the gamepad** except B and Home (`isPadKey` in `MainActivity`). Held-A repeats are dropped (`CONFIRM_KEYS`).
+- **Overlays need a `FocusLayer`** (`ui/Focus.kt`) to keep gamepad focus inside them. The deck grid is touch-only (`noFocus`).
+- **Before a focused element disappears** (a row that hides itself, a keyboard closing, a panel swapping content), move focus somewhere sensible first, usually to the control that opened it.
+- **Gboard ignores `IME_FLAG_NO_FULLSCREEN`.** Use `InlineKeyboard` from `ui/Focus.kt`, which adds `IME_FLAG_NO_EXTRACT_UI`.
+
+## Drawing and motion
+
+- `lerp(Color, Color)` blends in Oklab, so a small blend from black stays black. Use `copy(alpha = …)` for faint overlays.
+- Springs on `0..1` values or cell units need a sub-pixel `visibilityThreshold`, or they stop early and snap.
+- In-app motion ignores the system animator duration scale: `MainActivity` pins it to 1. Don't rely on the system setting.
+- **ColorBlendr's monochrome theme** turns every dynamic `*Container` color pure black. The shared `Theme.kt` rebuilds containers that come out darker than their surface. Check contrast on the device.

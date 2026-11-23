@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             snapshotFlow {
                 val st = vm.settings
-                listOf(vm.screen, vm.idle, st.dimFactor, st.deckBrightnessOn, st.deckBrightness, vm.brightnessPreview)
+                listOf(vm.screen, vm.idle, st.dimFactor, st.deckBrightnessOn, st.deckBrightness, st.homeOffAfterMin, vm.brightnessPreview)
             }.collect { applyWindow() }
         }
         // System brightness is a StateFlow, not snapshot state; dimming is relative to it.
@@ -154,14 +154,25 @@ class MainActivity : ComponentActivity() {
         while (true) {
             delay(1000)
             val s = vm.settings
-            if (vm.screen != Screen.DECK || vm.editing || vm.panel != null || vm.settingsOpen) {
+            val deck = vm.screen == Screen.DECK
+            if (deck && (vm.editing || vm.panel != null || vm.settingsOpen)) {
                 blankSince = 0L
+                continue
+            }
+            val offMin = if (deck) s.offAfterMin else s.homeOffAfterMin
+            val method = if (deck) s.screenOffMethod else s.homeScreenOffMethod
+            val sleepMin = if (deck) s.sleepAfterMin else s.homeSleepAfterMin
+            val dimSec = if (deck) s.dimAfterSec else 0
+
+            if (!deck && offMin <= 0) {
+                blankSince = 0L
+                if (vm.idle != Idle.AWAKE) vm.idle = Idle.AWAKE
                 continue
             }
             val now = SystemClock.uptimeMillis()
             if (vm.idle == Idle.OFF) {
                 if (blankSince == 0L) blankSince = now
-                if (s.screenOffMethod == ScreenOffMethod.BLANK && s.sleepAfterMin > 0 && now - blankSince >= s.sleepAfterMin * 60_000L) {
+                if (method == ScreenOffMethod.BLANK && sleepMin > 0 && now - blankSince >= sleepMin * 60_000L) {
                     blankSince = 0L
                     lastInput = now
                     vm.idle = Idle.AWAKE
@@ -171,8 +182,8 @@ class MainActivity : ComponentActivity() {
             }
             blankSince = 0L
             val idleMs = now - lastInput
-            if (s.offAfterMin > 0 && idleMs >= s.offAfterMin * 60_000L) {
-                if (s.screenOffMethod == ScreenOffMethod.LOCK) {
+            if (offMin > 0 && idleMs >= offMin * 60_000L) {
+                if (method == ScreenOffMethod.LOCK) {
                     lastInput = now
                     vm.idle = Idle.AWAKE
                     Root.sleep()
@@ -180,7 +191,7 @@ class MainActivity : ComponentActivity() {
                     vm.idle = Idle.OFF
                     blankSince = now
                 }
-            } else if (s.dimAfterSec > 0 && idleMs >= s.dimAfterSec * 1000L) {
+            } else if (dimSec > 0 && idleMs >= dimSec * 1000L) {
                 vm.idle = Idle.DIM
             } else {
                 vm.idle = Idle.AWAKE
@@ -195,13 +206,13 @@ class MainActivity : ComponentActivity() {
 
     private fun applyWindow() {
         val deck = vm.screen == Screen.DECK
-        if (deck) {
+        val s = vm.settings
+        if (deck || s.homeOffAfterMin > 0) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         // Perceptual 0..1; the backlight is linear, so square it (same curve as DeviceState).
-        val s = vm.settings
         val base = if (deck && s.deckBrightnessOn) s.deckBrightness else vm.device.brightness.value
         fun linear(v: Float) = (v * v).coerceIn(0.002f, 1f)
         val preview = vm.brightnessPreview

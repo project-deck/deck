@@ -24,6 +24,11 @@ data class Settings(
     val sort: AppSort = AppSort.RECENT,
     val filter: AppFilter = AppFilter.ALL,
     val closeAllBackground: Boolean = false,
+    /** Launcher screen timeout in minutes (0 = follow Android's system timeout). */
+    val homeOffAfterMin: Int = 5,
+    val homeScreenOffMethod: ScreenOffMethod = ScreenOffMethod.BLANK,
+    /** When blanking the launcher screen, lock/sleep the device after this many minutes (0 = never). */
+    val homeSleepAfterMin: Int = 0,
     // Deck (each page's colors live in its PageInfo)
     val autoDeck: Boolean = true,
     val autoHome: Boolean = true,
@@ -74,6 +79,9 @@ class SettingsStore(context: Context) {
             sort = e("sort", d.sort, AppSort.entries.toTypedArray()),
             filter = e("filter", d.filter, AppFilter.entries.toTypedArray()),
             closeAllBackground = o.optBoolean("closeAllBackground", d.closeAllBackground),
+            homeOffAfterMin = o.optInt("homeOffAfterMin", d.homeOffAfterMin),
+            homeScreenOffMethod = e("homeScreenOffMethod", d.homeScreenOffMethod, ScreenOffMethod.entries.toTypedArray()),
+            homeSleepAfterMin = o.optInt("homeSleepAfterMin", d.homeSleepAfterMin),
             autoDeck = o.optBoolean("autoDeck", d.autoDeck),
             autoHome = o.optBoolean("autoHome", d.autoHome),
             deckBrightnessOn = o.optBoolean("deckBrightnessOn", d.deckBrightnessOn),
@@ -104,6 +112,9 @@ class SettingsStore(context: Context) {
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
             .put("closeAllBackground", s.closeAllBackground)
+            .put("homeOffAfterMin", s.homeOffAfterMin)
+            .put("homeScreenOffMethod", s.homeScreenOffMethod.name)
+            .put("homeSleepAfterMin", s.homeSleepAfterMin)
             .put("autoDeck", s.autoDeck).put("autoHome", s.autoHome)
             .put("deckBrightnessOn", s.deckBrightnessOn).put("deckBrightness", s.deckBrightness.toDouble())
             .put("dimAfterSec", s.dimAfterSec).put("dimFactor", s.dimFactor.toDouble())

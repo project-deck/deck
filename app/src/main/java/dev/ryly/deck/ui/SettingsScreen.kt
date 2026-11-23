@@ -705,6 +705,33 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: () -> Unit) {
         }
         SwitchRow("Battery percentage", s.batteryPercent) { vm.updateSettings(s.copy(batteryPercent = it)) }
     }
+    Group("Screen timeout") {
+        ChoiceRow(
+            "Turn off after",
+            listOf(0 to "System", 1 to "1m", 2 to "2m", 5 to "5m", 10 to "10m", 30 to "30m"),
+            s.homeOffAfterMin,
+            description = if (s.homeOffAfterMin == 0) "Follows Android's display timeout." else null,
+        ) { vm.updateSettings(s.copy(homeOffAfterMin = it)) }
+        if (s.homeOffAfterMin > 0) {
+            ChoiceRow(
+                "On timeout",
+                listOf(ScreenOffMethod.BLANK to "Blank", ScreenOffMethod.LOCK to "Lock"),
+                s.homeScreenOffMethod,
+                description = when (s.homeScreenOffMethod) {
+                    ScreenOffMethod.BLANK -> "Blacks out the screen without locking so a tap or button wakes it."
+                    ScreenOffMethod.LOCK -> "Locks the device and puts it to sleep."
+                },
+            ) { vm.updateSettings(s.copy(homeScreenOffMethod = it)) }
+            if (s.homeScreenOffMethod == ScreenOffMethod.BLANK) {
+                ChoiceRow(
+                    "Lock after",
+                    listOf(0 to "Never", 5 to "5m", 15 to "15m", 30 to "30m", 60 to "1h"),
+                    s.homeSleepAfterMin,
+                    description = "Locks the device after the screen stays blank this long.",
+                ) { vm.updateSettings(s.copy(homeSleepAfterMin = it)) }
+            }
+        }
+    }
     val hidden = (vm.appPrefs.hideAll + vm.appPrefs.hideRecent).size
     Group("Apps") {
         ChoiceRow(
@@ -751,24 +778,24 @@ private fun DeckSection(vm: MainViewModel) {
             vm.brightnessPreview = base * it
             vm.updateSettings(s.copy(dimFactor = it))
         }
-        ChoiceRow("Screen off after", listOf(0 to "Off", 5 to "5m", 10 to "10m", 30 to "30m", 60 to "1h"), s.offAfterMin) {
+        ChoiceRow("Turn off after", listOf(0 to "Off", 5 to "5m", 10 to "10m", 30 to "30m", 60 to "1h"), s.offAfterMin) {
             vm.updateSettings(s.copy(offAfterMin = it))
         }
         ChoiceRow(
-            "Screen off method",
-            listOf(ScreenOffMethod.BLANK to "Blank screen", ScreenOffMethod.LOCK to "Lock screen"),
+            "On timeout",
+            listOf(ScreenOffMethod.BLANK to "Blank", ScreenOffMethod.LOCK to "Lock"),
             s.screenOffMethod,
             description = when (s.screenOffMethod) {
-                ScreenOffMethod.BLANK -> "Turns the screen black without locking so a tap wakes it."
+                ScreenOffMethod.BLANK -> "Blacks out the screen without locking so a tap wakes it."
                 ScreenOffMethod.LOCK -> "Locks the device and puts it to sleep."
             },
         ) { vm.updateSettings(s.copy(screenOffMethod = it)) }
         if (s.screenOffMethod == ScreenOffMethod.BLANK) {
             ChoiceRow(
-                "Sleep after",
-                listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h"),
+                "Lock after",
+                listOf(0 to "Never", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h"),
                 s.sleepAfterMin,
-                description = "Lock the device after the screen has been blank this long.",
+                description = "Locks the device after the screen stays blank this long.",
             ) { vm.updateSettings(s.copy(sleepAfterMin = it)) }
         }
         SwitchRow(

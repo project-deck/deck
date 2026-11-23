@@ -72,7 +72,7 @@ app/src/main/java/dev/ryly/deck/
     Widgets.kt        DeckWidgetEnv: the deck's live state and actions for the shared widget drawing
     WidgetSidebar.kt  per-widget editor (label, color, shape, options)
     Panels.kt         modal panels: sliders, power, app options, add widget, page settings
-    SettingsScreen.kt settings: Appearance, Home, Deck, Computers (pairing), Home Assistant, Setup, About (+ Android shortcut)
+    SettingsScreen.kt settings: Appearance, Home, Deck, Integrations (desktops + wizard, Home Assistant instances), Setup, About (+ Android shortcut)
     HomeAssistant.kt  connecting Home Assistant (found or typed, then its login page in a WebView), entity picker, sidebar Entity row
     Components.kt     menu item, AppIcon, Overlay (focus rings and BigSlider are in shared/ui)
     Theme.kt          per-page theme helpers (the theme itself is in shared/ui)
@@ -122,7 +122,7 @@ On the deck, the first touch or B press after the screen dims only wakes it; it 
 | PC volume, Mic volume, Mute, Mic mute, Command, Keystroke | Slider / Toggle / Button | Act on a paired desktop (`opts["src"]`); see [desktop.md](desktop.md). Listed under each PC in Add widget; dim while it's offline |
 | Picture | Picture | An image picked on the deck (sidebar → Image, the system photo picker) or uploaded from a desktop, or a URL such as a camera snapshot. Fit: cover, contain or fill. See [widgets.md](widgets.md) |
 | Web button, toggle, slider, progress, text | Button / Toggle / Slider / Progress / Text | Content from an HTTP endpoint (polled, or pushed over SSE or a WebSocket), actions as HTTP requests, plugin widgets. Added and set up from a desktop's editor; the deck's sidebar styles them, with "Endpoint" for color and style. See [widgets.md](widgets.md) |
-| HA button, slider, meter, value | Toggle / Slider / Progress / Text | A Home Assistant entity: added from Add widget's Home Assistant section, which asks for the entity next (the sidebar's Entity row changes it). Connect in Settings → Home Assistant. See [widgets.md](widgets.md#home-assistant) |
+| HA button, slider, meter, value | Toggle / Slider / Progress / Text | A Home Assistant entity: added from Add widget's Home Assistant section, which asks for the entity next (the sidebar's Entity row changes it). Connect one or more instances in Settings → Integrations. See [widgets.md](widgets.md#home-assistant) |
 
 Each widget has a label, a color (a Material You role or a preset seed color), a tone for single-color widgets (buttons, Clock, labels: bright, dim, or flat = colored content with no background, `opts["tone"]`; labels start flat white), a shape (6 options, including expressive polygons), and a show-label flag. Buttons, toggles, sliders, App and Battery can hide their icon or swap it for another glyph (stored by name in `opts["glyph"]`; `opts["icon"]` is "0" to hide, or "1" to show on Battery, where it's off by default). In the sidebar, the icon and the App widget's app are a single row each that opens a searchable picker panel (`ui/Pickers.kt`); the icon row shows a "Default" pill while no custom glyph is set. The glyphs (about 180 Material Symbols, rounded filled) are generated: add names to `scripts/gen-glyphs.py` and run it with an `@iconify-json/material-symbols` `icons.json`; it writes `shared/ui/src/commonMain/composeResources/drawable/ic_g_*.xml` and `shared/ui/.../ui/common/Glyphs.kt`, reusing an existing `ic_<name>` drawable where there is one. Sliders draw a pill handle bar inside the top of their fill and show their value big and centered, inverting where the fill crosses it. It shows while touched and for 1.8 s afterwards, or all the time with "Always show value" (`opts["value"]`). It's a percentage, or with `opts["fmt"] = "abs"` the raw value: backlight 1–255 or volume step. Changing the grid size re-places widgets, adding pages if needed.
 
@@ -151,6 +151,7 @@ Popups have a close button (touch only; B closes them on the gamepad), except th
 
 - **Dock detection:** polls `/sys/class/power_supply/usb/present` every 500 ms and only acts after 2 matching readings. Android's own plugged state can't be used, because the [charge limiter](charging.md) suspends input while draining and Android then reports "unplugged". Reading the file works because SELinux is permissive.
 - **Auto switching:** docking opens the deck, but only from the plain launcher, never out of a menu. Undocking returns home. Both can be turned off in Settings.
+- **While on Home:** has its own screen timeout (`homeOffAfterMin`, default 5 min, or `System` to follow Android's display timeout). When set, it keeps the screen on until the timeout and either blanks (`homeScreenOffMethod = BLANK`, pure black with backlight off; any tap or button wakes it) or locks (`LOCK`, via `Root.sleep()`). In blank mode, `homeSleepAfterMin` optionally locks the device after it stays blank that long.
 - **While on the deck:** the screen stays on, dims after `dimAfterSec` (default 30 s) to `dimLevel`, and after `offAfterMin` (default 10 min) either blanks (`ScreenOffMethod.BLANK`, pure black with backlight off) or locks the device (`ScreenOffMethod.LOCK`, via `Root.sleep()`). In blank mode, an optional `sleepAfterMin` setting locks the device after that many minutes of being blank. The `Screen off` widget follows the same method. Pixel shift nudges the grid by up to 3 px every minute.
 
 ## Root usage
@@ -170,7 +171,7 @@ Shared prefs in `/data/data/dev.ryly.deck/shared_prefs/`:
 | `pcs.xml` | This deck's id and paired desktops (pinned certificate fingerprint, token, last address) |
 | `secrets.xml` | Secrets for web widgets (`{secret:name}`). Only names go to desktops; excluded from Android backups |
 | `plugins.xml` | Plugin manifest URLs |
-| `homeassistant.xml` | Home Assistant URL and the sign-in's client id (credentials are the secrets `homeassistant.refresh` or `homeassistant`) |
+| `homeassistant.xml` | Home Assistant instances JSON (id, URL, client id, name; credentials are the secrets `homeassistant[.<id>].refresh` or `homeassistant[.<id>]`) |
 
 Picture images are in `files/images/` (by content hash); unused ones are deleted at start.
 

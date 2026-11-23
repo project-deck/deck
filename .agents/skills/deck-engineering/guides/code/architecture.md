@@ -1,0 +1,31 @@
+# Architecture
+
+One Gradle build, Kotlin and Compose:
+
+| Module | What |
+|---|---|
+| `app/` | The deck: Android home app (`dev.ryly.deck`). Launcher plus a paged grid of widgets |
+| `desktop/` | Desktop companion (Compose Multiplatform, Linux first). Runs PC actions for deck widgets and edits the deck remotely |
+| `shared/core/` | Model and layout rules (`data/Model.kt`, `DeckLayout`), deck and desktop protocol, web widget JSON and plugin manifests. Android and JVM |
+| `shared/ui/` | Theme, every widget's drawing, grid geometry, editing visuals, icons and font |
+
+## Rules
+
+- **Shared code first.** Anything both apps draw or compute goes in `shared/`, with platform parts behind `expect`/`actual`. Never copy deck code into `desktop/`. The desktop editor must show exactly what the deck shows.
+- **Widgets draw once, in `shared/ui`.** They get live values and actions through `WidgetEnv`. The deck's env is in `app/.../ui/Widgets.kt`. The desktop's `PreviewEnv` uses the state the deck reports and ignores actions.
+- **The deck owns the layout.** Desktops send edits, and the deck applies them with its own rules ([protocol](protocol.md)).
+- **Each desktop owns its actions and commands.** PC widgets point at their desktop with `opts["src"]`.
+- **Web widgets, plugins and Home Assistant run on the deck.** Desktops only set them up.
+- **Desktop OS code goes behind the interfaces in `desktop/.../sys/Backends.kt`.** Windows and macOS only need new backends. Anything that runs a host process goes through `HostExec` (it adds `flatpak-spawn --host` inside a Flatpak).
+- **Icons are Compose resources** (`Ico(Res.drawable.ic_x)`). To add Material Symbols glyphs, add their names to `scripts/gen-glyphs.py` and run it.
+
+## Where to start reading
+
+| For | Read |
+|---|---|
+| Deck UI state | `app/.../MainViewModel.kt` |
+| Deck window, input, dock, dimming | `app/.../MainActivity.kt` |
+| Widget kinds and layout rules | `shared/core/.../data/Model.kt` |
+| Widget drawing | `shared/ui/.../ui/common/Widgets.kt` |
+| Deck and desktop link | `app/.../link/DeckLink.kt`, `desktop/.../link/Hub.kt` |
+| Desktop editor | `desktop/.../ui/Editor.kt` |
