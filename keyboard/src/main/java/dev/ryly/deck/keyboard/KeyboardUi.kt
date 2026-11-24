@@ -531,7 +531,7 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
             }
             .innerFocusRing(focused, shape)
             // OK and active keys (Shift, symbols, accents) are filled with the ring's own colors.
-            .ringGap(focused && (key.fn == Fn.OK || active), cell * 0.28f, frameColor()),
+            .ringGap(focused && (key.fn == Fn.OK || active), cell * 0.28f, scheme.surfaceContainerLow),
         contentAlignment = Alignment.Center,
     ) {
         CompositionLocalProvider(LocalContentColor provides content) {
@@ -577,7 +577,8 @@ private fun iconOf(fn: Fn, s: KeyboardState): Int = when (fn) {
 /**
  * On a key filled with an accent color (OK, an active Shift), the focus ring blends into the
  * fill. A line of the panel's color just inside the ring keeps it visible (gamepad guide, Focus
- * ring). [radius] is the key's corner radius.
+ * ring). It stays opaque on a see-through keyboard, or it would blend into the fill too.
+ * [radius] is the key's corner radius.
  */
 private fun Modifier.ringGap(show: Boolean, radius: Dp, color: Color): Modifier = if (!show) this else drawWithContent {
     drawContent()
@@ -903,7 +904,7 @@ private fun EmojiActionButton(
                 }
             }
             .innerFocusRing(focused, shape)
-            .ringGap(focused && fn == Fn.OK, cell * 0.28f, frameColor()),
+            .ringGap(focused && fn == Fn.OK, cell * 0.28f, scheme.surfaceContainerLow),
         contentAlignment = Alignment.Center,
     ) {
         CompositionLocalProvider(LocalContentColor provides content) {

@@ -1,5 +1,6 @@
 package dev.ryly.deck.keyboard
 
+import android.content.ComponentCallbacks2
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
@@ -133,11 +134,14 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !isInputViewShown) {
+        if (isInputViewShown) return
+        // UI_HIDDEN (closing Deck Keyboard's Settings) and BACKGROUND aren't memory pressure.
+        val critical = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        if (critical || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             suggest.idle()
             releaseUi()
-            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) suggest.dropWords()
         }
+        if (critical) suggest.dropWords()
     }
 
     override fun onEvaluateFullscreenMode() = false
