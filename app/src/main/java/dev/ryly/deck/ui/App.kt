@@ -75,7 +75,8 @@ private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, v
 
 /** Ease for the cross-fade, so neither screen lingers half-transparent. */
 /** Which gesture a Home swipe turned into. */
-private enum class Swipe { NONE, IGNORED, NOTIFICATIONS, QUICK_SETTINGS, SWITCHER, DECK }
+/** SYSTEM_RECENTS: swipe up opens Android's recents, when Deck can't show its own App switcher. */
+private enum class Swipe { NONE, IGNORED, NOTIFICATIONS, QUICK_SETTINGS, SWITCHER, SYSTEM_RECENTS, DECK }
 
 private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
 
@@ -195,6 +196,7 @@ private fun AppContent(vm: MainViewModel) {
                                     scope.launch { progress.animateTo(0f, SCREEN_SPRING, initialVelocity = v.coerceAtMost(0f)) }
                                 }
                             }
+                            Swipe.SYSTEM_RECENTS -> if (!fired && -vy / h > 1.2f) vm.openSwitcher()
                             Swipe.NONE, Swipe.IGNORED -> {}
                         }
                     },
@@ -217,7 +219,11 @@ private fun AppContent(vm: MainViewModel) {
                                 SwipeDown.NONE -> Swipe.IGNORED
                             }
                             else -> when (up) {
-                                SwipeUp.SWITCHER -> Swipe.SWITCHER.also { vm.loadSwitcher() }
+                                SwipeUp.SWITCHER -> when {
+                                    vm.access.ownSwitcher -> Swipe.SWITCHER.also { vm.loadSwitcher() }
+                                    vm.access.hasSwitcher -> Swipe.SYSTEM_RECENTS
+                                    else -> Swipe.IGNORED
+                                }
                                 SwipeUp.DECK -> Swipe.DECK
                                 SwipeUp.NONE -> Swipe.IGNORED
                             }
@@ -231,6 +237,11 @@ private fun AppContent(vm: MainViewModel) {
                             if (!fired && pulled > h * 0.12f) { fired = true; vm.openQuickSettings() }
                         }
                         Swipe.SWITCHER -> scope.launch { sw.snapTo((sw.value - dy / swH).coerceIn(0f, 1f)) }
+                        // Like Quick Settings: Android's recents can't follow the finger.
+                        Swipe.SYSTEM_RECENTS -> {
+                            pulled -= dy
+                            if (!fired && pulled > h * 0.12f) { fired = true; vm.openSwitcher() }
+                        }
                         Swipe.DECK -> scope.launch { progress.snapTo((progress.value - dy / h).coerceIn(0f, 1f)) }
                         else -> {}
                     }

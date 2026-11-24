@@ -1,0 +1,70 @@
+package dev.ryly.deck.sys
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.MediaStore
+import android.provider.Settings
+
+/**
+ * Shell commands with the most access available: root first, then Shizuku. Best effort: every
+ * call returns false or null when neither is available or the command fails. Check
+ * [AccessState.shell] (or a feature getter) to decide whether to show a feature at all.
+ */
+object Shell {
+    suspend fun run(cmd: String): Boolean {
+        val a = Access.now
+        return when {
+            a.root -> Root.run(cmd)
+            a.shizuku == ShizukuStatus.READY -> ShizukuShell.run(cmd)
+            else -> false
+        }
+    }
+
+    suspend fun output(cmd: String): String? {
+        val a = Access.now
+        return when {
+            a.root -> Root.output(cmd)
+            a.shizuku == ShizukuStatus.READY -> ShizukuShell.output(cmd)
+            else -> null
+        }
+    }
+
+    /** Reads a file only root can see (task snapshots). Shizuku runs as shell, which can't. */
+    suspend fun readRootFile(path: String): ByteArray? = if (Access.now.root) Root.readBytes(path) else null
+
+    /**
+     * Grants the access a launcher needs (app-ops, Bluetooth, photos, Notification access) when
+     * a shell can, so a rooted or Shizuku device needs no setup. Then re-reads [Access].
+     */
+    suspend fun grantMissing(context: Context) {
+        if (!Access.now.shell) return
+        val pkg = context.packageName
+        fun granted(p: String) = context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+        val cmds = buildList {
+            if (!Access.hasUsageAccess(context)) add("appops set $pkg GET_USAGE_STATS allow")
+            if (!Settings.System.canWrite(context)) add("appops set $pkg WRITE_SETTINGS allow")
+            if (!granted(Manifest.permission.BLUETOOTH_CONNECT)) add("pm grant $pkg ${Manifest.permission.BLUETOOTH_CONNECT}")
+            if (!granted(Manifest.permission.READ_MEDIA_IMAGES)) add("pm grant $pkg ${Manifest.permission.READ_MEDIA_IMAGES}")
+            if (!runCatching { MediaStore.canManageMedia(context) }.getOrDefault(true)) add("appops set $pkg MANAGE_MEDIA allow")
+            if (!NotificationService.hasAccess(context)) {
+                add("cmd notification allow_listener ${NotificationService.component(context).flattenToString()}")
+            }
+        }
+        if (cmds.isNotEmpty() && run(cmds.joinToString("; "))) Access.refresh(context)
+    }
+
+    suspend fun forceStop(pkgs: Collection<String>): Boolean {
+        val safe = pkgs.filter { PKG_RE.matches(it) }
+        if (safe.isEmpty()) return true
+        return run(safe.joinToString("; ") { "am force-stop $it" })
+    }
+
+    suspend fun startComponent(component: String): Boolean {
+        if (!CMP_RE.matches(component)) return false
+        return run("am start -n $component")
+    }
+
+    private val PKG_RE = Regex("^[a-zA-Z0-9._]+$")
+    private val CMP_RE = Regex("^[a-zA-Z0-9._/$]+$")
+}

@@ -97,7 +97,7 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.SwitcherApp
 import dev.ryly.deck.data.SwitcherRepository
-import dev.ryly.deck.sys.Root
+import dev.ryly.deck.sys.Shell
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -169,7 +169,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         val nextPkg = currentOrder.getOrNull(idx + 1)?.pkg ?: currentOrder.getOrNull(idx - 1)?.pkg
         if (armedPkg == app.pkg) armedPkg = null
         vm.switcherItems = vm.switcherItems.filterNot { it.pkg == app.pkg }
-        scope.launch { Root.forceStop(listOf(app.pkg)) }
+        scope.launch { Shell.forceStop(listOf(app.pkg)) }
         if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)
@@ -184,7 +184,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         armedPkg = null
         val remaining = if (closeAllBg) emptyList() else items.filter { it.isBackground }
         vm.switcherItems = remaining
-        scope.launch { Root.forceStop(toClose) }
+        scope.launch { Shell.forceStop(toClose) }
         if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)

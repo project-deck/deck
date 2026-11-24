@@ -445,7 +445,9 @@ private fun SystemDock(
         val brightness by vm.device.brightness.collectAsState()
 
         val hidden = vm.settings.hiddenQuickButtons
-        fun shown(q: QuickButton) = q !in hidden
+        val access = vm.access
+        // Buttons this device can't do at all are hidden too (see sys/Access.kt).
+        fun shown(q: QuickButton) = q !in hidden && (q != QuickButton.SWITCHER || access.hasSwitcher)
         // The first button left can't move focus further left.
         val first = QuickButton.entries.firstOrNull(::shown)
         @Composable
@@ -503,7 +505,10 @@ private fun SystemDock(
             onLong = { scope.launch { vm.device.setBluetooth(!btOn) } },
         ) { start(AppRepository.BLUETOOTH) } }
         if (shown(QuickButton.BRIGHTNESS)) Edge(QuickButton.BRIGHTNESS) {
-            B(Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) { vm.panel = Panel.Brightness }
+            // Without Modify system settings, it opens Setup, where Deck can be allowed to.
+            B(Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) {
+                if (access.canSetBrightness) vm.panel = Panel.Brightness else vm.openSettings(SettingsSection.SETUP)
+            }
         }
         if (shown(QuickButton.VOLUME)) Edge(QuickButton.VOLUME) { B(
             when {

@@ -102,7 +102,7 @@ import dev.ryly.deck.data.LOCAL_SOURCE
 import dev.ryly.deck.protocol.CommandDto
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.ryly.deck.data.src
-import dev.ryly.deck.sys.Root
+import dev.ryly.deck.sys.SystemActions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -216,12 +216,16 @@ private fun PowerPanel(vm: MainViewModel) {
     fun act(block: suspend () -> Unit) { vm.panel = null; scope.launch { block() } }
     Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(8.dp)) {
         ShapeAction(Res.drawable.ic_bedtime, "Sleep", MaterialShapes.Cookie9Sided.toShape(), c.secondaryContainer, c.onSecondaryContainer,
-            Modifier.focusRequester(autoFocus())) { act { Root.sleep() } }
-        ShapeAction(Res.drawable.ic_restart_alt, "Restart", MaterialShapes.Clover4Leaf.toShape(), c.tertiaryContainer, c.onTertiaryContainer) {
-            act { Root.reboot() }
-        }
-        ShapeAction(Res.drawable.ic_power_settings_new, "Power off", MaterialShapes.SoftBurst.toShape(), c.errorContainer, c.onErrorContainer) {
-            act { Root.shutdown() }
+            // Without a way to lock, Sleep blanks the screen.
+            Modifier.focusRequester(autoFocus())) { act { if (!SystemActions.lock()) vm.idle = dev.ryly.deck.Idle.OFF } }
+        // Without a shell these open Android's power menu, and without accessibility they can't work.
+        if (vm.access.canPowerMenu) {
+            ShapeAction(Res.drawable.ic_restart_alt, "Restart", MaterialShapes.Clover4Leaf.toShape(), c.tertiaryContainer, c.onTertiaryContainer) {
+                act { SystemActions.reboot() }
+            }
+            ShapeAction(Res.drawable.ic_power_settings_new, "Power off", MaterialShapes.SoftBurst.toShape(), c.errorContainer, c.onErrorContainer) {
+                act { SystemActions.shutdown() }
+            }
         }
     }
 }

@@ -24,7 +24,8 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **App grid**: the grid of app tiles (`AppIconGrid`). Reuse it wherever apps appear as a grid.
 - **Gallery**: screenshots and saved images (not camera photos), with an album filter and a full-screen viewer. **Screenshot albums** in Settings picks which albums it shows (Screenshots and Pictures by default).
 - **App switcher**, **Notifications panel**, **Settings**.
-- **Settings tabs**: the vertical list of Settings sections on the left (Appearance, Home, Deck, Integrations, About). Not "sidebar".
+- **Settings tabs**: the vertical list of Settings sections on the left (Setup, Appearance, Home, Deck, Integrations, About). Not "sidebar".
+- **Setup**: the Settings tab that lists each kind of **access** Deck can use (Notification access, Accessibility, Shizuku, root...), what it turns on, and whether this device has it.
 
 **Deck mode**
 - **Widget**: one tile on the grid. Its **type** (`WidgetType`) is fixed. Its **look** comes from its label, icon (**glyph**), color, **tone** (Bright, Dim, Flat) and shape.

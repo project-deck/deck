@@ -32,7 +32,6 @@ import dev.ryly.deck.data.SwitcherRepository
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.sys.DeviceState
-import dev.ryly.deck.sys.Root
 import androidx.compose.runtime.snapshotFlow
 import dev.ryly.deck.link.DeckLink
 import dev.ryly.deck.link.deckInfo
@@ -61,7 +60,7 @@ enum class Screen { LAUNCHER, DECK }
 /** Light-out state of the deck: normal, dimmed backlight, or black. */
 enum class Idle { AWAKE, DIM, OFF }
 
-enum class SettingsSection { APPEARANCE, HOME, DECK, INTEGRATIONS, ABOUT }
+enum class SettingsSection { SETUP, APPEARANCE, HOME, DECK, INTEGRATIONS, ABOUT }
 
 sealed interface Panel {
     data object Brightness : Panel
@@ -137,6 +136,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var allAppsTab by mutableStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
     var settingsOpen by mutableStateOf(false)
+    /** What this device lets Deck do (see sys/Access.kt); UI hides or grays out the rest. */
+    var access by mutableStateOf(dev.ryly.deck.sys.AccessState()); private set
     var hiddenAppsOpen by mutableStateOf(false)
     /** Which list the hidden apps picker edits: Recents only (true) or everywhere (false). */
     var hiddenAppsRecents by mutableStateOf(false)
@@ -251,8 +252,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        dev.ryly.deck.sys.Access.init(app)
+        dev.ryly.deck.sys.ShizukuShell.start(app)
+        viewModelScope.launch { dev.ryly.deck.sys.Access.state.collect { access = it } }
         viewModelScope.launch {
-            Root.ensurePermissions(app)
+            // Root found on an earlier start is trusted, so starting doesn't run su every time;
+            // Setup checks again. With root, grant everything Deck uses so it needs no setup.
+            val a = dev.ryly.deck.sys.Access
+            if (a.now.root || a.probeRoot(app)) dev.ryly.deck.sys.Shell.grantMissing(app)
             refreshApps()
         }
         link.start()
@@ -367,13 +374,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         resetTick++
     }
 
-    /** Pulls down Android's Quick Settings. Uses the hidden StatusBarManager API, with root as a fallback. */
+    /** Pulls down Android's Quick Settings (see [dev.ryly.deck.sys.SystemActions.quickSettings]). */
     fun openQuickSettings() {
-        val ok = runCatching {
-            val sb = getApplication<Application>().getSystemService("statusbar")
-            sb!!.javaClass.getMethod("expandSettingsPanel").invoke(sb)
-        }.isSuccess
-        if (!ok) viewModelScope.launch { dev.ryly.deck.sys.Root.run("cmd statusbar expand-settings") }
+        viewModelScope.launch { dev.ryly.deck.sys.SystemActions.quickSettings(getApplication()) }
     }
 
     fun openDeck() {
@@ -387,13 +390,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.DECK
     }
 
-    fun openSwitcher() = loadSwitcher(open = true)
+    /** Deck's own App switcher, or Android's recents when Deck can't list running apps. */
+    fun openSwitcher() {
+        if (access.ownSwitcher) loadSwitcher(open = true) else dev.ryly.deck.sys.SystemActions.systemRecents()
+    }
 
     /** Drops a load started by a Home swipe that didn't open the switcher. */
     fun cancelSwitcher() { if (!switcherOpen) switcherJob?.cancel() }
 
     /** Loads the switcher's apps; a Home swipe starts this before the switcher opens. */
     fun loadSwitcher(open: Boolean = false) {
+        if (!access.ownSwitcher) return
         if (open && switcherJob?.isActive == true) { switcherOpen = true; return }
         switcherJob?.cancel()
         val ctx = getApplication<Application>()

@@ -127,6 +127,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val SECTIONS = listOf(
+    Triple(SettingsSection.SETUP, Res.drawable.ic_g_check_circle, "Setup"),
     Triple(SettingsSection.APPEARANCE, Res.drawable.ic_palette, "Appearance"),
     Triple(SettingsSection.HOME, Res.drawable.ic_home, "Home"),
     Triple(SettingsSection.DECK, Res.drawable.ic_dashboard, "Deck"),
@@ -290,6 +291,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             verticalArrangement = Arrangement.spacedBy(28.dp),
                         ) {
                             when (sec) {
+                                SettingsSection.SETUP -> SetupSection(vm)
                                 SettingsSection.APPEARANCE -> AppearanceSection(vm)
                                 SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { recents -> vm.hiddenAppsRecents = recents; vm.hiddenAppsOpen = true })
                                 SettingsSection.DECK -> DeckSection(vm)
@@ -901,9 +903,12 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             detail = count(vm.appPrefs.hideAll.size),
             onClick = { onOpenHiddenApps(false) },
         )
-        ChoiceRow("Swipe up", listOf(SwipeUp.NONE to "None", SwipeUp.DECK to "Deck mode", SwipeUp.SWITCHER to "App switcher"), s.swipeUp) {
-            vm.updateSettings(s.copy(swipeUp = it))
-        }
+        // App switcher only where this device has one (see sys/Access.kt).
+        ChoiceRow(
+            "Swipe up",
+            listOfNotNull(SwipeUp.NONE to "None", SwipeUp.DECK to "Deck mode", (SwipeUp.SWITCHER to "App switcher").takeIf { vm.access.hasSwitcher }),
+            if (s.swipeUp == SwipeUp.SWITCHER && !vm.access.hasSwitcher) SwipeUp.NONE else s.swipeUp,
+        ) { vm.updateSettings(s.copy(swipeUp = it)) }
         ChoiceRow(
             "Swipe down",
             listOf(SwipeDown.NONE to "None", SwipeDown.NOTIFICATIONS to "Notifications", SwipeDown.QUICK_SETTINGS to "Quick Settings"),
@@ -935,7 +940,8 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
         }
         SwitchRow("Battery percentage", s.batteryPercent) { vm.updateSettings(s.copy(batteryPercent = it)) }
     }
-    Group("App switcher") {
+    // Android's recents, used without root or Shizuku, has no settings here.
+    if (vm.access.ownSwitcher) Group("App switcher") {
         ChoiceRow(
             "Close all closes",
             listOf(false to "Apps", true to "Apps and services"),
@@ -965,6 +971,7 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             onOff = { vm.updateSettings(s.copy(homeOffAfterMin = it)) },
             onMethod = { vm.updateSettings(s.copy(homeScreenOffMethod = it)) },
             onLock = { vm.updateSettings(s.copy(homeSleepAfterMin = it)) },
+            canLock = vm.access.canLock,
         )
     }
     Group("Startup") {
@@ -1131,6 +1138,7 @@ private fun DeckSection(vm: MainViewModel) {
             onMethod = { vm.updateSettings(s.copy(screenOffMethod = it)) },
             onLock = { vm.updateSettings(s.copy(sleepAfterMin = it)) },
             keepMethod = s.offScheduleOn,
+            canLock = vm.access.canLock,
         )
     }
 }
@@ -1149,22 +1157,27 @@ private fun ScreenOffRows(
     onLock: (Int) -> Unit,
     /** Show how it turns off even when [offMin] is Off (a schedule still uses it). */
     keepMethod: Boolean = false,
+    /** Deck can lock the device. Without it, the screen only blanks, and the lock rows are grayed out. */
+    canLock: Boolean = true,
 ) {
     ChoiceRow("Screen off after", offOptions, offMin, description = offDescription, onSelect = onOff)
     if (offMin <= 0 && !keepMethod) return
     ChoiceRow(
         "Turn off by",
         listOf(ScreenOffMethod.BLANK to "Blank", ScreenOffMethod.LOCK to "Lock"),
-        method,
-        description = "Blank turns the screen black, and a tap wakes it. Lock locks the device.",
+        if (canLock) method else ScreenOffMethod.BLANK,
+        description = if (canLock) "Blank turns the screen black, and a tap wakes it. Lock locks the device."
+        else "Locking needs Accessibility, under Setup.",
+        enabled = canLock,
         onSelect = onMethod,
     )
-    if (method == ScreenOffMethod.BLANK) {
+    if (method == ScreenOffMethod.BLANK || !canLock) {
         ChoiceRow(
             "Lock after",
             lockOptions,
-            lockMin,
+            if (canLock) lockMin else 0,
             description = "Lock the device once the screen has been blank this long.",
+            enabled = canLock,
             onSelect = onLock,
         )
     }

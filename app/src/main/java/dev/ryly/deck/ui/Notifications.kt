@@ -194,11 +194,16 @@ fun NotificationsPanel(vm: MainViewModel, progress: Animatable<Float, AnimationV
                         if (dnd) Res.drawable.ic_do_not_disturb_on else Res.drawable.ic_do_not_disturb_off,
                         "Do not disturb", selected = dnd,
                         modifier = if (items.isEmpty()) Modifier.focusRequester(first) else Modifier,
-                    ) { scope.launch { vm.device.setDnd(!dnd) } }
+                    ) {
+                        // Without access, it opens Setup, where Deck can be allowed to.
+                        if (vm.access.canSetDnd) scope.launch { vm.device.setDnd(!dnd) }
+                        else { vm.notificationsOpen = false; vm.openSettings(dev.ryly.deck.SettingsSection.SETUP) }
+                    }
                     Pill(if (soundOn) Res.drawable.ic_volume_up else Res.drawable.ic_volume_off, "Sound", selected = soundOn, enabled = !dnd) {
                         vm.device.setSound(!soundOn)
                     }
-                    Pill(Res.drawable.ic_vibration, "Vibration", selected = vibrateOn, enabled = !dnd) {
+                    // Only a shell (root or Shizuku) can change it.
+                    if (vm.access.canSetVibration) Pill(Res.drawable.ic_vibration, "Vibration", selected = vibrateOn, enabled = !dnd) {
                         scope.launch { vm.device.setVibration(!vibrateOn) }
                     }
                     Spacer(Modifier.weight(1f))
@@ -206,8 +211,18 @@ fun NotificationsPanel(vm: MainViewModel, progress: Animatable<Float, AnimationV
                 }
                 Spacer(Modifier.height(12.dp))
                 if (items.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.fillMaxWidth().height(140.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Ico(Res.drawable.ic_g_notifications, Modifier.alpha(0.28f), size = 56.dp)
+                        if (!vm.access.notifications) Text(
+                            "Allow Notification access in Settings, under Setup",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
                     }
                 } else {
                     val cardFocus = remember { HashMap<String, FocusRequester>() }

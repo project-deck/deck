@@ -17,4 +17,4 @@ You are working on the user's live devices. The deck, the desktop session, OBS a
 
 - **Pairing:** never weaken certificate pinning or the token check. Desktop commands run shell code.
 - **Secrets** stay in the deck's secret store. Expand them only in what the user configured, never in what an endpoint sends. Don't put them in the layout, and never send their values to desktops (names only).
-- **Root** calls (`sys/Root.kt`) are best effort. Never crash or block when `su` is denied.
+- **Root and Shizuku** calls (`sys/Shell.kt`) are best effort. Never crash or block when `su` or Shizuku is denied or missing, and test the path with neither ([architecture](../code/architecture.md)).

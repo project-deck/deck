@@ -6,7 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
-import dev.ryly.deck.sys.Root
+import dev.ryly.deck.sys.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -65,11 +65,11 @@ object SwitcherRepository {
 
     /**
      * Loads running/loaded recent tasks, active foreground-service ("X apps are active") apps,
-     * per-package RSS/CPU usage, and cached-app PSS via one root shell call. Previews are loaded
+     * per-package RSS/CPU usage, and cached-app PSS via one shell call (root or Shizuku). Previews are loaded
      * afterwards with [loadPreview] so the list can appear immediately.
      */
     suspend fun load(context: Context): SwitcherSnapshot = withContext(Dispatchers.IO) {
-        val raw = Root.output(
+        val raw = Shell.output(
             "dumpsys activity recents; echo __FGS_SPLIT__; dumpsys activity services; echo __PS_SPLIT__; ps -A -o PID,RSS,PCPU,NAME; echo __CACHED_SPLIT__; " +
                 "files=\"\"; for p in /proc/[0-9]*; do read a < \"\$p/oom_score_adj\" 2>/dev/null || continue; [ \"\$a\" -ge 900 ] && files=\"\$files \$p/smaps_rollup\"; done; " +
                 "[ -n \"\$files\" ] && awk 'FNR==1{f=FILENAME; sub(/^\\/proc\\//,\"\",f); sub(/\\/.*/,\"\",f)} /^Pss:/{print f, \$2; nextfile}' \$files 2>/dev/null; true",
@@ -136,8 +136,8 @@ object SwitcherRepository {
 
     /** Loads the saved Android task snapshot for [taskId], preferring the smaller reduced copy. */
     suspend fun loadPreview(taskId: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val bytes = Root.readBytes("/data/system_ce/0/snapshots/${taskId}_reduced.jpg")
-            ?: Root.readBytes("/data/system_ce/0/snapshots/$taskId.jpg")
+        val bytes = Shell.readRootFile("/data/system_ce/0/snapshots/${taskId}_reduced.jpg")
+            ?: Shell.readRootFile("/data/system_ce/0/snapshots/$taskId.jpg")
             ?: return@withContext null
         runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
     }
@@ -149,7 +149,7 @@ object SwitcherRepository {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             if (runCatching { context.startActivity(launch) }.isSuccess) return
         }
-        app.component?.let { Root.startComponent(it) }
+        app.component?.let { Shell.startComponent(it) }
     }
 
     private data class RawRecent(val taskId: Int, val pkg: String, val component: String?)

@@ -23,7 +23,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.ryly.deck.data.ScreenOffMethod
 import dev.ryly.deck.sys.DeviceState
-import dev.ryly.deck.sys.Root
+import dev.ryly.deck.sys.Access
+import dev.ryly.deck.sys.SystemActions
 import dev.ryly.deck.ui.App
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -99,7 +100,7 @@ class MainActivity : ComponentActivity() {
             if (!vm.settings.wakeOnDock) return
             val pm = getSystemService(android.os.PowerManager::class.java)
             if (pm?.isInteractive == true) return
-            lifecycleScope.launch { dev.ryly.deck.sys.Root.run("input keyevent KEYCODE_WAKEUP") }
+            lifecycleScope.launch { dev.ryly.deck.sys.SystemActions.wake(this@MainActivity) }
         }
     }
 
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
+        dev.ryly.deck.sys.Access.refresh(this)
         lastInput = SystemClock.uptimeMillis()
         vm.idle = Idle.AWAKE
         vm.refreshApps()
@@ -204,21 +206,23 @@ class MainActivity : ComponentActivity() {
             val now = SystemClock.uptimeMillis()
             if (vm.idle == Idle.OFF) {
                 if (blankSince == 0L) blankSince = now
-                if (method == ScreenOffMethod.BLANK && sleepMin > 0 && now - blankSince >= sleepMin * 60_000L) {
+                // Lock after: only when Deck can lock; otherwise the screen stays blank.
+                if (method == ScreenOffMethod.BLANK && sleepMin > 0 && now - blankSince >= sleepMin * 60_000L && Access.now.canLock) {
                     blankSince = 0L
                     lastInput = now
                     vm.idle = Idle.AWAKE
-                    Root.sleep()
+                    SystemActions.lock()
                 }
                 continue
             }
             blankSince = 0L
             val idleMs = now - lastInput
             if (offMin > 0 && idleMs >= offMin * 60_000L) {
-                if (method == ScreenOffMethod.LOCK) {
+                // Lock falls back to Blank when Deck can't lock.
+                if (method == ScreenOffMethod.LOCK && Access.now.canLock) {
                     lastInput = now
                     vm.idle = Idle.AWAKE
-                    Root.sleep()
+                    SystemActions.lock()
                 } else {
                     vm.idle = Idle.OFF
                     blankSince = now
@@ -351,7 +355,7 @@ class MainActivity : ComponentActivity() {
                     if (down) { vm.onGamepadKey(); vm.galleryDeleteTick++ }
                     return true
                 }
-                if (vm.onPlainHome) {
+                if (vm.onPlainHome && vm.access.hasSwitcher) {
                     if (down) {
                         vm.onGamepadKey()
                         vm.openSwitcher()

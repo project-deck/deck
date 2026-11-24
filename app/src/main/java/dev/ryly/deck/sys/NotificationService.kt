@@ -32,8 +32,8 @@ data class Notif(
 )
 
 /**
- * Mirrors the system's notifications into [items]. Access is granted through root
- * (`cmd notification allow_listener`, see [Root.ensurePermissions]); without it the list stays empty.
+ * Mirrors the system's notifications into [items]. The user grants Notification access in Setup,
+ * or a shell grants it (see [Shell.grantMissing]). Without it the list stays empty.
  */
 class NotificationService : NotificationListenerService() {
     override fun onListenerConnected() { instance = this; refresh() }

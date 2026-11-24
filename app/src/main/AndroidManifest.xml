@@ -2,9 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Granted through root (appops) on first start; see sys/Root.kt -->
+    <!--
+      Deck works with none of the special access below. Each one is granted by the user in
+      Settings > Setup, or by root or Shizuku on first start (sys/Shell.kt grantMissing),
+      and turns more features on (sys/Access.kt).
+    -->
+    <!-- Usage access: Recents order and play time. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Modify system settings: brightness. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
@@ -13,17 +19,26 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- Do not disturb toggle (Notification access includes it). -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Wake when docked, without root. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Optional: Android only shows the Wi-Fi name to apps with location access. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <!-- Runtime permission; granted through root on first start. -->
+    <!-- Bluetooth devices: runtime permission. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- Gallery: screenshots and saved images. Runtime permission; granted through root on first start. -->
+    <!-- Gallery: screenshots and saved images. Runtime permission. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <!-- Gallery: delete photos without Android asking a second time. Granted through root (appops). -->
+    <!-- Media management: Gallery deletes photos without Android asking a second time. -->
     <uses-permission android:name="android.permission.MANAGE_MEDIA"
         tools:ignore="ProtectedPermissions" />
 
     <queries>
+        <!-- Setup: whether Shizuku is installed. -->
+        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -73,7 +88,7 @@
                 <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
             </intent-filter>
         </activity>
-        <!-- Access is granted through root (cmd notification allow_listener); see sys/Root.kt -->
+        <!-- Notification access: Notifications panel, Media widget info, Do not disturb. -->
         <service
             android:name=".sys.NotificationService"
             android:exported="true"
@@ -82,6 +97,27 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+        <!-- Shizuku hands Deck its binder through this provider (sys/ShizukuShell.kt). -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <!-- Optional: lock screen, power menu, Quick Settings and recents without root. -->
+        <service
+            android:name=".sys.DeckAccessibility"
+            android:exported="false"
+            android:label="@string/accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility" />
         </service>
     </application>
 </manifest>

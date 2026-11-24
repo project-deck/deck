@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_label">Deck</string>
+    <string name="accessibility_description">Lets Deck lock the screen, open the power menu, Quick Settings and recent apps. Deck never reads what\'s on the screen.</string>
+</resources>

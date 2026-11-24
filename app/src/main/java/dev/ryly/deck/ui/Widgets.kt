@@ -22,7 +22,8 @@ import dev.ryly.deck.protocol.Actions
 import dev.ryly.deck.protocol.Event
 import dev.ryly.deck.protocol.StateKeys
 import dev.ryly.deck.sys.DeckSounds
-import dev.ryly.deck.sys.Root
+import dev.ryly.deck.sys.Access
+import dev.ryly.deck.sys.SystemActions
 import dev.ryly.deck.ui.common.MediaKey
 import dev.ryly.deck.ui.common.WidgetAction
 import dev.ryly.deck.ui.common.WidgetEnv
@@ -227,13 +228,15 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
     private fun press(w: Widget) {
         when (w.type) {
             WidgetType.SCREEN_OFF ->
-                if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK) scope.launch { Root.sleep() } else vm.idle = Idle.OFF
+                if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK && Access.now.canLock) scope.launch { SystemActions.lock() }
+                else vm.idle = Idle.OFF
             WidgetType.LAUNCHER -> vm.goHome()
             WidgetType.POWER -> scope.launch {
                 when (w.opt("action")) {
-                    "restart" -> Root.reboot()
-                    "sleep" -> Root.sleep()
-                    else -> Root.shutdown()
+                    "sleep" -> if (!SystemActions.lock()) vm.idle = Idle.OFF
+                    // Nothing can restart or power off this device yet: Setup says what would.
+                    "restart" -> if (!SystemActions.reboot()) vm.openSettings(dev.ryly.deck.SettingsSection.SETUP)
+                    else -> if (!SystemActions.shutdown()) vm.openSettings(dev.ryly.deck.SettingsSection.SETUP)
                 }
             }
             WidgetType.APP -> app(w)?.let { vm.apps.launch(it.component) } ?: editWidget(w)

@@ -54,6 +54,7 @@ data class EnvInfo(val deck: List<EnvLine>, val device: List<EnvLine>, val extra
                     EnvLine("Fingerprint", Build.FINGERPRINT),
                     EnvLine("UI scale", "${(uiScale * 100).roundToInt()}%"),
                     EnvLine("Default home app", when (isHome) { true -> "yes"; false -> "no"; null -> "?" }),
+                    EnvLine("Access", Access.now.summary()),
                 ),
             )
         }

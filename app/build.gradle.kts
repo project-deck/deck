@@ -21,7 +21,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Personal device build: sign with the local debug key.
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -73,4 +73,8 @@ dependencies {
     // Shared with desktop/: model, protocol, theme and widget drawing (shared/).
     implementation(project(":shared:ui"))
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+
+    // Shizuku: adb-level shell without root (sys/ShizukuShell.kt). Optional at runtime.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

@@ -113,7 +113,8 @@ class DeviceState(private val context: Context) {
         override fun onChange(selfChange: Boolean) { _vibration.value = readVibration() }
     }
 
-    private val netCallback = object : ConnectivityManager.NetworkCallback() {
+    // FLAG_INCLUDE_LOCATION_INFO: with location access, Android leaves the Wi-Fi name in.
+    private val netCallback = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
             _net.value = when {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Net(NetType.ETHERNET, 4)
@@ -251,7 +252,7 @@ class DeviceState(private val context: Context) {
     private fun refreshBt() {
         val adapter = bt ?: return
         if (!adapter.isEnabled) { aclDevices.clear(); _btConnected.value = false; _btCount.value = 0; return }
-        // Profiles: HEADSET=1, A2DP=2, HID_HOST=4, LE_AUDIO=22. Needs BLUETOOTH_CONNECT (granted via root).
+        // Profiles: HEADSET=1, A2DP=2, HID_HOST=4, LE_AUDIO=22. Needs BLUETOOTH_CONNECT.
         val profile = runCatching {
             listOf(1, 2, 4, 22).any { adapter.getProfileConnectionState(it) == BluetoothAdapter.STATE_CONNECTED }
         }.getOrDefault(false)
@@ -334,10 +335,34 @@ class DeviceState(private val context: Context) {
         runCatching { ctrl.transportControls.seekTo(target) }
     }
 
-    // Radio toggles go through root; the state flows update from the system broadcasts.
-    suspend fun setWifi(on: Boolean) { _wifiOn.value = on; Root.run("svc wifi ${if (on) "enable" else "disable"}") }
-    suspend fun setBluetooth(on: Boolean) { _btOn.value = on; Root.run("svc bluetooth ${if (on) "enable" else "disable"}") }
-    suspend fun setDnd(on: Boolean) { _dnd.value = on; Root.run("cmd notification set_dnd ${if (on) "on" else "off"}") }
+    /*
+     * Radio toggles need a shell (root or Shizuku): Android stopped letting apps turn Wi-Fi and
+     * Bluetooth on and off. Without one, they open Android's own controls instead. The state
+     * flows update from the system broadcasts.
+     */
+    suspend fun setWifi(on: Boolean) {
+        if (Access.now.canToggleRadios) { _wifiOn.value = on; Shell.run("svc wifi ${if (on) "enable" else "disable"}") }
+        else open(Intent(Settings.Panel.ACTION_WIFI))
+    }
+
+    suspend fun setBluetooth(on: Boolean) {
+        if (Access.now.canToggleRadios) { _btOn.value = on; Shell.run("svc bluetooth ${if (on) "enable" else "disable"}") }
+        else if (on && Access.now.bluetooth) open(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        else open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    }
+
+    /** Do not disturb: Android's API when Deck has DND access (Notification access includes it), else a shell. */
+    suspend fun setDnd(on: Boolean) {
+        _dnd.value = on
+        val ok = Access.dndAccess(context) && runCatching {
+            notif.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
+        }.isSuccess
+        if (!ok && !Shell.run("cmd notification set_dnd ${if (on) "on" else "off"}")) _dnd.value = readDnd()
+    }
+
+    private fun open(intent: Intent) {
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
 
     private fun readVibration() = VIBRATION_KEYS.any { Settings.System.getInt(context.contentResolver, it, -1) != 0 }
 
@@ -353,15 +378,17 @@ class DeviceState(private val context: Context) {
 
     /** Ring and notification vibration: off = intensity 0, on = back to the system default. */
     suspend fun setVibration(on: Boolean) {
+        if (!Access.now.canSetVibration) return
         _vibration.value = on
-        Root.run(VIBRATION_KEYS.joinToString("; ") { if (on) "settings delete system $it" else "settings put system $it 0" })
+        Shell.run(VIBRATION_KEYS.joinToString("; ") { if (on) "settings delete system $it" else "settings put system $it 0" })
     }
 
     private fun cleanSsid(s: String?) = s?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
 
-    /** SSID through root when the public API hides it (needs location access otherwise). */
+    /** SSID through a shell when the public API hides it (it needs location access otherwise). */
     private fun fetchSsid() = io.launch {
-        val out = Root.output("dumpsys wifi | grep -m1 'mWifiInfo SSID'") ?: return@launch
+        if (!Access.now.shell) return@launch
+        val out = Shell.output("dumpsys wifi | grep -m1 'mWifiInfo SSID'") ?: return@launch
         val ssid = Regex("SSID: \"?([^\",]+)\"?,").find(out)?.groupValues?.get(1)?.let(::cleanSsid) ?: return@launch
         val n = _net.value
         if (n.type == NetType.WIFI) _net.value = n.copy(ssid = ssid)
