@@ -51,6 +51,8 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -392,7 +394,9 @@ private fun PhotoTile(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(14.dp)
-    val load by produceState<Load>(Load.Loading, p.id) {
+    // A thumbnail loaded before shows on the first frame; a new one fades in (LoadedImage).
+    val load by produceState(vm.photos.cachedThumbnail(p)?.let { Load.Done(it) } ?: Load.Loading, p.id) {
+        if (value is Load.Done) return@produceState
         val b = vm.photos.thumbnail(p, px)
         value = when {
             b != null -> Load.Done(b)
@@ -460,6 +464,8 @@ private fun PhotoViewer(
                 value = vm.photos.full(p, maxPx)?.let { Load.Done(it) } ?: Load.Failed
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // The grid's thumbnail stands in until the full image fades in over it.
+                if (load !is Load.Failed) vm.photos.cachedThumbnail(p)?.let { LoadedImage(Load.Done(it), ContentScale.Fit) }
                 LoadedImage(load, ContentScale.Fit)
             }
         }
@@ -472,11 +478,22 @@ private sealed interface Load {
     data object Failed : Load
 }
 
-/** The image once loaded, or an error icon if it couldn't be. */
+/**
+ * The image once loaded, or an error icon if it couldn't be. One that was ready on the first
+ * frame shows at once; one that arrives later fades in.
+ */
 @Composable
-private fun LoadedImage(load: Load, scale: ContentScale) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun LoadedImage(load: Load, scale: ContentScale) {
+    val shown = remember { Animatable(if (load is Load.Loading) 0f else 1f) }
+    val spec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    LaunchedEffect(load is Load.Loading) { if (load !is Load.Loading) shown.animateTo(1f, spec) }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }, contentAlignment = Alignment.Center) { LoadedContent(load, scale) }
+}
+
+@Composable
+private fun LoadedContent(load: Load, scale: ContentScale) {
     when (load) {
-        is Load.Done -> Image(load.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = scale)
+        is Load.Done -> Image(remember(load.bitmap) { load.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = scale)
         Load.Failed -> Ico(Res.drawable.ic_g_warning, Modifier.alpha(0.4f), size = 40.dp)
         Load.Loading -> {}
     }

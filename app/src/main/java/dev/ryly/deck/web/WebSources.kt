@@ -69,6 +69,8 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
     private class Runner(val key: List<String?>, val job: Job, val kick: Channel<Boolean>)
 
     private val runners = mutableMapOf<Long, Runner>()
+    /** The stored image each picture shows, so waking the deck doesn't decode it again. */
+    private val shownFile = mutableMapOf<Long, String>()
     /** The last JSON from each endpoint, so pushed patches merge into it. */
     private val raw = mutableMapOf<Long, JsonObject>()
     private var widgets: Map<Long, Widget> = emptyMap()
@@ -105,7 +107,16 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
     }
 
     private fun forget(id: Long) {
-        views.remove(id); offline.remove(id); failed.remove(id); pictures.remove(id); thumbs.remove(id); raw.remove(id)
+        views.remove(id); offline.remove(id); failed.remove(id); pictures.remove(id); thumbs.remove(id); raw.remove(id); shownFile.remove(id)
+    }
+
+    /**
+     * Frees the pictures' images while Deck is in the background; they load again (and fade in)
+     * when it's back. The desktop previews ([thumbs]) are small and stay.
+     */
+    fun releasePictures() {
+        pictures.clear()
+        shownFile.clear()
     }
 
     private fun stop(id: Long) {
@@ -378,16 +389,18 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
             var next: Long? = null
             try {
                 when {
-                    src.startsWith("file:") -> {
+                    src.startsWith("file:") -> if (shownFile[id] != src || id !in pictures) {
                         val f = images.file(src) ?: throw IOException("Missing image")
                         show(id, withContext(Dispatchers.IO) { f.readBytes() })
+                        shownFile[id] = src
                     }
                     isHttp(src) -> {
+                        shownFile.remove(id)
                         val url = stateUrl(w, src)!!
                         next = loadPicture(w, url)
                         backoff = MIN_BACKOFF
                     }
-                    else -> { pictures.remove(id); thumbs.remove(id) }
+                    else -> { pictures.remove(id); thumbs.remove(id); shownFile.remove(id) }
                 }
                 offline.remove(id)
             } catch (e: Exception) {

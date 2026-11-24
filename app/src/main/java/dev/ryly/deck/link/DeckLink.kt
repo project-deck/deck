@@ -118,9 +118,28 @@ class DeckLink(
 
     fun start() {
         pcs.forEach(::connectLoop)
+    }
+
+    private var probeJob: Job? = null
+
+    /**
+     * Looks for desktops (mDNS, and USB) only while Deck is on screen. In the background, paired
+     * desktops stay connected and reconnect to their last address; coming back looks again at once.
+     */
+    fun setForeground(on: Boolean) {
+        if (!on) {
+            stopDiscovery()
+            probeJob?.cancel()
+            probeJob = null
+            // Nothing reports a desktop leaving while discovery is off.
+            found.removeAll { !it.usb }
+            return
+        }
         startDiscovery()
+        if (probeJob?.isActive == true) return
         // Probe for a desktop reachable over USB (adb reverse), so it can be paired without Wi-Fi.
-        scope.launch {
+        probeJob = scope.launch {
+            pcs.filter { it.status == LinkStatus.OFFLINE }.forEach { it.kick.trySend(Unit) }
             while (isActive) {
                 val open = withContext(Dispatchers.IO) {
                     runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", DEFAULT_PORT), 300) }; true }.getOrDefault(false)
@@ -445,6 +464,7 @@ class DeckLink(
     private fun stopDiscovery() {
         discovering?.let { runCatching { nsd.stopServiceDiscovery(it) } }
         discovering = null
+        resolveQueue.clear()
     }
 
     /** API 33's NsdManager resolves one service at a time. */

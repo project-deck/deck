@@ -6,7 +6,11 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.os.PowerManager
+import androidx.compose.ui.platform.ComposeView
+import kotlinx.coroutines.Job
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
@@ -40,6 +44,10 @@ class MainActivity : ComponentActivity() {
     private var singleTouch = false
     private var primaryId = -1
     private var primaryLifted = false
+    private var unloadJob: Job? = null
+    /** The UI was let go of in the background ([unload]); onStart builds it again. */
+    private var unloaded = false
+    private val ui: ComposeView? get() = findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) as? ComposeView
     private val durationScaleListener = ValueAnimator.DurationScaleChangeListener { scale ->
         if (scale != 1f) overrideAnimatorDurationScale()
     }
@@ -81,18 +89,21 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             vm.device.brightness.collect { if (vm.idle == Idle.DIM) applyWindow() }
         }
-        // Night brightness and screen-off hours: checked every half minute, and right away when
-        // their hours change, so a new From or Until shows at once.
+        // Night brightness and screen-off hours: checked every half minute while Deck is on
+        // screen, right away when it comes back, and when their hours change, so a new From or
+        // Until shows at once.
         lifecycleScope.launch {
-            snapshotFlow { vm.settings.let { listOf(it.nightFrom, it.nightUntil, it.offFrom, it.offUntil) } }
-                .collectLatest { (nightFrom, nightUntil, offFrom, offUntil) ->
-                    while (true) {
-                        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                        vm.night = dev.ryly.deck.data.inHours(hour, nightFrom, nightUntil)
-                        vm.offHours = dev.ryly.deck.data.inHours(hour, offFrom, offUntil)
-                        delay(30_000)
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                snapshotFlow { vm.settings.let { listOf(it.nightFrom, it.nightUntil, it.offFrom, it.offUntil) } }
+                    .collectLatest { (nightFrom, nightUntil, offFrom, offUntil) ->
+                        while (true) {
+                            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                            vm.night = dev.ryly.deck.data.inHours(hour, nightFrom, nightUntil)
+                            vm.offHours = dev.ryly.deck.data.inHours(hour, offFrom, offUntil)
+                            delay(30_000)
+                        }
                     }
-                }
+            }
         }
         // Wake on dock: USB power turns the screen on, even while the deck sleeps (the activity
         // isn't resumed then, so the dock watcher below doesn't run).
@@ -110,6 +121,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        unloadJob?.cancel()
+        if (unloaded) {
+            unloaded = false
+            ui?.setContent { App(vm) }
+        }
         vm.device.start()
         vm.foreground = true
     }
@@ -117,7 +133,38 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         vm.foreground = false
         vm.device.stop()
+        // Another app came to the front: let go of the UI after a while. Not when the screen
+        // just turned off, so Deck mode is back at once when it wakes.
+        if (getSystemService(PowerManager::class.java)?.isInteractive != false) {
+            unloadJob = lifecycleScope.launch { delay(UNLOAD_AFTER_MS); unload() }
+        }
         super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Android is short of memory while Deck is out of sight: let go now.
+        @Suppress("DEPRECATION")
+        if (level >= TRIM_MEMORY_BACKGROUND && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            unloadJob?.cancel()
+            unload()
+        }
+    }
+
+    /**
+     * While another app (a game) runs: drops Home or Deck mode's UI, when nothing open on it
+     * would be lost, and frees the icons and images it loaded. Everything comes back on return:
+     * the screen from the view model, and the images fade in as they load.
+     */
+    private fun unload() {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (!unloaded && vm.unloadable) {
+            ui?.disposeComposition()
+            unloaded = true
+        }
+        vm.releaseMemory()
+        // The bitmaps only go with a garbage collection; nothing's on screen, so ask for one now.
+        Runtime.getRuntime().gc()
     }
 
     override fun onDestroy() {
@@ -430,6 +477,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        /** How long Deck waits in the background before unloading, like Deck Keyboard. */
+        const val UNLOAD_AFTER_MS = 60_000L
+
         val FixedMotionDurationScale = object : MotionDurationScale {
             override val scaleFactor: Float = 1f
         }

@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui.common
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -285,19 +286,17 @@ fun pictureScale(w: Widget): ContentScale = when (w.opt("fit")) {
     else -> ContentScale.Crop
 }
 
-/** An image filling the widget; a faint placeholder until there is one. */
+/** An image filling the widget; a faint placeholder until there is one, and the image fades in over it. */
 @Composable
 internal fun PictureWidget(live: WidgetLive, w: Widget) {
-    val img: ImageBitmap? = live.image
     val c = MaterialTheme.colorScheme
-    Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).then(if (img == null) Modifier.background(c.surfaceContainerHigh) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
+    Crossfade(
+        live.image, Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)), MaterialTheme.motionScheme.fastEffectsSpec(), label = "picture",
+    ) { img: ImageBitmap? ->
         if (img != null) {
             Image(img, w.label.ifBlank { null }, Modifier.fillMaxSize(), contentScale = pictureScale(w))
         } else {
-            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 val side = min(maxWidth.value, maxHeight.value)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Ico(Res.drawable.ic_g_image, tint = c.onSurfaceVariant.copy(alpha = 0.5f), size = (side * 0.3f).dp)

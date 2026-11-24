@@ -283,7 +283,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             // Per component: the icon it was made from, so a renamed app or a new icon is sent again.
-            val icons = mutableMapOf<String, Pair<android.graphics.drawable.Drawable, AppLook>>()
+            val icons = mutableMapOf<String, Pair<dev.ryly.deck.data.IconRef, AppLook>>()
             combine(deviceFlow, ownFlow) { ds, own -> ds to own }
                 .collect { (ds, own) ->
                     val (deckBrightness, tapSounds, appsPair) = own
@@ -291,8 +291,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val looks = components.mapNotNull { comp ->
                         val cn = android.content.ComponentName.unflattenFromString(comp)
                         val app = apps.find { it.component == cn && !it.isShortcut } ?: return@mapNotNull null
-                        val cached = icons[comp]?.takeIf { it.first === app.icon && it.second.label == app.label }?.second
-                        comp to (cached ?: AppLook(app.label, withContext(Dispatchers.Default) { appIconPng(app.icon) })
+                        val cached = icons[comp]?.takeIf { it.first == app.icon && it.second.label == app.label }?.second
+                        comp to (cached ?: AppLook(app.label, app.icon.get()?.let { withContext(Dispatchers.Default) { appIconPng(it) } })
                             .also { icons[comp] = app.icon to it })
                     }.toMap()
                     val battery = ds[6] as Battery
@@ -345,6 +345,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         apps.launch(app)
         allApps = false
         panel = null
+    }
+
+    /**
+     * Deck mode or Home with nothing open on top: what the screen shows can be rebuilt from this
+     * view model alone, so MainActivity may unload it in the background (nothing typed or
+     * scrolled is lost).
+     */
+    val unloadable: Boolean
+        get() = !allApps && !galleryOpen && !switcherOpen && !notificationsOpen && !settingsOpen && panel == null &&
+            !hiddenAppsOpen && !editing && pending == null && carry == null && dev.ryly.deck.ui.openChoice == null
+
+    /**
+     * Frees what loads again when shown: decoded app icons, Gallery thumbnails, App switcher
+     * previews and pictures. Called while Deck is in the background.
+     */
+    fun releaseMemory() {
+        dev.ryly.deck.data.Icons.clear()
+        photos.clearCache()
+        if (!switcherOpen) switcherItems = switcherItems.map { it.copy(preview = null) }
+        web.releasePictures()
     }
 
     /** True when the plain Home screen is visible with no overlay or panel on top. */
@@ -408,7 +428,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         switcherJob = viewModelScope.launch {
             val snap = SwitcherRepository.load(ctx)
-            switcherItems = snap.apps
+            // Keep the previews already shown until fresh ones load, so the cards don't blink.
+            val shown = switcherItems.mapNotNull { a -> a.taskId?.let { id -> a.preview?.let { id to it } } }.toMap()
+            switcherItems = snap.apps.map { a -> a.taskId?.let(shown::get)?.let { a.copy(preview = it) } ?: a }
             switcherMemory = snap.memory
             if (open) switcherOpen = true
             for (app in snap.apps) {
@@ -834,6 +856,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { snapshotFlow { layout.widgets }.collect { web.sync(it) } }
         // Not while in the background or blanked: an OLED deck sits there all day.
         viewModelScope.launch { snapshotFlow { foreground && idle != Idle.OFF }.collect { web.setActive(it) } }
+        // Looking for desktops and Home Assistant on the network is only for while Deck is on screen.
+        viewModelScope.launch {
+            snapshotFlow { foreground }.collect {
+                link.setForeground(it)
+                web.ha.setDiscovery(it)
+            }
+        }
         // What desktops need to draw web widgets and pictures, and to offer plugins and secrets.
         viewModelScope.launch {
             snapshotFlow { DeckMsg.Web(web.views.toMap(), web.offline.filterValues { it }.keys) }.collect { link.retain("web", it) }

@@ -6,6 +6,11 @@ import dev.ryly.deck.ui.common.*
 
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import dev.ryly.deck.data.IconRef
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.drawBehind
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -50,6 +55,26 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.roundToInt
+
+/**
+ * An app icon that may not be decoded yet ([IconRef]): a faint tile stands in until it is, then
+ * the icon fades in. An icon that's decoded already draws at once.
+ */
+@Composable
+fun AppIcon(icon: IconRef, modifier: Modifier = Modifier, fill: Boolean = false) {
+    val loaded = remember(icon) { mutableStateOf(icon.peek()) }
+    val shown = remember(icon) { Animatable(if (loaded.value != null) 1f else 0f) }
+    val spec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    LaunchedEffect(icon) {
+        if (loaded.value != null) return@LaunchedEffect
+        loaded.value = icon.get() ?: return@LaunchedEffect
+        shown.animateTo(1f, spec)
+    }
+    val placeholder = MaterialTheme.colorScheme.surfaceContainerHigh
+    Box(modifier.drawBehind { (1f - shown.value).let { if (it > 0f) drawRect(placeholder, alpha = it) } }) {
+        loaded.value?.let { AppIcon(it, Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }, fill) }
+    }
+}
 
 /**
  * Draws an app icon. Adaptive icons are drawn full-bleed (both layers, no system

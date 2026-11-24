@@ -325,7 +325,7 @@ private fun TabGroup(selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-private data class GridLabelAnchor(val key: String, val label: String, val cx: Float, val topY: Float, val icon: android.graphics.drawable.Drawable? = null)
+private data class GridLabelAnchor(val key: String, val label: String, val cx: Float, val topY: Float, val icon: dev.ryly.deck.data.IconRef? = null)
 
 /**
  * Shared 6-column app grid with uniform X/Y spacing, a floating label pill above the focused/selected

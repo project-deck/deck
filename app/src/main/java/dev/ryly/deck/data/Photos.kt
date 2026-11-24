@@ -64,6 +64,12 @@ class PhotoRepository(private val context: Context) {
         out.sortedByDescending { it.taken }
     }
 
+    /** [p]'s thumbnail if it's loaded already. */
+    fun cachedThumbnail(p: Photo): Bitmap? = thumbs.get(p.id)
+
+    /** Frees the thumbnails; Gallery loads them again when it shows them. */
+    fun clearCache() = thumbs.evictAll()
+
     suspend fun thumbnail(p: Photo, px: Int): Bitmap? {
         thumbs.get(p.id)?.let { return it }
         return withContext(Dispatchers.IO) {

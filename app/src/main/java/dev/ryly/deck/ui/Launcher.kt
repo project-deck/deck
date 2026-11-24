@@ -2,7 +2,7 @@ package dev.ryly.deck.ui
 
 import androidx.compose.foundation.layout.wrapContentHeight
 
-import android.graphics.drawable.Drawable
+import dev.ryly.deck.data.IconRef
 import dev.ryly.deck.res.*
 import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
@@ -117,7 +117,7 @@ fun LauncherScreen(vm: MainViewModel) {
     val context = LocalContext.current
     val recents = vm.recents
     val listState = rememberLazyListState()
-    var focusedLabel by remember { mutableStateOf<Pair<String, Drawable?>?>(null) }
+    var focusedLabel by remember { mutableStateOf<Pair<String, IconRef?>?>(null) }
     var focusedKey by remember { mutableStateOf<String?>(null) }
     var labelX by remember { mutableFloatStateOf(0f) }
     var buttonLabel by remember { mutableStateOf<String?>(null) }
@@ -278,7 +278,7 @@ private fun CenteredAt(
     color: Color,
     maxWidth: Dp,
     small: Boolean = false,
-    icon: Drawable? = null,
+    icon: IconRef? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -295,7 +295,7 @@ private fun CenteredAt(
 
 /** A tile's name: the host app's icon (for shortcuts) and the name. Shared by the focused name and all names. */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.TileLabelContent(text: String, color: Color, small: Boolean, icon: Drawable?) {
+private fun androidx.compose.foundation.layout.RowScope.TileLabelContent(text: String, color: Color, small: Boolean, icon: IconRef?) {
     if (icon != null) Box(Modifier.size(if (small) 18.dp else 28.dp).clip(RoundedCornerShape(8.dp))) { AppIcon(icon, Modifier.fillMaxSize()) }
     Text(
         text,
@@ -656,7 +656,7 @@ private fun TileName(
     name: String?,
     width: Dp,
     focused: Boolean,
-    icon: Drawable? = null,
+    icon: IconRef? = null,
     modifier: Modifier = Modifier,
     tile: @Composable () -> Unit,
 ) {

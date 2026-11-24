@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
-import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
 import android.os.UserHandle
@@ -19,7 +18,8 @@ import kotlinx.coroutines.withContext
 data class AppEntry(
     val component: ComponentName,
     val label: String,
-    val icon: Drawable,
+    /** Decoded only when something draws it (see [Icons]). */
+    val icon: IconRef,
     val lastUsed: Long,
     val usageMs: Long,
     val installed: Long,
@@ -29,7 +29,7 @@ data class AppEntry(
     /** Set for a pinned shortcut (e.g. a game added from a frontend); [component] is then its target activity. */
     val shortcutId: String? = null,
     /** For a shortcut: the icon of the app that pinned it (e.g. the frontend). */
-    val hostIcon: Drawable? = null,
+    val hostIcon: IconRef? = null,
     val hostLabel: String? = null,
     /** Name and icon before user overrides (see [AppCustom]). */
     val originalLabel: String = label,
@@ -49,8 +49,6 @@ class AppRepository(private val context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val usage = context.getSystemService(UsageStatsManager::class.java)
     private val prefs = context.getSharedPreferences("launches", Context.MODE_PRIVATE)
-    // Filled by load() on the IO dispatcher and cleared by package callbacks on the main thread.
-    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
     val custom = AppCustom(context)
 
     suspend fun load(): List<AppEntry> = withContext(Dispatchers.IO) {
@@ -72,7 +70,7 @@ class AppRepository(private val context: Context) {
                 AppEntry(
                     component = cn,
                     label = label,
-                    icon = iconCache.getOrPut(key) { info.getIcon(density * 2) },
+                    icon = Icons.ref(key, cn.packageName) { info.getIcon(density * 2) },
                     lastUsed = maxOf(s?.first ?: 0L, prefs.getLong(key, 0L), installed),
                     usageMs = s?.second ?: 0L,
                     installed = installed,
@@ -114,10 +112,10 @@ class AppRepository(private val context: Context) {
             val label = (sc.shortLabel ?: sc.longLabel)?.toString() ?: return@mapNotNull null
             val ai = runCatching { context.packageManager.getApplicationInfo(sc.`package`, 0) }.getOrNull()
             val key = cn.flattenToShortString() + "#" + sc.id
-            val icon = iconCache[key] ?: runCatching { launcherApps.getShortcutIconDrawable(sc, density * 2) }.getOrNull()
-                ?.also { iconCache[key] = it }
-                ?: runCatching { context.packageManager.getApplicationIcon(sc.`package`) }.getOrNull()
-                ?: return@mapNotNull null
+            val icon = Icons.ref(key, sc.`package`) {
+                runCatching { launcherApps.getShortcutIconDrawable(sc, density * 2) }.getOrNull()
+                    ?: context.packageManager.getApplicationIcon(sc.`package`)
+            }
             AppEntry(
                 component = cn,
                 label = label,
@@ -134,10 +132,9 @@ class AppRepository(private val context: Context) {
         }
     }
 
-    private fun hostIcon(pkg: String, density: Int): Drawable? = iconCache.getOrPut("$pkg/#host") {
+    private fun hostIcon(pkg: String, density: Int): IconRef = Icons.ref("$pkg/#host", pkg) {
         runCatching { launcherApps.getActivityList(pkg, Process.myUserHandle()).firstOrNull()?.getIcon(density) }.getOrNull()
-            ?: runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
-            ?: return null
+            ?: context.packageManager.getApplicationIcon(pkg)
     }
 
     /** Unpins a shortcut (the "Remove" option); other shortcuts pinned by the same app stay. */
@@ -151,9 +148,7 @@ class AppRepository(private val context: Context) {
         }
     }
 
-    fun invalidate(pkg: String) {
-        iconCache.keys.removeAll { it.startsWith("$pkg/") }
-    }
+    fun invalidate(pkg: String) = Icons.invalidate(pkg)
 
     /** package -> (last visible, total foreground ms) */
     private fun usageByPackage(): Map<String, Pair<Long, Long>> {

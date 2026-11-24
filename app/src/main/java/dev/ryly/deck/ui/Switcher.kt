@@ -584,17 +584,23 @@ private fun SwitcherCard(
                     .clickable(interactionSource = interaction, indication = ripple(), enabled = !closing, onClick = onSwitch),
                 contentAlignment = Alignment.Center,
             ) {
-                val bmp = app.preview
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Box(Modifier.size(72.dp).clip(RoundedCornerShape(18.dp))) {
-                        AppIcon(app.icon, Modifier.fillMaxSize())
+                // The icon stands in until the preview loads, then the preview fades in over it.
+                androidx.compose.animation.Crossfade(
+                    app.preview, Modifier.fillMaxSize(), MaterialTheme.motionScheme.fastEffectsSpec(), label = "preview",
+                ) { bmp ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = remember(bmp) { bmp.asImageBitmap() },
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(Modifier.size(72.dp).clip(RoundedCornerShape(18.dp))) {
+                                AppIcon(app.icon, Modifier.fillMaxSize())
+                            }
+                        }
                     }
                 }
             }

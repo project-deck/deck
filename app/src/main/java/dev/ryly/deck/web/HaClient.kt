@@ -89,11 +89,13 @@ class HaClient(
     private var allWidgets: Map<Long, Widget> = emptyMap()
     private val discovery = Discovery(context)
 
-    /** Starts connecting all configured instances and listening for HA on mDNS. Call once, after construction. */
+    /** Starts connecting all configured instances. Call once, after construction. */
     fun start() {
         entries.forEach { it.start() }
-        discovery.start()
     }
+
+    /** Listens for Home Assistant on mDNS, for setup. Only while Deck is on screen. */
+    fun setDiscovery(on: Boolean) = if (on) discovery.start() else discovery.stop()
 
     private fun hasCredentials(id: String) =
         secrets.get(haRefreshSecret(id)) != null || secrets.get(haTokenSecret(id)) != null
@@ -765,6 +767,17 @@ class HaClient(
             }
             listener = l
             runCatching { nsd.discoverServices("_home-assistant._tcp", NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { listener = null }
+        }
+
+        fun stop() {
+            val l = listener ?: return
+            listener = null
+            runCatching { nsd.stopServiceDiscovery(l) }
+            queue.clear()
+            // Nothing reports a server leaving while discovery is off; it's found again on start.
+            if (byService.isEmpty()) return
+            byService.clear()
+            publish()
         }
 
         private fun publish() {
