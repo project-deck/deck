@@ -20,7 +20,8 @@ import kotlinx.serialization.json.contentOrNull
 // Pictures use src (a URL, or "file:<name>" for an image stored on the deck), fit and poll.
 //
 // Templates: {value} {fraction} {on} anywhere; {<option>} for plugin options; {secret:<name>} only
-// in what the user configured (never in actions an endpoint sends, so it can't ask for secrets).
+// in what the user configured (never in actions an endpoint sends, so it can't ask for secrets; a
+// plugin manifest's are dropped when the widget is added, see pluginOpts).
 
 /** An HTTP request a widget makes. [trusted]: configured by the user, so secrets may be expanded. */
 data class HttpAction(

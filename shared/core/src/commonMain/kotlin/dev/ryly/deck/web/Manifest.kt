@@ -63,21 +63,30 @@ fun viewType(view: String): WidgetType? = when (view.lowercase()) {
     else -> null
 }
 
-/** The opts a new widget from [w] (of the plugin at [manifestUrl]) starts with. */
+/**
+ * The opts a new widget from [w] (of the plugin at [manifestUrl]) starts with. A manifest can't
+ * name a secret: `{secret:…}` templates and `secret:` defaults are dropped, so a plugin only gets
+ * the secrets the user picks for its options of type secret.
+ */
 fun pluginOpts(manifestUrl: String, w: PluginWidget): Map<String, String> = buildMap {
-    val url = w.url?.let { resolveUrl(manifestUrl, it) }
+    val url = w.url?.let { resolveUrl(manifestUrl, noSecrets(it)) }
     if (viewType(w.view) == WidgetType.PICTURE) url?.let { put("src", it) } else url?.let { put("url", it) }
     put("plugin", manifestUrl)
     put("pw", w.id)
     w.poll?.let { put("poll", it) }
-    if (w.headers.isNotEmpty()) put("headers", w.headers.entries.joinToString("\n") { "${it.key}: ${it.value}" })
+    if (w.headers.isNotEmpty()) put("headers", w.headers.entries.joinToString("\n") { noSecrets("${it.key}: ${it.value}") })
     // The manifest icon is a default under the endpoint's, not the user's own choice (opts["glyph"]).
     w.icon?.let { put("defIcon", it) }
-    for (o in w.options) o.default?.let { put("o.${o.key}", it) }
+    for (o in w.options) o.default?.takeUnless { it.startsWith("secret:") }?.let { put("o.${o.key}", noSecrets(it)) }
     parseAction(w.onPress, manifestUrl)?.let { a ->
-        put("pressUrl", a.url); put("pressMethod", a.method); a.body?.let { put("pressBody", it) }
+        put("pressUrl", noSecrets(a.url)); put("pressMethod", a.method); a.body?.let { put("pressBody", noSecrets(it)) }
     }
     parseAction(w.onValue, manifestUrl)?.let { a ->
-        put("valueUrl", a.url); put("valueMethod", a.method); a.body?.let { put("valueBody", it) }
+        put("valueUrl", noSecrets(a.url)); put("valueMethod", a.method); a.body?.let { put("valueBody", noSecrets(it)) }
     }
 }
+
+private val SECRET_TEMPLATE = Regex("""\{secret:[^}]*\}""")
+
+/** [s] without its `{secret:…}` templates. */
+private fun noSecrets(s: String): String = s.replace(SECRET_TEMPLATE, "")
