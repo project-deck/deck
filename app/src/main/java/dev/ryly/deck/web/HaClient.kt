@@ -388,7 +388,12 @@ class HaClient(
             r.onFailure { flash(id, it) }
             sending -= id
             val next = queued.remove(id)
-            if (next != null && id in allWidgets) sendLevel(id, next) else if (inst != null) settle(inst, id, r.isFailure)
+            when {
+                next != null && id in allWidgets -> sendLevel(id, next)
+                inst != null -> settle(inst, id, r.isFailure)
+                // Nothing was sent (its server is gone): don't hold the value forever.
+                else -> holds.remove(id)
+            }
         }
     }
 
@@ -531,10 +536,16 @@ class HaClient(
                     continue
                 }
                 val wsUrl = base.replaceFirst(Regex("^http", RegexOption.IGNORE_CASE), "ws") + "/api/websocket"
+                // An address OkHttp can't use (an old saved one, say) won't get better by retrying.
+                val request = try {
+                    Request.Builder().url(wsUrl).build()
+                } catch (e: IllegalArgumentException) {
+                    state = "error"; error = describe(e, base); publishStatus(); return
+                }
                 val inbox = Channel<String?>(Channel.UNLIMITED)
                 var failure: Throwable? = null
                 val ws = streaming.newWebSocket(
-                    Request.Builder().url(wsUrl).build(),
+                    request,
                     object : WebSocketListener() {
                         override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(text) }
                         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); inbox.trySend(null) }
@@ -773,7 +784,8 @@ class HaClient(
                         resolving = false
                         fun txt(k: String) = info.attributes[k]?.let { String(it) }?.trim()?.takeIf { it.isNotEmpty() && isHttp(it) }?.trimEnd('/')
                         val name = info.attributes["location_name"]?.let { String(it) }?.takeIf { it.isNotBlank() } ?: info.serviceName
-                        val host = info.host?.hostAddress?.let { if (':' in it) "[$it]" else it }
+                        // IPv6 in brackets, without its zone ("%wlan0"), which isn't allowed in a URL.
+                        val host = info.host?.hostAddress?.let { if (':' in it) "[${it.substringBefore('%')}]" else it }
                         val urls = listOfNotNull(txt("internal_url") ?: txt("base_url") ?: host?.let { "http://$it:${info.port}" }, txt("external_url")).distinct()
                         if (listener != null) { byService[info.serviceName] = urls.map { HaFound(name, it) }; publish() }
                         resolveNext()
