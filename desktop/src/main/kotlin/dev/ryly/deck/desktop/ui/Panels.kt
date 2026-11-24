@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -298,9 +299,12 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
 @Composable
 internal fun LocalText(title: String?, key: Long, initial: String, max: Int, placeholder: String? = null, singleLine: Boolean = true, onChange: (String) -> Unit) {
     var text by remember(key) { mutableStateOf(initial) }
+    var focused by remember { mutableStateOf(false) }
+    // Undo, Redo or an edit on the deck: show the new text, unless the user is typing here.
+    LaunchedEffect(initial, focused) { if (!focused) text = initial }
     val field = @Composable {
         OutlinedTextField(
-            text, { text = it.take(max); onChange(text) }, Modifier.fillMaxWidth(), singleLine = singleLine,
+            text, { text = it.take(max); onChange(text) }, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, singleLine = singleLine,
             placeholder = placeholder?.let { { Text(it) } }, shape = RoundedCornerShape(20.dp),
         )
     }
