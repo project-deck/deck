@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -103,6 +104,7 @@ private const val SEPARATOR_KEY = "__bg_separator__"
 /**
  * [progress] (0 hidden, 1 open) is owned by App so the Home swipe-up can drive it 1:1.
  * Swiping down anywhere outside a card's own upward drag closes it 1:1; [onRelease] finishes the drag.
+ * Tapping the background or B closes it too. Closing the last app goes back Home.
  */
 @Composable
 fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVector1D>, onRelease: (velocity: Float) -> Unit) {
@@ -128,7 +130,6 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
 
     val cardFocuses = remember { HashMap<String, FocusRequester>() }
     val rowFocus = remember { FocusRequester() }
-    val backFocus = remember { FocusRequester() }
     val closeAllFocus = remember { FocusRequester() }
     val bottomFocus = remember { FocusRequester() }
 
@@ -139,12 +140,8 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         val visiblePkg = listState.layoutInfo.visibleItemsInfo
             .firstOrNull { it.key is String && it.key != SEPARATOR_KEY }
             ?.key as? String
-        val target = visiblePkg ?: ordered.firstOrNull()?.pkg
-        if (target != null) {
-            runCatching { cardFocuses[target]?.requestFocus() }
-        } else {
-            runCatching { backFocus.requestFocus() }
-        }
+        val target = visiblePkg ?: ordered.firstOrNull()?.pkg ?: return
+        runCatching { cardFocuses[target]?.requestFocus() }
     }
 
     // Recover gamepad focus reliably when opening with touch or switching back from touch to d-pad.
@@ -164,10 +161,12 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         if (armedPkg == app.pkg) armedPkg = null
         vm.switcherItems = vm.switcherItems.filterNot { it.pkg == app.pkg }
         scope.launch { SwitcherRepository.close(context, listOf(app)) }
-        if (inputMode != InputMode.Touch) {
+        // Nothing left to switch to (or focus): back to Home.
+        if (nextPkg == null) vm.switcherOpen = false
+        else if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)
-                if (nextPkg != null) focusVisibleCard(nextPkg) else runCatching { backFocus.requestFocus() }
+                focusVisibleCard(nextPkg)
             }
         }
     }
@@ -179,11 +178,11 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         val remaining = if (closeAllBg) emptyList() else items.filter { it.isBackground }
         vm.switcherItems = remaining
         scope.launch { SwitcherRepository.close(context, toClose) }
-        if (inputMode != InputMode.Touch) {
+        if (remaining.isEmpty()) vm.switcherOpen = false
+        else if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)
-                if (remaining.isNotEmpty()) focusVisibleCard(remaining.first().pkg)
-                else runCatching { backFocus.requestFocus() }
+                focusVisibleCard(remaining.first().pkg)
             }
         }
     }
@@ -231,6 +230,10 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                     }
                     if (claimed) onRelease(-tracker.calculateVelocity().y / travel)
                 }
+            }
+            // A tap that no card or button took: like B, disarm first, then close.
+            .pointerInput(Unit) {
+                detectTapGestures { if (armedPkg != null) armedPkg = null else vm.switcherOpen = false }
             },
     ) {
         val side = maxWidth * 0.06f
@@ -319,35 +322,18 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
             }
         }
 
-        // Bottom bar floating over the list: Back and Close all.
+        // Bottom bar floating over the list: Close all. Back is B, a swipe down or a tap outside.
         Row(
             Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 28.dp)
                 .focusRequester(bottomFocus)
-                .focusRestorer(if (hasClosable) closeAllFocus else backFocus)
-                .focusGroup(),
+                .focusRestorer(closeAllFocus)
+                .focusGroup()
+                .pointerInput(Unit) { detectTapGestures { } }, // a tap on a disabled Close all doesn't close
             horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SwitcherActionButton(
-                icon = Res.drawable.ic_arrow_back,
-                label = "Back",
-                enabled = true,
-                emphasized = false,
-                modifier = Modifier
-                    .focusRequester(backFocus)
-                    .onKeyEvent {
-                        if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
-                        when (it.key) {
-                            Key.DirectionUp -> { if (ordered.isNotEmpty()) focusVisibleCard(focusedPkg); true }
-                            Key.DirectionRight -> { if (hasClosable) runCatching { closeAllFocus.requestFocus() }; true }
-                            Key.DirectionLeft, Key.DirectionDown -> true
-                            else -> false
-                        }
-                    },
-            ) { vm.switcherOpen = false }
-
             SwitcherActionButton(
                 icon = Res.drawable.ic_close,
                 label = "Close all",
@@ -359,8 +345,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                         if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (it.key) {
                             Key.DirectionUp -> { if (ordered.isNotEmpty()) focusVisibleCard(focusedPkg); true }
-                            Key.DirectionLeft -> { runCatching { backFocus.requestFocus() }; true }
-                            Key.DirectionRight, Key.DirectionDown -> true
+                            Key.DirectionLeft, Key.DirectionRight, Key.DirectionDown -> true
                             else -> false
                         }
                     },
@@ -502,6 +487,8 @@ private fun SwitcherCard(
                 }
                 // Horizontal gutter keeps the focus ring inside this layer's bounds when alpha < 1f.
                 .padding(horizontal = 12.dp)
+                // A tap on the card's name isn't a tap on the background, which closes the switcher.
+                .pointerInput(Unit) { detectTapGestures { } }
                 .pointerInput(app.pkg) {
                     detectVerticalDragGestures(
                         onDragEnd = {
