@@ -46,8 +46,7 @@ class PluginRegistry(context: Context, private val scope: CoroutineScope, privat
                 runCatching {
                     http.newCall(Request.Builder().url(url).header("Accept", "application/json").build()).execute().use { resp ->
                         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                        if (resp.body.contentLength() > MAX_MANIFEST) throw IOException("Too big")
-                        WebJson.decodeFromString(PluginManifest.serializer(), resp.body.string().take(MAX_MANIFEST))
+                        WebJson.decodeFromString(PluginManifest.serializer(), readLimited(resp, MAX_MANIFEST).decodeToString())
                     }
                 }
             }

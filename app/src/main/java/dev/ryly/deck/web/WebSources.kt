@@ -441,14 +441,6 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
         thumbs[id] = thumb
     }
 
-    private fun readLimited(resp: Response, limit: Int): ByteArray {
-        val len = resp.body.contentLength()
-        if (len > limit) throw IOException("Too big")
-        val src = resp.body.source()
-        if (!src.request(limit.toLong() + 1)) return src.readByteArray()
-        throw IOException("Too big")
-    }
-
     private companion object {
         const val TAG = "DeckWeb"
         const val FETCH = true
@@ -458,4 +450,13 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
         const val MAX_BACKOFF = 5 * 60_000L
         const val MAX_JSON_BYTES = 1024 * 1024
     }
+}
+
+/** [resp]'s body. Throws "Too big" past [limit] bytes, without reading more than that. */
+internal fun readLimited(resp: Response, limit: Int): ByteArray {
+    val len = resp.body.contentLength()
+    if (len > limit) throw IOException("Too big")
+    val src = resp.body.source()
+    if (!src.request(limit.toLong() + 1)) return src.readByteArray()
+    throw IOException("Too big")
 }
