@@ -266,6 +266,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Whether anything on Home has focus; the launcher keeps this current. */
     var homeHasFocus = false
+    /**
+     * The Quick bar button that last opened something (its key), or null when a recent app, All
+     * apps or the Notifications panel did. Home focuses it again on return (Files, Wi-Fi, Gallery...).
+     */
+    var homeButton: String? = null
     /** Home has focused its first app once since Deck started (see LauncherScreen). */
     var startFocused = false
     /** Bumped to put focus on the first recent app right away. */

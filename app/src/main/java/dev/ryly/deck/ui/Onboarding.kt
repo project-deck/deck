@@ -41,7 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -214,9 +214,10 @@ fun OnboardingScreen(vm: MainViewModel) {
         WizardStep.DONE -> "Done"
         else -> "Next"
     }
-    // Dots count from What's Deck for; the steps before it don't depend on any choice.
+    // Dots count from What's Deck for; the steps before it don't depend on any choice. What's
+    // Deck for itself shows none: the count changes as uses are picked.
     val counted = steps.drop(steps.indexOf(WizardStep.USES))
-    val dot = counted.indexOf(step)
+    val dot = if (step == WizardStep.USES) -1 else counted.indexOf(step)
 
     val edge = LocalEdge.current
     val padStep = step in PAD_STEPS
@@ -225,6 +226,8 @@ fun OnboardingScreen(vm: MainViewModel) {
     // when it's gone. On a d-pad step, the screen takes it back, so the d-pad always works.
     val inputMode = LocalInputModeManager.current.inputMode
     var holding by remember { mutableStateOf(false) }
+    // The d-pad is changing Size or Grid: the steppers show the focus ring.
+    val ringed = inputMode == InputMode.Keyboard && holding
     LaunchedEffect(padStep, inputMode, holding) {
         if (padStep && inputMode == InputMode.Keyboard && !holding) {
             delay(50)
@@ -265,9 +268,21 @@ fun OnboardingScreen(vm: MainViewModel) {
         ) { st ->
             // Size shows Home itself, full screen, zooming smoothly between steps; the other
             // steps sit above the bottom bar. Lists scroll on under the bar, to the screen's edge.
-            if (st == WizardStep.SIZE) {
+            if (st == WizardStep.SIZE) Box(Modifier.fillMaxSize()) {
                 val zoomed by animateFloatAsState(vm.settings.uiScale.coerceIn(range), ZOOM, label = "zoom")
                 ScaledDensity(zoomed) { HomePreview(vm) }
+                // Floats over the preview at one size, like the bottom bar.
+                Box(Modifier.align(Alignment.TopCenter).padding(top = edge.v(BAR_BOTTOM))) {
+                    FixedSize {
+                        Surface(shape = CircleShape, color = c.surfaceContainerHigh, shadowElevation = 6.dp) {
+                            Text(
+                                "UI scale",
+                                style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
+                            )
+                        }
+                    }
+                }
             }
             else Column(
                 Modifier.fillMaxSize().padding(
@@ -281,7 +296,7 @@ fun OnboardingScreen(vm: MainViewModel) {
                     WizardStep.USES -> UsesStep(uses) { uses = it }
                     WizardStep.MODE -> ModeStep(vm)
                     WizardStep.ACCESS -> AccessStep(vm, Use.LAUNCHER in uses, barRoom)
-                    WizardStep.GRID -> GridStep(vm, grid) { dc, dr -> moveGrid(dc, dr) }
+                    WizardStep.GRID -> GridStep(vm, grid, ringed) { dc, dr -> moveGrid(dc, dr) }
                     WizardStep.CONNECT -> ConnectStep(vm, Use.CONTROL in uses, barRoom)
                     WizardStep.KEYBOARD -> KeyboardStep()
                     WizardStep.DONE -> Hero(Res.drawable.ic_check, "All set", "You can change all of this in Settings.")
@@ -302,22 +317,21 @@ fun OnboardingScreen(vm: MainViewModel) {
 
         // The bottom bar floats over every step and keeps one size at any UI scale, so the
         // buttons don't move under a finger while Size changes the scale.
-        val d = LocalDensity.current
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(start = edge.h(BAR_SIDE), end = edge.h(BAR_SIDE), bottom = edge.v(BAR_BOTTOM)),
         ) {
-            CompositionLocalProvider(LocalDensity provides Density(d.density * edge.k, d.fontScale)) {
+            FixedSize {
                 Box(Modifier.fillMaxWidth().height(BAR_H), contentAlignment = Alignment.Center) {
                     if (index > 0) WizardButton("Back", primary = false, modifier = Modifier.align(Alignment.CenterStart)) { back() }
                     when {
-                        step == WizardStep.SIZE -> Stepper(
-                            vertical = false,
+                        step == WizardStep.SIZE -> JoinedStepper(
                             size = BAR_H,
                             minus = vm.settings.uiScale > range.start,
                             plus = vm.settings.uiScale < range.endInclusive,
+                            ring = ringed,
                             onStep = { zoom(it) },
                             label = {
                                 Text(
@@ -343,6 +357,14 @@ fun OnboardingScreen(vm: MainViewModel) {
 }
 
 // --- steps ---------------------------------------------------------------
+
+/** Keeps [content] one size at any UI scale (the bar and Size's header), like the screen's edges. */
+@Composable
+private fun FixedSize(content: @Composable () -> Unit) {
+    val d = LocalDensity.current
+    val k = LocalEdge.current.k
+    CompositionLocalProvider(LocalDensity provides Density(d.density * k, d.fontScale), content = content)
+}
 
 @Composable
 private fun Title(text: String) = Text(
@@ -461,7 +483,7 @@ private fun ColumnScope.CenteredList(end: Dp, content: @Composable ColumnScope.(
  * rows on its right, columns under it. They're for touch; the d-pad changes the grid directly.
  */
 @Composable
-private fun ColumnScope.GridStep(vm: MainViewModel, grid: Pair<Int, Int>?, onMove: (Int, Int) -> Unit) {
+private fun ColumnScope.GridStep(vm: MainViewModel, grid: Pair<Int, Int>?, ring: Boolean, onMove: (Int, Int) -> Unit) {
     val (cols, rows) = grid ?: (vm.layout.cols to vm.layout.rows)
     val context = LocalContext.current
     val (sw, sh) = remember(vm.settings.uiScale) { UiScale.screenDp(context, vm.settings.uiScale) }
@@ -478,10 +500,10 @@ private fun ColumnScope.GridStep(vm: MainViewModel, grid: Pair<Int, Int>?, onMov
                 Spacer(Modifier.width(button + gap))
                 GridPreview(sw, sh, cols, rows, Modifier.size(w, h))
                 Spacer(Modifier.width(gap))
-                Stepper(vertical = true, minus = rows > GRID_ROWS.first, plus = rows < GRID_ROWS.last) { onMove(0, it) }
+                JoinedStepper(vertical = true, size = button, ring = ring, minus = rows > GRID_ROWS.first, plus = rows < GRID_ROWS.last) { onMove(0, it) }
             }
             Spacer(Modifier.height(gap))
-            Stepper(vertical = false, minus = cols > GRID_COLS.first, plus = cols < GRID_COLS.last) { onMove(it, 0) }
+            JoinedStepper(size = button, ring = ring, minus = cols > GRID_COLS.first, plus = cols < GRID_COLS.last) { onMove(it, 0) }
         }
     }
 }
@@ -608,58 +630,6 @@ private fun ChoiceCard(
         Spacer(Modifier.height(6.dp))
         Text(line, style = MaterialTheme.typography.bodyMedium, color = fg.copy(alpha = 0.8f), minLines = 2)
     }
-}
-
-/**
- * Minus and plus as a connected pair, around an optional [label]. Vertical puts plus on top.
- * Touch only: where it's used, the d-pad changes the value directly.
- */
-@Composable
-private fun Stepper(
-    vertical: Boolean,
-    minus: Boolean,
-    plus: Boolean,
-    modifier: Modifier = Modifier,
-    size: Dp = 56.dp,
-    label: (@Composable () -> Unit)? = null,
-    onStep: (Int) -> Unit,
-) {
-    val outer = size / 2 - 2.dp
-    val inner = 8.dp
-    val first = if (vertical) RoundedCornerShape(outer, outer, inner, inner) else RoundedCornerShape(outer, inner, inner, outer)
-    val last = if (vertical) RoundedCornerShape(inner, inner, outer, outer) else RoundedCornerShape(inner, outer, outer, inner)
-    val gap = ButtonGroupDefaults.ConnectedSpaceBetween
-    if (vertical) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-            // Minus on top, like Up on the d-pad.
-            StepButton(Res.drawable.ic_remove, first, minus, size) { onStep(-1) }
-            StepButton(Res.drawable.ic_add, last, plus, size) { onStep(1) }
-        }
-    } else {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-            StepButton(Res.drawable.ic_remove, first, minus, size) { onStep(-1) }
-            if (label != null) Box(
-                Modifier.height(size).clip(RoundedCornerShape(inner)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) { label() }
-            StepButton(Res.drawable.ic_add, last, plus, size) { onStep(1) }
-        }
-    }
-}
-
-@Composable
-private fun StepButton(icon: DrawableResource, shape: Shape, enabled: Boolean, size: Dp, onClick: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .size(size)
-            .alpha(if (enabled) 1f else 0.38f)
-            .clip(shape)
-            .background(c.secondaryContainer)
-            .focusProperties { canFocus = false }
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Ico(icon, tint = c.onSecondaryContainer) }
 }
 
 /**

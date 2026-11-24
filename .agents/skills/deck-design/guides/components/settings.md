@@ -20,7 +20,7 @@ Each setting is one row and one focus stop: its name on the left, its current va
 | One of several options | The current value ("Theme: Dark") | A or tap opens a popup listing the options. Add a description under an option only if its name isn't clear |
 | One of many, or a list that can grow (icons, apps, entities, limits) | The current choice (`PickerButton`) | A or tap opens a [picker](popups.md#pickers) |
 | A number in a range | A slider (`SliderRow`, or `BigSlider` in popups) | A enters it, Left/Right adjusts it, A or B leaves |
-| A small whole number | A stepper (`StepperRow`) | The same as a slider |
+| A small whole number | A stepper (`StepperRow`): minus, the value and plus as one joined group (`JoinedStepper`) | The same as a slider. While editing, the focus ring goes around the whole group |
 | A color | The current swatch | A or tap opens the swatches |
 | Text | The current text | See [Text](#text) |
 

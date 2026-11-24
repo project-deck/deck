@@ -2,6 +2,7 @@ package dev.ryly.deck.desktop.ui
 
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.JoinedStepper
 import dev.ryly.deck.ui.common.widgetShape
 import org.jetbrains.compose.resources.DrawableResource
 
@@ -120,9 +121,9 @@ fun ShapePicker(count: Int, selected: Int, fill: Color, onPick: (Int) -> Unit) {
 fun Stepper(title: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        FilledTonalIconButton({ onChange(value - 1) }, enabled = value > min, shapes = IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_remove, size = 20.dp) }
-        Text("$value", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(36.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        FilledTonalIconButton({ onChange(value + 1) }, enabled = value < max, shapes = IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_add, size = 20.dp) }
+        JoinedStepper(value > min, value < max, size = 36.dp, label = {
+            Text("$value", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }) { d -> (value + d).takeIf { it in min..max }?.let(onChange) }
     }
 }
 

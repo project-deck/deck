@@ -4,6 +4,7 @@
 
 - Small popups have no close (X) button: the user taps the backdrop, or presses B.
 - Only show an X when the popup fills most of the screen and leaves little backdrop to tap. Put it at the top right of the popup.
+- A popup that needs most of the screen (Add widget) is a bottom sheet (`Overlay(sheet = true)`): it slides up, and dragging it down or the X closes it.
 
 ## Header
 

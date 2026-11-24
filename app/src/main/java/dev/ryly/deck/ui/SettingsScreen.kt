@@ -427,12 +427,16 @@ internal fun NavItem(
 // --- building blocks -------------------------------------------------------
 
 @Composable
-fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+fun Group(title: String, header: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        Text(
-            title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 20.dp, bottom = 10.dp),
-        )
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            // Shown, not focusable: a status for the whole group (Setup's access level).
+            header?.invoke()
+        }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -651,21 +655,8 @@ private fun SliderRow(
 @Composable
 private fun StepperRow(title: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
     SettingRow(title, onStep = { d -> (value + d).takeIf { it in min..max }?.let(onChange) }) { editing ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton({ onChange(value - 1) }, IconButtonDefaults.shapes(), enabled = value > min) { Ico(Res.drawable.ic_remove) }
-            Box(
-                Modifier
-                    .width(56.dp)
-                    .height(36.dp)
-                    .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "$value", style = MaterialTheme.typography.titleLarge,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-            }
-            FilledTonalIconButton({ onChange(value + 1) }, IconButtonDefaults.shapes(), enabled = value < max) { Ico(Res.drawable.ic_add) }
+        JoinedStepper(value > min, value < max, ring = editing, label = { StepperValue("$value", 56.dp) }) { d ->
+            (value + d).takeIf { it in min..max }?.let(onChange)
         }
     }
 }
@@ -680,21 +671,18 @@ internal fun ScaleRow(scale: Float, onChange: (Float) -> Unit) {
     // earlier composition, still holding the scale it saw then.
     val step = { d: Int -> UiScale.step(value, d, range)?.let(onChange); Unit }
     SettingRow("UI scale", onStep = { d -> step(d) }) { editing ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton({ step(-1) }, IconButtonDefaults.shapes(), enabled = value > range.start) { Ico(Res.drawable.ic_remove) }
-            Box(
-                Modifier
-                    .width(80.dp)
-                    .height(36.dp)
-                    .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(UiScale.label(value), style = MaterialTheme.typography.titleLarge)
-            }
-            FilledTonalIconButton({ step(1) }, IconButtonDefaults.shapes(), enabled = value < range.endInclusive) { Ico(Res.drawable.ic_add) }
+        JoinedStepper(value > range.start, value < range.endInclusive, ring = editing, label = { StepperValue(UiScale.label(value), 80.dp) }) {
+            step(it)
         }
     }
 }
+
+/** A stepper's value, a fixed width so the buttons don't move as it changes. */
+@Composable
+private fun StepperValue(text: String, width: androidx.compose.ui.unit.Dp) = Text(
+    text, style = MaterialTheme.typography.titleMedium,
+    textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.width(width),
+)
 
 @Composable
 private fun ActionRow(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -87,14 +89,13 @@ fun AccessLevelGroup(vm: MainViewModel) {
     val context = LocalContext.current
     val a = vm.access
     val scope = rememberCoroutineScope()
-    Group("Access level") {
-        LevelRow(a.level)
+    Group("Access level", header = { LevelBar(a.level) }) {
         // Root already covers everything Shizuku would.
         if (!a.root) ShizukuRow(vm)
         // Asks su only on a tap, which shows the root manager's prompt; it's never asked unprompted.
         val su = remember { Root.installed() }
         SetupRow(
-            null, "Root", a.root,
+            null, "Root access", a.root,
             "All features.",
             missing = if (su) "Grant" else "Not found",
             missingMuted = !su,
@@ -293,9 +294,10 @@ internal fun SetupRow(
 
 /** The current [AccessLevel]: its name, and a meter with one step per level. */
 @Composable
-private fun LevelRow(level: AccessLevel) = SettingRow(level.label, onClick = {}) {
+private fun LevelBar(level: AccessLevel) {
     val c = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(level.label, style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
         for (l in SHOWN_LEVELS) Box(
             Modifier
                 .size(width = 24.dp, height = 8.dp)

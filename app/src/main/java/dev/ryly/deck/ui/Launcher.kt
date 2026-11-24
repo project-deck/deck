@@ -135,16 +135,29 @@ fun LauncherScreen(vm: MainViewModel) {
     // after a reorder). Under touch, focus can't land on a tile, so autoFocus() retries when the
     // gamepad is first used.
     val firstTile = autoFocus()
+    // Quick bar buttons by key, so focus can go back to the one that opened something.
+    val buttons = remember { mutableMapOf<String, FocusRequester>() }
+    fun focusButton(): Boolean {
+        val r = vm.homeButton?.let { buttons[it] } ?: return false
+        return runCatching { r.requestFocus() }.isSuccess
+    }
     LaunchedEffect(vm.resetTick, recents.firstOrNull()?.key) {
         touchedKey = null
         listState.scrollToItem(0)
         // Land after FocusLayer's own restore (80 ms) when an overlay just closed.
         delay(120)
+        if (focusButton()) return@LaunchedEffect
         if (recents.isEmpty()) return@LaunchedEffect
         // Android starts the window in touch mode, where tiles can't take focus. Leave it once,
         // on start, so the first recent app shows as focused.
         if (!vm.startFocused) { vm.startFocused = true; inputModes.requestInputMode(InputMode.Keyboard) }
         runCatching { firstTile.requestFocus() }
+    }
+    // Back on Home from Gallery, Settings or a panel: the button that opened it, if a button did.
+    LaunchedEffect(vm.onPlainHome) {
+        if (!vm.onPlainHome || inputMode != InputMode.Keyboard) return@LaunchedEffect
+        delay(120)
+        focusButton()
     }
     // A d-pad press with nothing focused (MainActivity) lands on the first recent app.
     val layer = LocalFocusLayer.current
@@ -217,7 +230,7 @@ fun LauncherScreen(vm: MainViewModel) {
                             size = tile,
                             selected = touchedKey == app.key,
                             onSelect = { touchedKey = app.key },
-                            onClick = { touchedKey = null; vm.launch(app) },
+                            onClick = { touchedKey = null; vm.homeButton = null; vm.launch(app) },
                             onOptions = { vm.panel = Panel.AppOptions(app) },
                             onFocus = { x ->
                                 focusedKey = app.key; focusedLabel = app.label to app.hostIcon; labelX = x
@@ -237,7 +250,7 @@ fun LauncherScreen(vm: MainViewModel) {
                     TileName(if (allNames) "All apps" else null, tile, focusedKey == "all") {
                         AppTile(
                             size = tile,
-                            onClick = { touchedKey = null; vm.allApps = true },
+                            onClick = { touchedKey = null; vm.homeButton = null; vm.allApps = true },
                             onOptions = {},
                             onFocus = { x ->
                                 focusedKey = "all"; focusedLabel = "All apps" to null; labelX = x
@@ -256,6 +269,7 @@ fun LauncherScreen(vm: MainViewModel) {
         val dockH = 88.dp
         SystemDock(
             vm, context,
+            buttons = buttons,
             onFocus = { label, x -> buttonLabel = label; buttonX = x },
             onBlur = { label -> if (buttonLabel == label) buttonLabel = null },
             modifier = Modifier
@@ -434,6 +448,7 @@ private fun SystemDock(
     onBlur: (String) -> Unit,
     modifier: Modifier,
     still: Boolean = false,
+    buttons: MutableMap<String, FocusRequester>? = null,
 ) {
     fun start(i: Intent) = runCatching { context.startActivity(i) }
     val c = MaterialTheme.colorScheme
@@ -453,11 +468,16 @@ private fun SystemDock(
     ) {
         @Composable
         fun B(
-            icon: DrawableResource, label: String, hue: Hue?, filled: Boolean = false, dim: Boolean = false,
+            key: String, icon: DrawableResource, label: String, hue: Hue?, filled: Boolean = false, dim: Boolean = false,
             onLong: (() -> Unit)? = null, glyph: (@Composable (Color) -> Unit)? = null, onClick: () -> Unit,
         ) {
             val t = tint(hue).let { if (dim) c.onSurfaceVariant.copy(alpha = 0.5f) else it }
-            DockButton(icon, label, t, filled, { onFocus(label, it) }, { onBlur(label) }, onLong, glyph, still, onClick)
+            val r = remember { FocusRequester() }
+            if (buttons != null) DisposableEffect(key) { buttons[key] = r; onDispose { buttons.remove(key) } }
+            DockButton(
+                icon, label, t, filled, { onFocus(label, it) }, { onBlur(label) }, onLong, glyph, still,
+                Modifier.focusRequester(r),
+            ) { vm.homeButton = key; onClick() }
         }
 
         val scope = rememberCoroutineScope()
@@ -487,20 +507,21 @@ private fun SystemDock(
             if (q == first) Box(Modifier.focusProperties { left = FocusRequester.Cancel }) { content() } else content()
 
         if (shown(QuickButton.DECK)) Leftmost(QuickButton.DECK) {
-            B(Res.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
+            B("DECK", Res.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
         }
         if (shown(QuickButton.SWITCHER)) Leftmost(QuickButton.SWITCHER) {
-            B(Res.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
+            B("SWITCHER", Res.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
         }
         if (shown(QuickButton.GALLERY)) Leftmost(QuickButton.GALLERY) {
-            B(Res.drawable.ic_g_image, "Gallery", Hue.GREEN) { vm.openGallery() }
+            B("GALLERY", Res.drawable.ic_g_image, "Gallery", Hue.GREEN) { vm.openGallery() }
         }
         if (shown(QuickButton.FILES)) Leftmost(QuickButton.FILES) {
-            B(Res.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
+            B("FILES", Res.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
         }
         // Wi-Fi, Bluetooth and Volume show live status; long-press toggles the radios.
         if (shown(QuickButton.WIFI)) Leftmost(QuickButton.WIFI) { when {
             net.type == NetType.ETHERNET -> B(
+                "WIFI",
                 Res.drawable.ic_lan,
                 "Ethernet",
                 Hue.CYAN,
@@ -509,6 +530,7 @@ private fun SystemDock(
             }
 
             net.type == NetType.WIFI -> B(
+                "WIFI",
                 Res.drawable.ic_wifi,
                 net.ssid ?: "Wi-Fi",
                 Hue.CYAN,
@@ -518,6 +540,7 @@ private fun SystemDock(
             }
 
             else -> B(
+                "WIFI",
                 if (wifiOn) Res.drawable.ic_wifi else Res.drawable.ic_wifi_off,
                 if (wifiOn) "Wi-Fi" else "Wi-Fi off",
                 Hue.CYAN,
@@ -525,6 +548,7 @@ private fun SystemDock(
                 onLong = { scope.launch { vm.device.setWifi(!wifiOn) } }) { start(AppRepository.WIFI) }
         } }
         if (shown(QuickButton.BLUETOOTH)) Leftmost(QuickButton.BLUETOOTH) { B(
+            "BLUETOOTH",
             when {
                 !btOn -> Res.drawable.ic_bluetooth_disabled; btConnected -> Res.drawable.ic_bluetooth_connected; else -> Res.drawable.ic_bluetooth
             },
@@ -538,21 +562,22 @@ private fun SystemDock(
         ) { start(AppRepository.BLUETOOTH) } }
         if (shown(QuickButton.BRIGHTNESS)) Leftmost(QuickButton.BRIGHTNESS) {
             // Without Modify system settings, it opens Setup, where Deck can be allowed to.
-            B(Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) {
+            B("BRIGHTNESS", Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) {
                 if (access.canSetBrightness) vm.panel = Panel.Brightness else vm.openSettings(SettingsSection.SETUP)
             }
         }
         if (shown(QuickButton.VOLUME)) Leftmost(QuickButton.VOLUME) { B(
+            "VOLUME",
             when {
                 volume <= 0f -> Res.drawable.ic_volume_off; volume < 0.5f -> Res.drawable.ic_g_volume_down; else -> Res.drawable.ic_volume_up
             },
             "Volume ${(volume * 100).roundToInt()}%", Hue.PINK, dim = volume <= 0f,
         ) { vm.panel = Panel.Volume } }
         // Settings and Power always show. Long-press Settings opens Android's settings.
-        Box(if (first == null) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier) { B(Res.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
+        Box(if (first == null) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier) { B("SETTINGS", Res.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
             vm.openSettings(SettingsSection.APPEARANCE)
         } }
-        B(Res.drawable.ic_power_settings_new, "Power", null) { vm.panel = Panel.Power }
+        B("POWER", Res.drawable.ic_power_settings_new, "Power", null) { vm.panel = Panel.Power }
     }
 }
 
@@ -568,6 +593,7 @@ private fun DockButton(
     onLongClick: (() -> Unit)?,
     glyph: (@Composable (Color) -> Unit)?,
     still: Boolean,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -584,7 +610,7 @@ private fun DockButton(
     LaunchedEffect(focused, cx, label) { if (focused) onFocus(cx) else onBlur() }
     val c = MaterialTheme.colorScheme
     Box(
-        Modifier
+        modifier
             .size(62.dp)
             .onGloballyPositioned { cx = it.positionInRoot().x + it.size.width / 2f }
             .graphicsLayer { scaleX = scale; scaleY = scale }

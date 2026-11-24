@@ -110,7 +110,7 @@ fun NotificationsButton(vm: MainViewModel, still: Boolean = false) {
             .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
             .clip(CircleShape)
             .background(if (count > 0) c.surfaceContainerHigh else Color.Transparent)
-            .then(if (still) Modifier else Modifier.clickable(interaction, ripple()) { vm.notificationsOpen = true })
+            .then(if (still) Modifier else Modifier.clickable(interaction, ripple()) { vm.homeButton = null; vm.notificationsOpen = true })
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

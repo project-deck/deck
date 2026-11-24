@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui
 
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -189,13 +190,23 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         val a = anchors[key]?.takeIf { it.isAttached } ?: return null
         return c.localPositionOf(a, Offset.Zero).y
     }
-    fun jump(key: String) { yOf(key)?.let { y -> scope.launch { scroll.animateScrollTo(y.toInt()) } } }
+    // A source picked in the rail stays the current one until the list is dragged. Near the end,
+    // the list can't scroll its top up to the top, and the rail would show the last source instead.
+    var picked by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(scroll) {
+        scroll.interactionSource.interactions.collect { if (it is DragInteraction.Start) picked = null }
+    }
+    fun jump(key: String) {
+        picked = key.substringBefore(SEP)
+        yOf(key)?.let { y -> scope.launch { scroll.animateScrollTo(y.toInt()) } }
+    }
     val railKeys = (if (removed.isNotEmpty()) listOf(REMOVED) else emptyList()) + shown.map { it.first.key }
     val keys by rememberUpdatedState(railKeys)
     val threshold = with(LocalDensity.current) { 120.dp.toPx() }
     // The source being read: the last one whose top has scrolled past the top of the list.
     val current by remember {
         derivedStateOf {
+            picked?.takeIf { it in keys }?.let { return@derivedStateOf it }
             val top = scroll.value + threshold
             if (scroll.value >= scroll.maxValue && scroll.maxValue > 0) keys.lastOrNull()
             else keys.lastOrNull { (yOf(it) ?: Float.MAX_VALUE) <= top } ?: keys.firstOrNull()
@@ -206,7 +217,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     val railShown = remember { BringIntoViewRequester() }
     LaunchedEffect(current, p.allRemoved) { railShown.bringIntoView() }
 
-    // Full screen; the close button floats at the top right, over the cards.
+    // A sheet; its close button floats at the top right, over the cards.
     val edge = LocalEdge.current
     Row(Modifier.fillMaxSize()) {
         // Rail: search, then a link to each source; the one being read lists its groups.
@@ -214,7 +225,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
             Modifier.width(240.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = edge.v(28.dp)),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SearchField(query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 12.dp))
+            SearchField(query, { query = it; picked = null }, Modifier.fillMaxWidth().padding(bottom = 12.dp))
             if (removed.isNotEmpty()) {
                 val here = p.allRemoved || current == REMOVED
                 NavItem(Res.drawable.ic_g_undo, "Recently removed", here, if (here) Modifier.bringIntoViewRequester(railShown) else Modifier, selectOnFocus = false) {

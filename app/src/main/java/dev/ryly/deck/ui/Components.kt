@@ -57,6 +57,24 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.roundToInt
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.launch
 
 /**
  * An app icon that may not be decoded yet ([IconRef]): a faint tile stands in until it is, then
@@ -160,7 +178,8 @@ fun MenuItem(
  * Modal panel floating over a scrim; back / B or tapping outside dismisses. No close button:
  * popups leave enough backdrop to tap (deck-design popups guide).
  * [hidden] makes it invisible but keeps it alive (a widget is being dragged out of it).
- * [full] fills the screen instead, with a floating close (X) button at its top right, for touch.
+ * [sheet] slides up from the bottom instead, nearly as tall as the screen, with a close (X)
+ * button at its top right; dragging it down closes it too (both for touch).
  */
 @Composable
 fun BoxScope.Overlay(
@@ -168,7 +187,7 @@ fun BoxScope.Overlay(
     onDismiss: () -> Unit,
     hidden: Boolean = false,
     bare: Boolean = false,
-    full: Boolean = false,
+    sheet: Boolean = false,
     blocked: Boolean = false,
     /** Back / B, when it should go back one level inside the panel instead of closing it. */
     onBack: () -> Unit = onDismiss,
@@ -185,34 +204,20 @@ fun BoxScope.Overlay(
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         )
     }
-    AnimatedVisibility(
+    if (sheet) AnimatedVisibility(
+        visible,
+        modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = show },
+        enter = slideInVertically(spatial.defaultEffectsSpec()) { it },
+        exit = slideOutVertically(spatial.fastEffectsSpec()) { it },
+    ) {
+        Sheet(onDismiss) { FocusLayer(blocked = !visible || blocked, Modifier.fillMaxSize()) { content() } }
+    } else AnimatedVisibility(
         visible,
         modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = show },
-        // A full panel opens like a screen: it grows less.
-        enter = scaleIn(spatial.defaultSpatialSpec(), initialScale = if (full) 0.94f else 0.85f) + fadeIn(spatial.defaultEffectsSpec()),
-        exit = scaleOut(spatial.fastEffectsSpec(), targetScale = if (full) 0.96f else 0.9f) + fadeOut(spatial.fastEffectsSpec()),
+        enter = scaleIn(spatial.defaultSpatialSpec(), initialScale = 0.85f) + fadeIn(spatial.defaultEffectsSpec()),
+        exit = scaleOut(spatial.fastEffectsSpec(), targetScale = 0.9f) + fadeOut(spatial.fastEffectsSpec()),
     ) {
-        if (full) {
-            val edge = LocalEdge.current
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } },
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    // No margin at the top or bottom: lists scroll on to the screen's edges, and add
-                    // their own room inside.
-                    FocusLayer(
-                        blocked = !visible || blocked,
-                        Modifier.fillMaxSize().padding(horizontal = edge.h(28.dp)),
-                    ) { content() }
-                    // Touch only: B closes it.
-                    FilledTonalIconButton(
-                        onDismiss, IconButtonDefaults.shapes(),
-                        Modifier.align(Alignment.TopEnd).padding(top = edge.v(16.dp), end = edge.h(16.dp)).noFocus(),
-                    ) { Ico(Res.drawable.ic_close) }
-                }
-            }
-        } else if (bare) {
+        if (bare) {
             FocusLayer(
                 blocked = !visible || blocked,
                 Modifier.pointerInput(Unit) { detectTapGestures { } },
@@ -229,4 +234,79 @@ fun BoxScope.Overlay(
         }
     }
     if (visible) BackHandler(enabled = !blocked, onBack = onBack)
+}
+
+/**
+ * [Overlay]'s bottom sheet. It follows a drag down, from anywhere on it or from a list already at
+ * its top, and closes when let go far or fast enough; otherwise it goes back up.
+ */
+@Composable
+private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val edge = LocalEdge.current
+    val scope = rememberCoroutineScope()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    var offset by remember { mutableFloatStateOf(0f) }
+    var height by remember { mutableIntStateOf(1) }
+    val close by rememberUpdatedState(onDismiss)
+    fun settle(velocity: Float) {
+        if (offset > height * 0.25f || velocity > 1500f) close()
+        else scope.launch { animate(offset, 0f, animationSpec = effects) { v, _ -> offset = v } }
+    }
+    val pull = remember {
+        object : NestedScrollConnection {
+            // Pulled down, then up again: the sheet goes back up before the list scrolls.
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y >= 0f || offset <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                val used = maxOf(available.y, -offset)
+                offset += used
+                return Offset(0f, used)
+            }
+            // A list at its top passes the rest of a downward drag to the sheet.
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                offset += available.y
+                return Offset(0f, available.y)
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (offset <= 0f) return Velocity.Zero
+                settle(available.y)
+                return available
+            }
+        }
+    }
+    val drag = Modifier.draggable(
+        rememberDraggableState { d -> offset = (offset + d).coerceAtLeast(0f) },
+        Orientation.Vertical,
+        onDragStopped = { v -> settle(v) },
+    )
+    val c = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    Surface(
+        shape = shape,
+        color = c.surfaceContainer,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = edge.v(48.dp))
+            .onSizeChanged { height = it.height }
+            .graphicsLayer { translationY = offset }
+            .nestedScroll(pull)
+            .then(drag)
+            // Swallow taps so they don't reach the scrim.
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            // No margin at the top or bottom: lists scroll on to the sheet's edges, and add their
+            // own room inside.
+            Box(Modifier.fillMaxSize().padding(horizontal = edge.h(28.dp))) { content() }
+            // The handle's strip drags the sheet even where a list scrolls under it.
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp).then(drag), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp, 4.dp).clip(CircleShape).background(c.onSurfaceVariant.copy(alpha = 0.4f)))
+            }
+            // Touch only: B closes it.
+            FilledTonalIconButton(
+                onDismiss, IconButtonDefaults.shapes(),
+                Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = edge.h(16.dp)).noFocus(),
+            ) { Ico(Res.drawable.ic_close) }
+        }
+    }
 }
