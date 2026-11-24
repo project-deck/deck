@@ -21,27 +21,19 @@ object Root {
     }
 
     suspend fun run(cmd: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-            p.inputStream.readBytes()
-            p.waitFor() == 0
-        }.getOrDefault(false)
+        runCatching { Proc.finish(ProcessBuilder("su", "-c", cmd).start())?.ok == true }.getOrDefault(false)
     }
 
     suspend fun output(cmd: String): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val p = ProcessBuilder("su", "-c", cmd).start()
-            val bytes = p.inputStream.readBytes()
-            if (p.waitFor() == 0) bytes.toString(Charsets.UTF_8) else null
+            Proc.finish(ProcessBuilder("su", "-c", cmd).start())?.takeIf { it.ok }?.out?.toString(Charsets.UTF_8)
         }.getOrNull()
     }
 
     suspend fun readBytes(path: String): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
             val safe = path.replace("'", "'\\''")
-            val p = ProcessBuilder("su", "-c", "cat '$safe'").start()
-            val bytes = p.inputStream.readBytes()
-            if (p.waitFor() == 0 && bytes.isNotEmpty()) bytes else null
+            Proc.finish(ProcessBuilder("su", "-c", "cat '$safe'").start())?.takeIf { it.ok }?.out?.takeIf { it.isNotEmpty() }
         }.getOrNull()
     }
 }

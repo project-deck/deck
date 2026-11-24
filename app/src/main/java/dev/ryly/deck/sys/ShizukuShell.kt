@@ -66,21 +66,11 @@ object ShizukuShell {
 
     suspend fun run(cmd: String): Boolean = withContext(Dispatchers.IO) {
         if (Access.now.shizuku != ShizukuStatus.READY) return@withContext false
-        runCatching {
-            val p = exec(cmd)
-            p.inputStream.readBytes()
-            p.errorStream.readBytes()
-            p.waitFor() == 0
-        }.getOrDefault(false)
+        runCatching { Proc.finish(exec(cmd))?.ok == true }.getOrDefault(false)
     }
 
     suspend fun output(cmd: String): String? = withContext(Dispatchers.IO) {
         if (Access.now.shizuku != ShizukuStatus.READY) return@withContext null
-        runCatching {
-            val p = exec(cmd)
-            val bytes = p.inputStream.readBytes()
-            p.errorStream.readBytes()
-            if (p.waitFor() == 0) bytes.toString(Charsets.UTF_8) else null
-        }.getOrNull()
+        runCatching { Proc.finish(exec(cmd))?.takeIf { it.ok }?.out?.toString(Charsets.UTF_8) }.getOrNull()
     }
 }
