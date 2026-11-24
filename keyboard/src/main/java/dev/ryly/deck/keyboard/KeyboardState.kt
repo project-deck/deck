@@ -167,8 +167,11 @@ class KeyboardState(private val sink: EditSink) {
         else -> allSuggestions.size
     }
 
-    /** Items in the row above the keys: suggestions (or show-password), plus the close button. */
-    val topCount: Int get() = leftTopCount + 1
+    /**
+     * Items in the row above the keys that gamepad focus reaches: the suggestions (or
+     * show-password). The close button is touch only; the gamepad closes with B.
+     */
+    val topCount: Int get() = leftTopCount
 
     fun start(field: Field, text: String, grid: Grid, initialLayout: KeyboardLayout = KeyboardLayout.ENGLISH) {
         this.field = field

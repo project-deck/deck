@@ -405,8 +405,9 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
                 }
             }
         }
+        // Touch only (gamepad › 10): the gamepad closes with B, so focus never lands here.
         Chip(
-            focused = s.usingPad && noPopup && s.topFocus == s.leftTopCount,
+            focused = false,
             container = scheme.surfaceContainerHigh,
             content = scheme.onSurfaceVariant,
             hint = cancelHint,

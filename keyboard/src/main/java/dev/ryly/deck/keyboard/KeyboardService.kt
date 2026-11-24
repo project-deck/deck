@@ -453,12 +453,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         refreshSuggestions()
     }
 
-    /** The row above the keys: a suggestion (or the show-password toggle), or the close button. */
+    /** The row above the keys: a suggestion (or the show-password toggle). */
     fun pressTop(index: Int) {
-        if (index == state.leftTopCount) {
-            cancel()
-            return
-        }
         when {
             state.field.password && !state.field.visiblePassword -> {
                 feedback.press(settings, Fn.SHIFT)
