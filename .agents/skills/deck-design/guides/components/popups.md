@@ -25,3 +25,7 @@ A picker is a popup for choosing from a long list: icons, apps, Home Assistant e
 - **The current choice is marked** and focused when the picker opens, and a default choice says it's the default.
 
 A short, fixed list of options (a setting's values) uses the same popup without groups or search ([settings](settings.md)).
+
+## Header dropdowns
+
+A screen's filter or sort control (All apps' Filter and Sort, Gallery's album) is a pill that opens a small menu under it, never a picker or a centered popup. Build it with `DropdownHost` (`Dropdown.kt`), so every one looks and moves the same.

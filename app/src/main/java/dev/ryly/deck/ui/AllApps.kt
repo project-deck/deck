@@ -6,18 +6,13 @@ import dev.ryly.deck.ui.common.*
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -54,11 +49,9 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -78,7 +71,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -95,7 +87,6 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
@@ -123,10 +114,6 @@ private val FILTER_LABELS = mapOf(
 private const val COLUMNS = 6
 private val GRID_SPACING = 18.dp
 internal val APP_GRID_SIDE_PADDING = 56.dp
-private val MENU_WIDTH = 260.dp
-private val MENU_PADDING = 8.dp
-
-private enum class HeaderMenu { FILTER, SORT }
 
 @Composable
 fun AllAppsScreen(vm: MainViewModel) {
@@ -158,15 +145,13 @@ fun AppBrowserScreen(
     headerAction: (@Composable (focusRequester: FocusRequester, onRight: () -> Unit, onDown: () -> Unit) -> Unit)? = null,
 ) {
     val pager = rememberPagerState(initialPage = vm.allAppsTab) { 2 }
-    var openMenu by remember { mutableStateOf<HeaderMenu?>(null) }
-    var lastMenu by remember { mutableStateOf(HeaderMenu.FILTER) }
-    openMenu?.let { lastMenu = it }
+    val menus = rememberDropdownHost()
 
     BackHandler {
-        if (openMenu != null) openMenu = null else onBack()
+        if (menus.isOpen) menus.close() else onBack()
     }
     LaunchedEffect(vm.allAppsTab) {
-        openMenu = null
+        menus.close()
         if (pager.currentPage != vm.allAppsTab) pager.animateScrollToPage(vm.allAppsTab)
     }
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { vm.allAppsTab = it } }
@@ -178,18 +163,13 @@ fun AppBrowserScreen(
     val sortFocus = remember { FocusRequester() }
     val gridFocus = remember { List(2) { FocusRequester() } }
 
-    // Root-relative anchors (right, bottom) for each header dropdown trigger.
-    var rootPos by remember { mutableStateOf(Offset.Zero) }
-    var filterAnchor by remember { mutableStateOf(IntOffset.Zero) }
-    var sortAnchor by remember { mutableStateOf(IntOffset.Zero) }
-
     Box(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .onGloballyPositioned { rootPos = it.positionInRoot() },
+            .dropdownRoot(menus),
     ) {
-        FocusLayer(blocked = openMenu != null, Modifier.fillMaxSize()) {
+        FocusLayer(blocked = menus.isOpen, Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // Header: Material 3 tonal back button + connected tab group on the left, optional action + filter and sort pills on the right.
                 Row(
@@ -233,17 +213,16 @@ fun AppBrowserScreen(
                             { runCatching { filterFocus.requestFocus() } },
                             { runCatching { gridFocus[pager.currentPage].requestFocus() } },
                         )
-                        DropdownTrigger(
+                        menus.Trigger(
                             icon = if (vm.settings.filter == AppFilter.HIDDEN) Res.drawable.ic_visibility_off else Res.drawable.ic_filter_list,
                             label = FILTER_LABELS.getValue(vm.settings.filter),
                             active = vm.settings.filter != AppFilter.ALL,
-                            expanded = openMenu == HeaderMenu.FILTER,
+                            options = AppFilter.entries.map { f ->
+                                DropdownOption(FILTER_LABELS.getValue(f), if (f == AppFilter.HIDDEN) Res.drawable.ic_visibility_off else Res.drawable.ic_filter_list)
+                            },
+                            selected = vm.settings.filter.ordinal,
                             modifier = Modifier
                                 .focusRequester(filterFocus)
-                                .onGloballyPositioned { c ->
-                                    val p = c.positionInRoot() - rootPos
-                                    filterAnchor = IntOffset((p.x + c.size.width).roundToInt(), (p.y + c.size.height).roundToInt())
-                                }
                                 .onKeyEvent {
                                     if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                                     when (it.key) {
@@ -257,19 +236,16 @@ fun AppBrowserScreen(
                                         else -> false
                                     }
                                 },
-                        ) { openMenu = if (openMenu == HeaderMenu.FILTER) null else HeaderMenu.FILTER }
+                        ) { i -> vm.updateSettings(vm.settings.copy(filter = AppFilter.entries[i])) }
 
-                        DropdownTrigger(
+                        menus.Trigger(
                             icon = Res.drawable.ic_sort,
                             label = SORT_LABELS.getValue(vm.settings.sort),
                             active = false,
-                            expanded = openMenu == HeaderMenu.SORT,
+                            options = AppSort.entries.map { DropdownOption(SORT_LABELS.getValue(it), Res.drawable.ic_sort) },
+                            selected = vm.settings.sort.ordinal,
                             modifier = Modifier
                                 .focusRequester(sortFocus)
-                                .onGloballyPositioned { c ->
-                                    val p = c.positionInRoot() - rootPos
-                                    sortAnchor = IntOffset((p.x + c.size.width).roundToInt(), (p.y + c.size.height).roundToInt())
-                                }
                                 .onKeyEvent {
                                     if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                                     when (it.key) {
@@ -279,7 +255,7 @@ fun AppBrowserScreen(
                                         else -> false
                                     }
                                 },
-                        ) { openMenu = if (openMenu == HeaderMenu.SORT) null else HeaderMenu.SORT }
+                        ) { i -> vm.updateSettings(vm.settings.copy(sort = AppSort.entries[i])) }
                     }
                 }
 
@@ -311,133 +287,7 @@ fun AppBrowserScreen(
             }
         }
 
-        // In-window dropdown menu so MainActivity's gamepad remapping (A/B) and immersive bars stay intact.
-        if (openMenu != null) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures { openMenu = null } },
-            )
-        }
-        val density = LocalDensity.current
-        val menuPx = with(density) { (MENU_WIDTH + MENU_PADDING * 2).roundToPx() }
-        val gapPx = with(density) { 8.dp.roundToPx() }
-        val edgePx = with(density) { 16.dp.roundToPx() }
-        val anchor = if (lastMenu == HeaderMenu.FILTER) filterAnchor else sortAnchor
-        val motion = MaterialTheme.motionScheme
-        AnimatedVisibility(
-            visible = openMenu != null,
-            modifier = Modifier.offset {
-                IntOffset((anchor.x - menuPx).coerceAtLeast(edgePx), anchor.y + gapPx)
-            },
-            enter = scaleIn(motion.fastEffectsSpec(), initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f)) +
-                fadeIn(motion.fastEffectsSpec()),
-            exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 0f)) +
-                fadeOut(motion.fastEffectsSpec()),
-        ) {
-            val shape = RoundedCornerShape(24.dp)
-            val c = MaterialTheme.colorScheme
-            Surface(
-                shape = shape,
-                color = c.surfaceContainerHigh,
-                shadowElevation = 10.dp,
-                modifier = Modifier
-                    .border(1.dp, c.outlineVariant.copy(alpha = 0.35f), shape)
-                    .pointerInput(Unit) { detectTapGestures { } },
-            ) {
-                FocusLayer(blocked = openMenu == null, Modifier.padding(MENU_PADDING)) {
-                    Column(Modifier.width(MENU_WIDTH)) {
-                        when (lastMenu) {
-                            HeaderMenu.FILTER -> AppFilter.entries.forEach { f ->
-                                val selected = f == vm.settings.filter
-                                MenuItem(
-                                    if (f == AppFilter.HIDDEN) Res.drawable.ic_visibility_off else Res.drawable.ic_filter_list,
-                                    FILTER_LABELS.getValue(f),
-                                    modifier = if (selected) Modifier.focusRequester(autoFocus(openMenu == HeaderMenu.FILTER, openMenu)) else Modifier,
-                                    selected = selected,
-                                ) {
-                                    vm.updateSettings(vm.settings.copy(filter = f))
-                                    openMenu = null
-                                }
-                            }
-                            HeaderMenu.SORT -> AppSort.entries.forEach { s ->
-                                val selected = s == vm.settings.sort
-                                MenuItem(
-                                    Res.drawable.ic_sort,
-                                    SORT_LABELS.getValue(s),
-                                    modifier = if (selected) Modifier.focusRequester(autoFocus(openMenu == HeaderMenu.SORT, openMenu)) else Modifier,
-                                    selected = selected,
-                                ) {
-                                    vm.updateSettings(vm.settings.copy(sort = s))
-                                    openMenu = null
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun DropdownTrigger(
-    icon: DrawableResource,
-    label: String,
-    active: Boolean,
-    expanded: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val c = MaterialTheme.colorScheme
-    val highlighted = active || expanded
-    val bg by animateColorAsState(
-        if (highlighted) c.primaryContainer else c.surfaceContainer,
-        MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "bg",
-    )
-    val fg by animateColorAsState(
-        if (highlighted) c.onPrimaryContainer else c.onSurface,
-        MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "fg",
-    )
-    val iconTint by animateColorAsState(
-        if (highlighted) c.onPrimaryContainer else c.onSurfaceVariant,
-        MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "ico",
-    )
-    val chevronRot by animateFloatAsState(
-        if (expanded) 180f else 0f,
-        MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "chev",
-    )
-    Row(
-        modifier
-            .height(44.dp)
-            .focusRing(focused, CircleShape, gap = 3.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .clickable(interaction, ripple(), onClick = onClick)
-            .padding(start = 14.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Ico(icon, tint = iconTint, size = 18.dp)
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Ico(
-            Res.drawable.ic_g_expand_more,
-            modifier = Modifier.graphicsLayer { rotationZ = chevronRot },
-            tint = iconTint,
-            size = 18.dp,
-        )
+        DropdownOverlay(menus)
     }
 }
 

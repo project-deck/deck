@@ -107,8 +107,10 @@ fun GalleryScreen(vm: MainViewModel) {
     // Selection mode: null when off. Long press (A or touch) turns it on.
     var selected by remember { mutableStateOf<Set<Long>?>(null) }
 
+    val menus = rememberDropdownHost()
     BackHandler {
         when {
+            menus.isOpen -> menus.close()
             viewing != null -> { viewing = null; returnTick++ }
             selected != null -> selected = null
             else -> vm.galleryOpen = false
@@ -143,11 +145,10 @@ fun GalleryScreen(vm: MainViewModel) {
 
     val headerFocus = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
-    val opener = rememberChoiceOpener()
     val c = MaterialTheme.colorScheme
 
-    Box(Modifier.fillMaxSize().background(c.background)) {
-        FocusLayer(blocked = viewing != null, Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(c.background).dropdownRoot(menus)) {
+        FocusLayer(blocked = viewing != null || menus.isOpen, Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier
@@ -190,23 +191,17 @@ fun GalleryScreen(vm: MainViewModel) {
                         Spacer(Modifier.width(12.dp))
                     }
                     val albums = remember(all) { PhotoRepository.albums(all) }
-                    DropdownTrigger(
+                    val keys = listOf<String?>(null) + albums.map { it.key }
+                    menus.Trigger(
                         icon = Res.drawable.ic_filter_list,
                         label = album?.let(PhotoRepository::albumName) ?: "All",
                         active = album != null,
-                        expanded = false,
+                        options = listOf(DropdownOption("All")) + albums.map { DropdownOption(it.name) },
+                        selected = keys.indexOf(album).coerceAtLeast(0),
                         modifier = Modifier
-                            .focusRequester(opener.row)
                             .focusRequester(headerFocus)
                             .focusProperties { down = gridFocus },
-                    ) {
-                        val keys = listOf<String?>(null) + albums.map { it.key }
-                        opener.open(ChoicePopup(
-                            "Album",
-                            listOf(ChoiceOption("All")) + albums.map { ChoiceOption(it.name) },
-                            keys.indexOf(album).coerceAtLeast(0),
-                        ) { i -> album = keys[i] })
-                    }
+                    ) { i -> album = keys[i] }
                 }
 
                 when {
