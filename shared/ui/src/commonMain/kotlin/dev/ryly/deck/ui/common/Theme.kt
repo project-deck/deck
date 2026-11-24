@@ -133,10 +133,11 @@ val ColorScheme.isDark: Boolean get() = background.luminance() < 0.5f
 fun widgetColors(color: String): AccentColors {
     val c = MaterialTheme.colorScheme
     return when (color) {
+        // The dim container is the theme's own gray (neutral tone 12 dark, 90 light), as before.
         "white" -> if (c.isDark) {
-            AccentColors(Color(0xFF1F1F1F), Color.White, Color.White, Color.Black)
+            AccentColors(c.surfaceContainer, Color.White, Color.White, Color.Black)
         } else {
-            AccentColors(Color(0xFFE3E3E3), Color.Black, Color.Black, Color.White)
+            AccentColors(c.surfaceContainerHighest, Color.Black, Color.Black, Color.White)
         }
         "primary" -> AccentColors(c.primaryContainer, c.onPrimaryContainer, c.primary, c.onPrimary)
         "secondary" -> AccentColors(c.secondaryContainer, c.onSecondaryContainer, c.secondary, c.onSecondary)
