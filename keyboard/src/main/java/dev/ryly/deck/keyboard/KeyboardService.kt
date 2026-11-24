@@ -31,8 +31,10 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 /**
- * Deck Keyboard: a full-screen, gamepad-first keyboard. It types into its own text field, and
- * by default replaces the app's text only on OK ([KbSettings.liveTyping] sends each key instead).
+ * Deck Keyboard: a gamepad-first keyboard. On a wide screen it covers the screen and types into
+ * its own text field, and by default replaces the app's text only on OK ([KbSettings.liveTyping]
+ * sends each key instead). On a narrow one (held upright) it's [inline]: a phone-style keyboard
+ * at the bottom that types straight into the app's field.
  */
 class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner, EditSink {
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -49,6 +51,11 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     val opened = mutableIntStateOf(0)
     /** Closing: the UI plays the open animation in reverse, then calls [hideNow]. */
     val closingAnim = mutableStateOf(false)
+    /**
+     * The screen is narrower than it's tall: the keyboard sits at the bottom like a phone's,
+     * resizes the app, and types into the app's own field. Set on each showing.
+     */
+    val inline = mutableStateOf(false)
     private var live = false
     /** Where the app's text starts in its field, or -1 when the app doesn't share its text. */
     private var appStart = -1
@@ -78,6 +85,9 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     }
 
     // ---- Window: a full-screen overlay that doesn't resize the app ----------------------------
+    //
+    // Inline (a narrow screen), the window is only as tall as the keyboard instead, at the
+    // bottom, and Android sizes the app and animates the keyboard in as for any other keyboard.
     //
     // The window covers the screen, but tells Android the keyboard is only a few pixels tall
     // (REPORTED_PX), so the app underneath keeps its size. Android animates a keyboard window
@@ -158,7 +168,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
      */
     @Suppress("DEPRECATION")
     override fun onConfigureWindow(win: android.view.Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
-        win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, if (inline.value) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT)
+        win.setGravity(Gravity.BOTTOM)
         win.attributes = win.attributes.apply { setFitInsetsTypes(0) }
         WindowCompat.setDecorFitsSystemWindows(win, false)
         win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -168,18 +179,20 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         win.setWindowAnimations(0)
     }
 
+    /** Sizes the window for the mode: the whole screen, or only the keyboard when [inline]. */
     private fun fillScreen() {
         val w = window.window ?: return
         onConfigureWindow(w, false, false)
+        val height = if (inline.value) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
         w.findViewById<View>(android.R.id.inputArea)?.let { area ->
             area.layoutParams = area.layoutParams?.apply {
-                height = ViewGroup.LayoutParams.MATCH_PARENT
+                this.height = height
                 (this as? LinearLayout.LayoutParams)?.gravity = Gravity.BOTTOM
                 (this as? FrameLayout.LayoutParams)?.gravity = Gravity.BOTTOM
             }
         }
-        view?.let { v -> v.layoutParams = v.layoutParams?.apply { height = ViewGroup.LayoutParams.MATCH_PARENT } }
-        if (blurs()) {
+        view?.let { v -> v.layoutParams = v.layoutParams?.apply { this.height = height } }
+        if (blurs() && !inline.value) {
             w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             setBlur(1f) // Faded out on close (setBlur), back to full here.
         } else w.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -198,11 +211,33 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
+        // Inline, the window is the keyboard: the app resizes to what's above it, and touches
+        // there reach the app (super's insets).
+        if (inline.value) return
         val screen = getSystemService(WindowManager::class.java)?.currentWindowMetrics?.bounds?.height() ?: 0
         val h = maxOf(window.window?.decorView?.height ?: 0, screen)
         outInsets.contentTopInsets = h - REPORTED_PX
         outInsets.visibleTopInsets = h - REPORTED_PX
         outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_FRAME
+    }
+
+    /** Whether the screen is narrower than it's tall right now, so the keyboard goes [inline]. */
+    private fun narrowScreen(): Boolean {
+        val b = getSystemService(WindowManager::class.java)?.currentWindowMetrics?.bounds ?: return false
+        return b.width() < b.height()
+    }
+
+    /**
+     * Turning the screen while the keyboard shows starts it again in the new mode (Android calls
+     * onStartInputView again). Text typed into the keyboard's own field goes to the app first,
+     * so it isn't lost.
+     */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        if (isInputViewShown && !live && !closing) {
+            state.commitComposing()
+            pushText()
+        }
+        super.onConfigurationChanged(newConfig)
     }
 
     /** The window is on screen: play the open animation. */
@@ -217,10 +252,13 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         restoreUi()
-        fillScreen()
         // A restart skips onFinishInputView: don't let the next composing text replace the last.
         if (live && state.composing.isNotEmpty()) currentInputConnection?.finishComposingText()
-        live = settings.liveTyping
+        inline.value = narrowScreen()
+        fillScreen()
+        // Inline, there's no field of its own: every key goes straight to the app.
+        live = settings.liveTyping || inline.value
+        handler.removeCallbacks(checkSync)
         closing = false
         closingAnim.value = false
         handler.removeCallbacks(hideFallback)
@@ -231,11 +269,15 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         appLength = et?.text?.length ?: 0
         val text = et?.text?.toString().orEmpty()
         // Tell native EditText/TextView fields we're full-screen so they hide touch caret handles.
-        currentInputConnection?.reportFullscreenMode(true)
+        // Inline, the app's field is the one in use, handles and all.
+        currentInputConnection?.reportFullscreenMode(!inline.value)
         // Without the app's text (games, terminals), start empty and insert at its cursor.
         state.recentEmojis = Store.recentEmojis
-        state.start(Field.of(info), if (et != null) text else "", Grid.of(settings), settings.layouts.firstOrNull() ?: KeyboardLayout.ENGLISH)
-        if (et != null && live) moveAppCursor(et, state.cursor)
+        // Inline, typing goes on from the app's cursor; otherwise from the end of the text.
+        val cursor = if (inline.value && et != null) et.selectionEnd.coerceIn(0, text.length) else text.length
+        val grid = Grid.of(settings, narrow = inline.value)
+        state.start(Field.of(info), if (et != null) text else "", grid, settings.layouts.firstOrNull() ?: KeyboardLayout.ENGLISH, cursor)
+        if (et != null && live && !inline.value) moveAppCursor(et, state.cursor)
         refreshSuggestions()
     }
 
@@ -245,6 +287,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     override fun onFinishInputView(finishingInput: Boolean) {
         endHold(tap = false)
+        handler.removeCallbacks(checkSync)
         // Typing live, the composing syllable is already in the app: keep it there as plain text.
         if (live && state.composing.isNotEmpty()) currentInputConnection?.finishComposingText()
         KeyboardShown.shown = false
@@ -258,16 +301,19 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     // ---- Edits, mirrored into the app when typing live -----------------------------------------
 
     override fun inserted(text: String) {
+        lastEdit = SystemClock.uptimeMillis()
         if (live) currentInputConnection?.commitText(text, 1)
         refreshSuggestions()
     }
 
     override fun deleted(before: Int) {
+        lastEdit = SystemClock.uptimeMillis()
         if (live) currentInputConnection?.deleteSurroundingText(before, 0)
         refreshSuggestions()
     }
 
     override fun moved(cursor: Int, delta: Int) {
+        lastEdit = SystemClock.uptimeMillis()
         if (live) {
             val ic = currentInputConnection
             if (appStart >= 0) ic?.setSelection(appStart + cursor, appStart + cursor)
@@ -277,7 +323,53 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     }
 
     override fun composed(text: String) {
+        lastEdit = SystemClock.uptimeMillis()
         if (live) currentInputConnection?.setComposingText(text, 1)
+        refreshSuggestions()
+    }
+
+    // ---- Inline: following the app's field ------------------------------------------------------
+    //
+    // Inline, the app's field can change without the keyboard: a tap moves its cursor, the app
+    // clears it after sending. The keyboard keeps a copy of the text (for suggestions, shift and
+    // picking a word), so it reads the field again when the cursor isn't where it expects.
+    // The app reports each of the keyboard's own edits a moment later, so right after one, it
+    // waits a little and checks once things settle.
+
+    private var lastEdit = 0L
+
+    override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (!inline.value || !isInputViewShown || closing || appStart < 0) return
+        if (inSync(newSelStart, newSelEnd)) return
+        handler.removeCallbacks(checkSync)
+        if (SystemClock.uptimeMillis() - lastEdit < SETTLE_MS) handler.postDelayed(checkSync, SETTLE_MS)
+        else syncFromApp()
+    }
+
+    private fun inSync(selStart: Int, selEnd: Int): Boolean {
+        val at = appStart + state.cursor
+        return selEnd == at + state.composing.length && (selStart == selEnd || state.composing.isNotEmpty())
+    }
+
+    private val checkSync = Runnable {
+        if (!inline.value || !isInputViewShown || closing) return@Runnable
+        val et = currentInputConnection?.getExtractedText(ExtractedTextRequest(), 0) ?: return@Runnable
+        if (et.startOffset + et.selectionEnd != appStart + state.cursor + state.composing.length || et.text?.toString().orEmpty() != appTextMirror()) syncFromApp(et)
+    }
+
+    /** What the app's field holds, as far as the keyboard knows. */
+    private fun appTextMirror(): String = state.text.substring(0, state.cursor) + state.composing + state.text.substring(state.cursor)
+
+    private fun syncFromApp(known: ExtractedText? = null) {
+        val ic = currentInputConnection ?: return
+        val et = known ?: ic.getExtractedText(ExtractedTextRequest(), 0) ?: return
+        // Whatever was being composed stays in the app as it is.
+        if (state.composing.isNotEmpty()) ic.finishComposingText()
+        appStart = et.startOffset
+        val text = et.text?.toString().orEmpty()
+        appLength = text.length
+        state.sync(text, et.selectionEnd.coerceIn(0, text.length))
         refreshSuggestions()
     }
 
@@ -300,17 +392,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         if (closing) return
         state.commitComposing()
         val ic = currentInputConnection
-        if (ic != null && !live) {
-            ic.beginBatchEdit()
-            if (appStart >= 0) {
-                ic.setSelection(appStart, appStart + appLength)
-                ic.commitText(state.text, 1)
-                ic.setSelection(appStart + state.cursor, appStart + state.cursor)
-            } else if (state.text.isNotEmpty()) {
-                ic.commitText(state.text, 1)
-            }
-            ic.endBatchEdit()
-        }
+        if (!live) pushText()
         val field = state.field
         if (ic != null && !field.multiLine) {
             when (field.action) {
@@ -320,6 +402,21 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             }
         }
         close()
+    }
+
+    /** Puts the keyboard's own text into the app's field, in place of what was there. */
+    private fun pushText() {
+        val ic = currentInputConnection ?: return
+        ic.beginBatchEdit()
+        if (appStart >= 0) {
+            ic.setSelection(appStart, appStart + appLength)
+            ic.commitText(state.text, 1)
+            ic.setSelection(appStart + state.cursor, appStart + state.cursor)
+        } else if (state.text.isNotEmpty()) {
+            ic.commitText(state.text, 1)
+        }
+        ic.endBatchEdit()
+        appLength = state.text.length
     }
 
     /** Cancel: close without changing the app's text. */
@@ -333,7 +430,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         state.closeAccents()
         state.closeLayoutPicker()
         endHold(tap = false)
-        if (!settings.animations) {
+        // Inline, Android animates the keyboard out itself.
+        if (!settings.animations || inline.value) {
             hideNow()
             return
         }
@@ -361,7 +459,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             Fn.CHAR -> state.typeChar(state.charOf(key))
             Fn.BACKSPACE -> state.backspace()
             Fn.RETURN -> state.insert("\n")
-            Fn.OK -> submit()
+            Fn.OK -> if (state.okIsReturn) state.insert("\n") else submit()
             Fn.SHIFT -> state.toggleShift()
             Fn.SYMBOLS -> state.toggleLayer(Layer.SYMBOLS)
             Fn.ACCENTS -> state.toggleLayer(Layer.ACCENTS)
@@ -729,6 +827,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         private const val REPORTED_PX = 4
         /** How long the keyboard stays hidden before it lets go of its UI. */
         private const val RELEASE_UI_MS = 60_000L
+        /** How long the app takes to report the keyboard's own edits, at most (inline). */
+        private const val SETTLE_MS = 300L
         private val REPEATING = setOf(Fn.BACKSPACE, Fn.LEFT, Fn.RIGHT, Fn.SPACE)
 
         /** Keys the system handles: volume, power, Home. */

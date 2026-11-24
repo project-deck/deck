@@ -83,6 +83,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.ui.common.AppTheme
+import dev.ryly.deck.ui.common.NarrowPageHeader
+import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.res.Res
+import dev.ryly.deck.res.ic_chevron_right
+import dev.ryly.deck.ui.common.SettingsPanes
+import dev.ryly.deck.ui.common.rememberSettingsPanes
+import androidx.compose.foundation.layout.fillMaxWidth
 import dev.ryly.deck.ui.common.isDark
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -191,6 +198,14 @@ class SettingsActivity : ComponentActivity() {
 
         fun update(change: (KbSettings) -> KbSettings) = Store.update(context, change)
 
+        // On a narrow screen, one level at a time: the tabs, or one tab's page.
+        val panes = rememberSettingsPanes()
+        fun leavePage() {
+            if (!panes.back()) return
+            // Back on the tab that opened the page (gamepad rule 3).
+            if (keyboardMode) scope.launch { delay(60); runCatching { initialTabFocus.requestFocus() } }
+        }
+
         // Trying the keyboard: an invisible field takes focus and opens it. When the keyboard
         // closes, focus goes back to the control it was opened from.
         var trying by remember { mutableStateOf(false) }
@@ -217,6 +232,7 @@ class SettingsActivity : ComponentActivity() {
             else if (trying && tryShown) trying = false
         }
         BackHandler(enabled = trying) { trying = false }
+        BackHandler(enabled = !trying && panes.showingPage) { leavePage() }
         RestoreFocus(covered = trying, last = last)
         LaunchedEffect(Unit) { delay(50); if (keyboardMode) runCatching { initialTabFocus.requestFocus() } }
 
@@ -247,130 +263,153 @@ class SettingsActivity : ComponentActivity() {
             FocusLayer(blocked = { popups.open != null }, Modifier.fillMaxSize()) {
                 ProvideLastRow(last) {
                     // System bars and cutout only (not IME), so opening the keyboard to try it never shifts the page.
-                    Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
-                        // Scrolls when the tabs don't fit (a small or wide screen).
-                        Column(
-                            Modifier
-                                .width(300.dp)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(start = 28.dp, top = 28.dp, end = 12.dp, bottom = 28.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                "Deck Keyboard",
-                                style = MaterialTheme.typography.headlineSmall,
-                                modifier = Modifier.padding(start = 20.dp, bottom = 20.dp),
-                            )
+                    SettingsPanes(
+                        panes,
+                        tabsWidth = 300.dp,
+                        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+                        tabs = { narrow ->
+                            // Scrolls when the tabs don't fit (a small or wide screen).
                             Column(
                                 Modifier
-                                    .focusRequester(railFocus)
-                                    .focusRestorer()
-                                    .focusGroup(),
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = if (narrow) 16.dp else 28.dp, top = 28.dp, end = if (narrow) 16.dp else 12.dp, bottom = 28.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                SettingsSection.entries.forEach { sec ->
-                                    NavItem(
-                                        icon = sec.icon,
-                                        label = sec.label,
-                                        selected = section == sec,
-                                        modifier = (if (sec == section) Modifier.focusRequester(initialTabFocus) else Modifier)
-                                            .onKeyEvent {
-                                                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
-                                                    focusSection()
-                                                    true
-                                                } else false
-                                            },
-                                        trailing = {
-                                            if (sec == SettingsSection.SETUP && enabled && selected) {
-                                                Icon(
-                                                    painterResource(R.drawable.ic_check),
-                                                    null,
-                                                    tint = scheme.primary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                        },
-                                    ) {
-                                        section = sec
-                                        if (inputMode != InputMode.Touch) focusSectionTop()
-                                    }
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                val hints = rememberGamepadConnected()
-                                NavItem(
-                                    icon = R.drawable.ic_keyboard,
-                                    label = "Try it",
-                                    selected = false,
-                                    selectOnFocus = false,
-                                    enabled = selected,
-                                    modifier = Modifier.onKeyEvent {
-                                        if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
-                                            focusSection()
-                                            true
-                                        } else false
-                                    },
-                                    trailing = {
-                                        if (hints) {
-                                            Box(
-                                                Modifier.heightIn(min = 20.dp).clip(CircleShape)
-                                                    .background(scheme.onSurfaceVariant.copy(alpha = 0.16f))
-                                                    .padding(horizontal = 7.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text("X", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                                            }
-                                        }
-                                    },
-                                ) { openTry() }
-                            }
-                        }
-
-                        val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-                        AnimatedContent(
-                            section,
-                            transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
-                            modifier = Modifier.weight(1f),
-                            label = "section",
-                        ) { sec ->
-                            val layoutsKey = if (sec == SettingsSection.LAYOUTS) Store.settings.layouts else Unit
-                            val slot = remember(sec, layoutsKey) { FirstSettingSlot(sectionFirst.getValue(sec)) }
-                            val scroll = sectionScrolls.getValue(sec)
-                            // Scroll a row and a half ahead of focus (gamepad guide, rule 6).
-                            CompositionLocalProvider(
-                                LocalFirstSetting provides slot,
-                                LocalLastSetting provides lastSetting.forSection(sec),
-                                LocalBringIntoViewSpec provides rememberShowAhead(140.dp),
-                            ) {
+                                Text(
+                                    "Deck Keyboard",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    modifier = Modifier.padding(start = 20.dp, bottom = 20.dp),
+                                )
                                 Column(
                                     Modifier
-                                        .fillMaxSize()
-                                        .focusProperties {
-                                            left = railFocus
-                                            onExit = {
-                                                if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down) {
-                                                    cancelFocusChange()
+                                        .focusRequester(railFocus)
+                                        .focusRestorer()
+                                        .focusGroup(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    SettingsSection.entries.forEach { sec ->
+                                        NavItem(
+                                            icon = sec.icon,
+                                            label = sec.label,
+                                            // One level at a time: no tab looks picked, and focus never opens one (gamepad rule 1).
+                                            selected = !narrow && section == sec,
+                                            selectOnFocus = !narrow,
+                                            modifier = (if (sec == section) Modifier.focusRequester(initialTabFocus) else Modifier)
+                                                .onKeyEvent {
+                                                    if (!narrow && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                                        focusSection()
+                                                        true
+                                                    } else false
+                                                },
+                                            trailing = {
+                                                if (sec == SettingsSection.SETUP && enabled && selected) {
+                                                    Icon(
+                                                        painterResource(R.drawable.ic_check),
+                                                        null,
+                                                        tint = scheme.primary,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                } else if (narrow) {
+                                                    Ico(Res.drawable.ic_chevron_right, tint = scheme.onSurfaceVariant, size = 20.dp)
+                                                }
+                                            },
+                                        ) {
+                                            section = sec
+                                            if (narrow) panes.pageOpen = true
+                                            if (inputMode != InputMode.Touch) {
+                                                if (narrow) scope.launch { delay(60); focusSectionTop() } else focusSectionTop()
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    val hints = rememberGamepadConnected()
+                                    NavItem(
+                                        icon = R.drawable.ic_keyboard,
+                                        label = "Try it",
+                                        selected = false,
+                                        selectOnFocus = false,
+                                        enabled = selected,
+                                        modifier = Modifier.onKeyEvent {
+                                            if (!narrow && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                                focusSection()
+                                                true
+                                            } else false
+                                        },
+                                        trailing = {
+                                            if (hints) {
+                                                Box(
+                                                    Modifier.heightIn(min = 20.dp).clip(CircleShape)
+                                                        .background(scheme.onSurfaceVariant.copy(alpha = 0.16f))
+                                                        .padding(horizontal = 7.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text("X", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        },
+                                    ) { openTry() }
+                                }
+                            }
+                        },
+                        page = { narrow ->
+                            val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                            AnimatedContent(
+                                section,
+                                transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
+                                modifier = Modifier.fillMaxSize(),
+                                label = "section",
+                            ) { sec ->
+                                val layoutsKey = if (sec == SettingsSection.LAYOUTS) Store.settings.layouts else Unit
+                                val slot = remember(sec, layoutsKey) { FirstSettingSlot(sectionFirst.getValue(sec)) }
+                                val scroll = sectionScrolls.getValue(sec)
+                                // Scroll a row and a half ahead of focus (gamepad guide, rule 6).
+                                CompositionLocalProvider(
+                                    LocalFirstSetting provides slot,
+                                    LocalLastSetting provides lastSetting.forSection(sec),
+                                    LocalBringIntoViewSpec provides rememberShowAhead(140.dp),
+                                ) {
+                                    Column(Modifier.fillMaxSize()) {
+                                        if (narrow) NarrowPageHeader(sec.label, onBack = ::leavePage, Modifier.padding(top = 12.dp))
+                                        Column(
+                                            Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .focusProperties {
+                                                    if (!narrow) left = railFocus
+                                                    onExit = {
+                                                        // Narrow, there's nothing beside the page either.
+                                                        val d = requestedFocusDirection
+                                                        if (d == FocusDirection.Up || d == FocusDirection.Down || (narrow && (d == FocusDirection.Left || d == FocusDirection.Right))) {
+                                                            cancelFocusChange()
+                                                        }
+                                                    }
+                                                }
+                                                .focusGroup()
+                                                .verticalScroll(scroll)
+                                                .padding(
+                                                    start = if (narrow) 16.dp else 24.dp,
+                                                    end = if (narrow) 16.dp else 56.dp,
+                                                    top = if (narrow) 20.dp else 40.dp,
+                                                    bottom = 48.dp,
+                                                )
+                                                .widthIn(max = 820.dp),
+                                            verticalArrangement = Arrangement.spacedBy(28.dp),
+                                        ) {
+                                            when (sec) {
+                                                SettingsSection.SETUP -> SetupSection(enabled, selected)
+                                                SettingsSection.TYPING -> TypingSection(popups, ::update)
+                                                SettingsSection.LOOK -> LookSection(::update)
+                                                SettingsSection.LAYOUTS -> LayoutsSection(popups, ::update) {
+                                                    if (keyboardMode) scope.launch { delay(50); focusSectionTop() }
                                                 }
                                             }
                                         }
-                                        .focusGroup()
-                                        .verticalScroll(scroll)
-                                        .padding(start = 24.dp, end = 56.dp, top = 40.dp, bottom = 48.dp)
-                                        .widthIn(max = 820.dp),
-                                    verticalArrangement = Arrangement.spacedBy(28.dp),
-                                ) {
-                                    when (sec) {
-                                        SettingsSection.SETUP -> SetupSection(enabled, selected)
-                                        SettingsSection.TYPING -> TypingSection(popups, ::update)
-                                        SettingsSection.LOOK -> LookSection(::update)
-                                        SettingsSection.LAYOUTS -> LayoutsSection(popups, ::update) {
-                                            if (keyboardMode) scope.launch { delay(50); focusSectionTop() }
-                                        }
                                     }
                                 }
                             }
-                        }
-                    }
+                        },
+                    )
                 }
             }
             PopupHost(popups)

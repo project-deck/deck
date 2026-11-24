@@ -164,6 +164,15 @@ fun SettingsScreen(vm: MainViewModel) {
     }
 
     val railFocus = remember { FocusRequester() }
+    // On a narrow screen, one level at a time: the tabs, or one tab's page (SettingsPanes).
+    val panes = rememberSettingsPanes()
+    val selectedTab = remember { FocusRequester() }
+    fun leavePage() {
+        if (!panes.back()) return
+        // Back on the tab that opened the page (gamepad rule 3).
+        if (inputMode == InputMode.Keyboard) scope.launch { kotlinx.coroutines.delay(60); runCatching { selectedTab.requestFocus() } }
+    }
+    BackHandler(enabled = panes.showingPage && !vm.hiddenAppsOpen) { leavePage() }
     val sectionFirst = remember { SettingsSection.entries.associateWith { FocusRequester() } }
     val sectionScrolls = remember { SettingsSection.entries.associateWith { androidx.compose.foundation.ScrollState(0) } }
 
@@ -205,15 +214,14 @@ fun SettingsScreen(vm: MainViewModel) {
     val edge = LocalEdge.current
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         FocusLayer(blocked = vm.hiddenAppsOpen, Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxSize()) {
+            SettingsPanes(panes, tabsWidth = 272.dp + edge.h(28.dp), Modifier.fillMaxSize(), tabs = { narrow ->
                 // Scrolls when the tabs don't fit (a high UI scale).
                 Column(
                     Modifier
-                        .padding(start = edge.h(28.dp))
-                        .width(272.dp)
-                        .fillMaxHeight()
+                        .padding(start = edge.h(if (narrow) 16.dp else 28.dp))
+                        .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(top = edge.v(28.dp), end = 12.dp, bottom = edge.v(28.dp)),
+                        .padding(top = edge.v(28.dp), end = if (narrow) edge.h(16.dp) else 12.dp, bottom = edge.v(28.dp)),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 20.dp)) {
@@ -238,17 +246,23 @@ fun SettingsScreen(vm: MainViewModel) {
                             NavItem(
                                 icon = icon,
                                 label = label,
-                                selected = vm.settingsSection == sec,
-                                modifier = (if (sec == vm.settingsSection) Modifier.focusRequester(autoFocus()) else Modifier)
+                                // One level at a time: no tab looks picked, and focus never opens one (gamepad rule 1).
+                                selected = !narrow && vm.settingsSection == sec,
+                                selectOnFocus = !narrow,
+                                modifier = (if (sec == vm.settingsSection) Modifier.focusRequester(autoFocus()).focusRequester(selectedTab) else Modifier)
                                     .onKeyEvent {
-                                        if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                        if (!narrow && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
                                             focusSection()
                                             true
                                         } else false
                                     },
+                                trailing = if (narrow) { { Ico(Res.drawable.ic_chevron_right, tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp) } } else null,
                             ) {
                                 vm.settingsSection = sec
-                                if (inputMode != InputMode.Touch) focusSectionTop()
+                                if (narrow) panes.pageOpen = true
+                                if (inputMode != InputMode.Touch) {
+                                    if (narrow) scope.launch { kotlinx.coroutines.delay(60); focusSectionTop() } else focusSectionTop()
+                                }
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -258,7 +272,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             selected = false,
                             selectOnFocus = false,
                             modifier = Modifier.onKeyEvent {
-                                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                if (!narrow && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
                                     focusSection()
                                     true
                                 } else false
@@ -266,11 +280,12 @@ fun SettingsScreen(vm: MainViewModel) {
                         ) { runCatching { context.startActivity(AppRepository.SETTINGS) } }
                     }
                 }
+            }, page = { narrow ->
                 val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                 AnimatedContent(
                     vm.settingsSection,
                     transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     label = "section",
                 ) { sec ->
                     val slot = remember(sec) { FirstSettingSlot(sectionFirst.getValue(sec)) }
@@ -281,35 +296,49 @@ fun SettingsScreen(vm: MainViewModel) {
                         LocalLastSetting provides lastSetting.forSection(sec),
                         androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberShowAhead(140.dp),
                     ) {
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .focusProperties {
-                                    left = railFocus
-                                    // Up from the first setting and Down from the last stay put.
-                                    onExit = {
-                                        if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down) {
-                                            cancelFocusChange()
+                        Column(Modifier.fillMaxSize()) {
+                            if (narrow) NarrowPageHeader(
+                                SECTIONS.first { it.first == sec }.third, onBack = ::leavePage,
+                                Modifier.padding(start = edge.h(0.dp), top = edge.v(16.dp)),
+                            )
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .focusProperties {
+                                        if (!narrow) left = railFocus
+                                        // Up from the first setting and Down from the last stay put.
+                                        // Narrow, there's nothing beside the page either.
+                                        onExit = {
+                                            val d = requestedFocusDirection
+                                            if (d == FocusDirection.Up || d == FocusDirection.Down || (narrow && (d == FocusDirection.Left || d == FocusDirection.Right))) {
+                                                cancelFocusChange()
+                                            }
                                         }
                                     }
+                                    .focusGroup()
+                                    .verticalScroll(scroll)
+                                    .padding(
+                                        start = if (narrow) edge.h(16.dp) else 24.dp,
+                                        end = edge.h(if (narrow) 16.dp else 56.dp),
+                                        top = edge.v(if (narrow) 20.dp else 40.dp),
+                                        bottom = edge.v(48.dp),
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(28.dp),
+                            ) {
+                                when (sec) {
+                                    SettingsSection.SETUP -> SetupSection(vm)
+                                    SettingsSection.APPEARANCE -> AppearanceSection(vm)
+                                    SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { recents -> vm.hiddenAppsRecents = recents; vm.hiddenAppsOpen = true })
+                                    SettingsSection.DECK -> DeckSection(vm)
+                                    SettingsSection.INTEGRATIONS -> IntegrationsSection(vm)
+                                    SettingsSection.ABOUT -> AboutSection(vm)
                                 }
-                                .focusGroup()
-                                .verticalScroll(scroll)
-                                .padding(start = 24.dp, end = edge.h(56.dp), top = edge.v(40.dp), bottom = edge.v(48.dp)),
-                            verticalArrangement = Arrangement.spacedBy(28.dp),
-                        ) {
-                            when (sec) {
-                                SettingsSection.SETUP -> SetupSection(vm)
-                                SettingsSection.APPEARANCE -> AppearanceSection(vm)
-                                SettingsSection.HOME -> HomeSection(vm, onOpenHiddenApps = { recents -> vm.hiddenAppsRecents = recents; vm.hiddenAppsOpen = true })
-                                SettingsSection.DECK -> DeckSection(vm)
-                                SettingsSection.INTEGRATIONS -> IntegrationsSection(vm)
-                                SettingsSection.ABOUT -> AboutSection(vm)
                             }
                         }
                     }
                 }
-            }
+            })
         }
 
         val motion = MaterialTheme.motionScheme
@@ -391,6 +420,7 @@ internal fun NavItem(
     selected: Boolean,
     modifier: Modifier,
     selectOnFocus: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -420,7 +450,9 @@ internal fun NavItem(
             label, style = MaterialTheme.typography.titleMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) c.onSecondaryContainer else c.onSurface,
+            modifier = if (trailing != null) Modifier.weight(1f) else Modifier,
         )
+        trailing?.invoke()
     }
 }
 

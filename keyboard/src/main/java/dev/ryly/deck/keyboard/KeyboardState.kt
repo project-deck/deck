@@ -173,11 +173,11 @@ class KeyboardState(private val sink: EditSink) {
      */
     val topCount: Int get() = leftTopCount
 
-    fun start(field: Field, text: String, grid: Grid, initialLayout: KeyboardLayout = KeyboardLayout.ENGLISH) {
+    fun start(field: Field, text: String, grid: Grid, initialLayout: KeyboardLayout = KeyboardLayout.ENGLISH, cursor: Int = text.length) {
         this.field = field
         this.grid = grid
         this.text = text
-        cursor = text.length
+        this.cursor = cursor.coerceIn(0, text.length)
         activeLayout = initialLayout
         engine = engineFor(initialLayout)
         composing = ""
@@ -194,9 +194,25 @@ class KeyboardState(private val sink: EditSink) {
         emojiAction = 0
         clearFlashes()
         if (topFocus >= 0) topFocus = -1
+        focusCol = focusCol.coerceAtMost(grid.cols - 1)
         if (!enabled(grid.at(focusRow, focusCol))) { focusRow = 1; focusCol = 0 }
         autoShift()
     }
+
+    /** The app's field changed on its own (inline): take its text and cursor, without telling [sink]. */
+    fun sync(text: String, cursor: Int) {
+        engine?.reset()
+        composing = ""
+        localCandidates = emptyList()
+        this.text = text
+        this.cursor = cursor.coerceIn(0, text.length)
+        accents = null
+        if (shift == Shift.ONCE) shift = Shift.OFF
+        autoShift()
+    }
+
+    /** The narrow grid's OK key types a new line in a multi-line field, like a phone's Return key. */
+    val okIsReturn: Boolean get() = grid.narrow && this.field.multiLine
 
     // ---- What keys type and whether they work -------------------------------------------------
 
@@ -411,25 +427,25 @@ class KeyboardState(private val sink: EditSink) {
             if (dCol != 0) topFocus = (topFocus + dCol).mod(topCount)
             else {
                 topFocus = -1
-                focusRow = if (dRow > 0) 0 else Grid.ROWS - 1
+                focusRow = if (dRow > 0) 0 else grid.rows - 1
                 if (!enabled(grid.at(focusRow, focusCol))) move(dRow, 0)
             }
             return
         }
         var r = focusRow
         var c = focusCol
-        repeat(Grid.ROWS + Grid.COLS) {
+        repeat(grid.rows + grid.cols) {
             val k = grid.at(r, c)
-            if (dCol != 0) c = (if (dCol > 0) k.col + k.w else k.col - 1).mod(Grid.COLS)
+            if (dCol != 0) c = (if (dCol > 0) k.col + k.w else k.col - 1).mod(grid.cols)
             if (dRow != 0) {
                 r = if (dRow > 0) k.row + k.h else k.row - 1
-                if (r !in 0 until Grid.ROWS) {
+                if (r !in 0 until grid.rows) {
                     if (topCount > 0) {
                         focusCol = c
                         topFocus = 0
                         return
                     }
-                    r = r.mod(Grid.ROWS)
+                    r = r.mod(grid.rows)
                 }
             }
             if (enabled(grid.at(r, c))) {

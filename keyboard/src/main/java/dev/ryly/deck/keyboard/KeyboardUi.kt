@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -117,6 +118,20 @@ private const val OPEN_MS = 220
 private const val CLOSE_MS = 140
 /** How long a key's tap tint flash fades out. */
 private const val FLASH_MS = 130
+
+// Inline (a narrow screen): smaller gaps and margins, and keys taller than wide, like a phone's.
+private val NARROW_GAP = 6.dp
+private val NARROW_SIDE = 6.dp
+private val NARROW_MAX_CELL = 56.dp
+/** At most this share of the screen's height goes to the keys, inline. */
+private const val NARROW_SHARE = 0.4f
+
+/** Sizes that differ between the full-screen and the inline keyboard. */
+private class KeyMetrics(val gap: Dp, val labelScale: Float, val badgeInset: Dp)
+
+private val WIDE_METRICS = KeyMetrics(GAP, 1f, 8.dp)
+private val NARROW_METRICS = KeyMetrics(NARROW_GAP, 1.3f, 3.dp)
+private val LocalKeyMetrics = compositionLocalOf { WIDE_METRICS }
 
 /** How see-through each layer is (Settings, Transparent keyboard). */
 private val LocalGlass = compositionLocalOf { Glass.OPAQUE }
@@ -180,6 +195,10 @@ fun KeyboardUi(svc: KeyboardService) {
         val hints = rememberGamepadConnected()
         val glass = svc.settings.glass
 
+        if (svc.inline.value) {
+            InlineKeyboard(svc, hints)
+            return@AppTheme
+        }
         CompositionLocalProvider(LocalGlass provides glass) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 // The dimmed app behind. Tapping it cancels, like a popup's backdrop.
@@ -191,13 +210,14 @@ fun KeyboardUi(svc: KeyboardService) {
                 )
 
                 // Keys fill the width; their height is what fits, never taller than wide.
-                val cw = (maxWidth - SIDE * 2 - GAP * (Grid.COLS - 1)) / Grid.COLS
+                val grid = svc.state.grid
+                val cw = (maxWidth - SIDE * 2 - GAP * (grid.cols - 1)) / grid.cols
                 // The window covers the system bars too.
                 val bars = with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) + WindowInsets.navigationBars.getBottom(this)).toDp() }
-                val byHeight = (maxHeight - bars - PANEL_TOP - TOP_ROW - GAP - PANEL_BOTTOM - FIELD_MIN - FIELD_PAD * 2 - GAP * (Grid.ROWS - 1)) / Grid.ROWS
+                val byHeight = (maxHeight - bars - PANEL_TOP - TOP_ROW - GAP - PANEL_BOTTOM - FIELD_MIN - FIELD_PAD * 2 - GAP * (grid.rows - 1)) / grid.rows
                 val ch = min(min(byHeight, MAX_CELL), cw)
-                val gridW = cw * Grid.COLS + GAP * (Grid.COLS - 1)
-                val gridH = ch * Grid.ROWS + GAP * (Grid.ROWS - 1)
+                val gridW = cw * grid.cols + GAP * (grid.cols - 1)
+                val gridH = ch * grid.rows + GAP * (grid.rows - 1)
 
                 // The text field comes in from the top and the keys from the bottom, both fading.
                 Column(Modifier.fillMaxSize()) {
@@ -237,6 +257,49 @@ fun KeyboardUi(svc: KeyboardService) {
                 }
                 svc.state.layoutPickerIndex?.let { LayoutPickerPopup(svc, it) }
             }
+        }
+    }
+}
+
+/**
+ * The inline keyboard, for a narrow screen: a phone-style panel at the bottom, as tall as its
+ * keys, that types straight into the app's field. No field of its own, no backdrop, and no
+ * animation of its own (Android slides it in). It's always opaque: the app sits above it, not
+ * behind.
+ */
+@Composable
+private fun InlineKeyboard(svc: KeyboardService, hints: Boolean) {
+    val grid = svc.state.grid
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    CompositionLocalProvider(LocalGlass provides Glass.OPAQUE, LocalKeyMetrics provides NARROW_METRICS) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = NARROW_GAP
+            val cw = (maxWidth - NARROW_SIDE * 2 - gap * (grid.cols - 1)) / grid.cols
+            val byHeight = (screenH * NARROW_SHARE - PANEL_TOP - TOP_ROW - gap * grid.rows) / grid.rows
+            val ch = minOf(cw * 1.4f, NARROW_MAX_CELL, byHeight).coerceAtLeast(minOf(cw, 36.dp))
+            val gridW = cw * grid.cols + gap * (grid.cols - 1)
+            val gridH = ch * grid.rows + gap * (grid.rows - 1)
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(frameColor())
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(top = PANEL_TOP, bottom = NARROW_SIDE * 2),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                TopRow(svc, hints, Modifier.width(gridW).height(TOP_ROW))
+                Box(Modifier.padding(top = gap).size(gridW, gridH)) {
+                    if (svc.state.activeLayout == KeyboardLayout.EMOJI) {
+                        EmojiPanel(svc, hints, cw, ch, gridH)
+                    } else {
+                        for (key in grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
+                    }
+                }
+            }
+            svc.state.accents?.let { a ->
+                AccentsPopup(svc, a, cw, ch, gridW, (maxWidth - gridW) / 2, PANEL_TOP + TOP_ROW + gap)
+            }
+            svc.state.layoutPickerIndex?.let { LayoutPickerPopup(svc, it) }
         }
     }
 }
@@ -366,10 +429,11 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
     val pickTopHint = if (hints) pickTopPad?.label else null
     val cancelHint = if (hints) svc.settings.padFor(Action.CANCEL)?.label else null
     val noPopup = s.layoutPickerIndex == null
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(GAP), verticalAlignment = Alignment.CenterVertically) {
+    val gap = LocalKeyMetrics.current.gap
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(GAP),
+            horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (s.field.password && !s.field.visiblePassword) {
@@ -457,6 +521,8 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
     val cell = min(cw, ch)
     val s = svc.state
     val scheme = MaterialTheme.colorScheme
+    val metrics = LocalKeyMetrics.current
+    val gap = metrics.gap
     val enabled = s.enabled(key)
     // Flash a slight tint on every tap and repeat instead of bouncing the key's scale.
     val flash = remember { Animatable(0f) }
@@ -483,8 +549,8 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
     val shape = keyShape(cell)
     Box(
         Modifier
-            .offset(x = (cw + GAP) * key.col, y = (ch + GAP) * key.row)
-            .size(cw * key.w + GAP * (key.w - 1), ch * key.h + GAP * (key.h - 1))
+            .offset(x = (cw + gap) * key.col, y = (ch + gap) * key.row)
+            .size(cw * key.w + gap * (key.w - 1), ch * key.h + gap * (key.h - 1))
             .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
             .clip(shape)
             .background(container.keyFill())
@@ -522,7 +588,7 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
                                     val n = a.chars.size
                                     val padPx = 6.dp.toPx()
                                     val cwPx = cw.toPx()
-                                    val gapPx = GAP.toPx()
+                                    val gapPx = gap.toPx()
                                     val wPx = cwPx * n + gapPx * (n - 1) + padPx * 2
                                     val keyLeftPx = (cwPx + gapPx) * key.col
                                     val popupLeftPx = (keyLeftPx + cwPx / 2 - wPx / 2).coerceIn(0f, (gridW.toPx() - wPx).coerceAtLeast(0f))
@@ -550,11 +616,11 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
         contentAlignment = Alignment.Center,
     ) {
         CompositionLocalProvider(LocalContentColor provides content) {
-            val badge = if (hints) badge(key)?.let { svc.settings.padFor(it)?.label } else null
+            val badge = if (hints) badge(key, s)?.let { svc.settings.padFor(it)?.label } else null
             // On one-cell keys, the badge takes the top corner, so the label moves down a little.
             val nudge = if (badge != null && key.w == 1) cell * 0.12f else 0.dp
             Box(Modifier.offset(y = nudge), contentAlignment = Alignment.Center) { KeyLabel(svc, key, cell) }
-            badge?.let { Badge(it, Modifier.align(Alignment.TopEnd)) }
+            badge?.let { Badge(it, Modifier.align(Alignment.TopEnd), metrics.badgeInset) }
         }
     }
 }
@@ -562,9 +628,10 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
 @Composable
 private fun KeyLabel(svc: KeyboardService, key: Key, cell: Dp) {
     val s = svc.state
-    val icon = cell * 0.4f
-    val size = with(LocalDensity.current) { (cell * 0.42f).toSp() }
-    val small = with(LocalDensity.current) { (cell * 0.28f).toSp() }
+    val k = LocalKeyMetrics.current.labelScale
+    val icon = cell * 0.4f * k
+    val size = with(LocalDensity.current) { (cell * 0.42f * k).toSp() }
+    val small = with(LocalDensity.current) { (cell * 0.28f * k).toSp() }
     when (key.fn) {
         Fn.CHAR -> Text(s.charOf(key).toString(), style = TextStyle(fontSize = size, fontFamily = MaterialTheme.typography.titleLarge.fontFamily, textAlign = TextAlign.Center))
         Fn.SYMBOLS -> Text("#+=", style = TextStyle(fontSize = small, fontFamily = MaterialTheme.typography.titleLarge.fontFamily))
@@ -581,7 +648,7 @@ private fun iconOf(fn: Fn, s: KeyboardState): Int = when (fn) {
     Fn.LEFT -> R.drawable.ic_left
     Fn.RIGHT -> R.drawable.ic_right
     Fn.SPACE -> R.drawable.ic_space
-    else -> when (s.field.action.takeUnless { s.field.multiLine }) {
+    else -> if (s.okIsReturn) R.drawable.ic_return else when (s.field.action.takeUnless { s.field.multiLine }) {
         EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search
         EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_go
         EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send
@@ -607,10 +674,11 @@ private fun Modifier.ringGap(show: Boolean, radius: Dp, color: Color): Modifier 
 }
 
 /** The shortcut that does the same as a key; its button shows on the key while using the gamepad. */
-private fun badge(key: Key): Action? = when (key.fn) {
+private fun badge(key: Key, s: KeyboardState): Action? = when (key.fn) {
     Fn.BACKSPACE -> Action.BACKSPACE
     Fn.SPACE -> Action.SPACE
-    Fn.OK -> Action.OK
+    // Not when the key types a new line: the OK button still closes.
+    Fn.OK -> Action.OK.takeUnless { s.okIsReturn }
     Fn.SHIFT -> Action.SHIFT
     Fn.SYMBOLS -> Action.SYMBOLS
     Fn.LEFT -> Action.CURSOR_LEFT
@@ -644,14 +712,16 @@ private fun AccentsPopup(svc: KeyboardService, a: Accents, cw: Dp, ch: Dp, gridW
     val cell = min(cw, ch)
     val s = svc.state
     val scheme = MaterialTheme.colorScheme
+    val metrics = LocalKeyMetrics.current
+    val gap = metrics.gap
     val pad = 6.dp
     val n = a.chars.size
-    val w = cw * n + GAP * (n - 1) + pad * 2
+    val w = cw * n + gap * (n - 1) + pad * 2
     val h = ch + pad * 2
-    val keyX = (cw + GAP) * a.key.col + cw / 2
+    val keyX = (cw + gap) * a.key.col + cw / 2
     val x = gridLeft + (keyX - w / 2).coerceIn(0.dp, (gridW - w).coerceAtLeast(0.dp))
-    val y = (gridTop + (ch + GAP) * a.key.row - h - GAP / 2).coerceAtLeast(0.dp)
-    val size = with(LocalDensity.current) { (cell * 0.42f).toSp() }
+    val y = (gridTop + (ch + gap) * a.key.row - h - gap / 2).coerceAtLeast(0.dp)
+    val size = with(LocalDensity.current) { (cell * 0.42f * metrics.labelScale).toSp() }
 
     Box(Modifier.fillMaxSize().zIndex(1f).pointerInput(Unit) { detectTapGestures { s.closeAccents() } })
     Surface(
@@ -660,7 +730,7 @@ private fun AccentsPopup(svc: KeyboardService, a: Accents, cw: Dp, ch: Dp, gridW
         color = scheme.surfaceContainerHighest,
         shadowElevation = 8.dp,
     ) {
-        Row(Modifier.padding(pad), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        Row(Modifier.padding(pad), horizontalArrangement = Arrangement.spacedBy(gap)) {
             a.chars.forEachIndexed { i, c ->
                 val shape = keyShape(cell)
                 Box(
@@ -747,7 +817,8 @@ private fun EmojiPanel(svc: KeyboardService, hints: Boolean, cw: Dp, ch: Dp, gri
         if (delta != 0f) gridState.animateScrollBy(delta)
     }
 
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+    val gap = LocalKeyMetrics.current.gap
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
         // Left sidebar: category bookmarks.
         val sidebarPad = 4.dp
         val bookmarkGap = 4.dp
@@ -822,11 +893,11 @@ private fun EmojiPanel(svc: KeyboardService, hints: Boolean, cw: Dp, ch: Dp, gri
         }
 
         // Right-hand action column: Backspace, Space, Globe (when >1 layout), OK.
-        Column(Modifier.width(cw * 2 + GAP).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GAP)) {
+        Column(Modifier.width(cw * 2 + gap).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
             actions.forEachIndexed { idx, fn ->
                 val height = when {
-                    fn == Fn.OK -> ch * 2 + GAP
-                    fn == Fn.SPACE && !hasGlobe -> ch * 2 + GAP
+                    fn == Fn.OK -> ch * 2 + gap
+                    fn == Fn.SPACE && !hasGlobe -> ch * 2 + gap
                     else -> ch
                 }
                 val focused = s.usingPad && noPopup && s.emojiZone == EmojiZone.ACTIONS && s.emojiAction == idx
@@ -931,7 +1002,7 @@ private fun EmojiActionButton(
                 else -> null
             }
             val badge = if (hints) action?.let { svc.settings.padFor(it)?.label } else null
-            badge?.let { Badge(it, Modifier.align(Alignment.TopEnd)) }
+            badge?.let { Badge(it, Modifier.align(Alignment.TopEnd), LocalKeyMetrics.current.badgeInset) }
         }
     }
 }
