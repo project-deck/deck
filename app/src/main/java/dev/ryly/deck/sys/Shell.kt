@@ -35,7 +35,7 @@ object Shell {
 
     /**
      * Grants the access a launcher needs (app-ops, Bluetooth, photos, Notification access) when
-     * a shell can, so a rooted or Shizuku device needs no setup. Then re-reads [Access].
+     * a shell can, from Setup's "All permissions" row. Then re-reads [Access].
      */
     suspend fun grantMissing(context: Context) {
         if (!Access.now.shell) return

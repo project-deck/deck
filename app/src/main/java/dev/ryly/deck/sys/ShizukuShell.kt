@@ -2,10 +2,7 @@ package dev.ryly.deck.sys
 
 import android.content.Context
 import android.content.pm.PackageManager
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
@@ -20,7 +17,6 @@ enum class ShizukuStatus { MISSING, STOPPED, DENIED, READY }
 object ShizukuShell {
     const val PACKAGE = "moe.shizuku.privileged.api"
     private const val REQUEST = 7301
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var app: Context
 
     /** Follows Shizuku starting, stopping and answering Deck's request. Call once. */
@@ -32,13 +28,10 @@ object ShizukuShell {
         update()
     }
 
-    /** Re-reads the status. When Shizuku has just become ready, grants what Deck uses, as root does. */
+    /** Re-reads the status. Setup's "All permissions" row then allows the rest in one go. */
     fun update() {
         if (!::app.isInitialized) return
-        val was = Access.now.shizuku
-        val now = status(app)
-        Access.setShizuku(now)
-        if (now == ShizukuStatus.READY && was != ShizukuStatus.READY) scope.launch { Shell.grantMissing(app) }
+        Access.setShizuku(status(app))
     }
 
     private fun status(context: Context): ShizukuStatus {

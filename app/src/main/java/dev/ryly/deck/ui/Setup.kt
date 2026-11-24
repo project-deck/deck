@@ -10,16 +10,26 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.res.*
 import dev.ryly.deck.sys.Access
+import dev.ryly.deck.sys.AccessLevel
 import dev.ryly.deck.sys.DeckAccessibility
 import dev.ryly.deck.sys.NotificationService
 import dev.ryly.deck.sys.Root
@@ -56,6 +66,22 @@ fun SetupSection(vm: MainViewModel) {
     }
     val askHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh() }
 
+    Group("Access level") {
+        LevelRow(a.level)
+        // Root already covers everything Shizuku would.
+        if (!a.root) ShizukuRow(vm)
+        // Asks su only on a tap, which shows the root manager's prompt; it's never asked unprompted.
+        val su = remember { Root.installed() }
+        SetupRow(
+            null, "Root", a.root,
+            "All features.",
+            missing = if (su) "Grant" else "Not found",
+            missingMuted = !su,
+        ) {
+            scope.launch { Access.probeRoot(context) }
+        }
+    }
+
     Group("Home") {
         SetupRow(
             Res.drawable.ic_home_app_logo, "Default home app", a.isHome,
@@ -69,6 +95,10 @@ fun SetupSection(vm: MainViewModel) {
     }
 
     Group("Permissions") {
+        // With Shizuku or root, the rows below can all be allowed in one go.
+        if (a.shell && a.missingGrants) SetupRow(null, "All permissions", false, missing = "Allow") {
+            scope.launch { Shell.grantMissing(context) }
+        }
         SetupRow(
             Res.drawable.ic_g_notifications, "Notification access", a.notifications,
             "Notifications panel, song details in Media widgets, and Do not disturb.",
@@ -81,7 +111,7 @@ fun SetupSection(vm: MainViewModel) {
         }
         SetupRow(
             Res.drawable.ic_g_lock, "Accessibility", a.accessibility,
-            "Lock the screen, and open the power menu and Android's recent apps. Deck never reads the screen.",
+            "Lock the screen, power menu and recent apps. Never reads the screen.",
         ) { open(accessibilitySettings(context)) }
         // Android 13+ blocks the two above for apps installed from a file, until this is allowed.
         if (a.sideloaded && (!a.notifications || !a.accessibility)) SetupRow(
@@ -102,7 +132,7 @@ fun SetupSection(vm: MainViewModel) {
         ) { ask.launch(arrayOf(Manifest.permission.READ_MEDIA_IMAGES)) }
         if (a.photos) SetupRow(
             Res.drawable.ic_delete, "Media management", a.manageMedia,
-            "Delete photos in Gallery without Android asking again.",
+            "Easily delete photos in Gallery.",
         ) { open(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, packageUri(context))) }
         SetupRow(
             Res.drawable.ic_bluetooth, "Bluetooth", a.bluetooth,
@@ -113,21 +143,6 @@ fun SetupSection(vm: MainViewModel) {
             Res.drawable.ic_wifi, "Location", a.location,
             "Show the Wi-Fi network's name. Android only shares it with apps that have location access.",
         ) { ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
-    }
-
-    Group("Full access") {
-        // Root already covers everything Shizuku would.
-        if (!a.root) ShizukuRow(vm)
-        // Asks su only on a tap, which shows the root manager's prompt; it's never asked unprompted.
-        val su = remember { Root.installed() }
-        SetupRow(
-            null, "Root", a.root,
-            "Everything, including App switcher previews.",
-            missing = if (su) "Grant" else "Not found",
-            missingMuted = !su,
-        ) {
-            scope.launch { if (Access.probeRoot(context)) Shell.grantMissing(context) }
-        }
     }
 }
 
@@ -141,7 +156,7 @@ private fun ShizukuRow(vm: MainViewModel) {
     val status = vm.access.shizuku
     SetupRow(
         Res.drawable.ic_g_terminal, "Shizuku", status == ShizukuStatus.READY,
-        "Turn Wi-Fi and Bluetooth on and off, Vibration, Restart, Power off and the App switcher, without root.",
+        "Most features, without root.",
         missing = when (status) {
             ShizukuStatus.MISSING -> "Get"
             ShizukuStatus.STOPPED -> "Start"
@@ -171,7 +186,7 @@ private fun SetupRow(
     icon: DrawableResource?,
     title: String,
     on: Boolean?,
-    description: String,
+    description: String? = null,
     missing: String = "Allow",
     missingMuted: Boolean = false,
     onClick: () -> Unit,
@@ -183,6 +198,23 @@ private fun SetupRow(
         null -> {}
     }
 }
+
+/** The current [AccessLevel]: its name, and a meter with one step per level. */
+@Composable
+private fun LevelRow(level: AccessLevel) = SettingRow(level.label, onClick = {}) {
+    val c = MaterialTheme.colorScheme
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (l in SHOWN_LEVELS) Box(
+            Modifier
+                .size(width = 24.dp, height = 8.dp)
+                .clip(CircleShape)
+                .background(if (l <= level) c.primary else c.outlineVariant),
+        )
+    }
+}
+
+/** [AccessLevel.SYSTEM] isn't reachable yet, so it isn't shown. */
+private val SHOWN_LEVELS = AccessLevel.entries - AccessLevel.SYSTEM
 
 private fun packageUri(context: Context) = Uri.parse("package:${context.packageName}")
 

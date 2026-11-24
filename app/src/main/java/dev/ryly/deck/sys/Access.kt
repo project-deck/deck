@@ -15,6 +15,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
+ * How much of the system Deck can reach, shown at the top of Setup. Each level includes the
+ * ones before it; [AccessState.level] picks the highest one this device has.
+ */
+enum class AccessLevel(val label: String) {
+    /** A normal app: only the permissions Android lets anyone allow. */
+    STOCK("Stock"),
+    /** Adb-level shell through Shizuku, without root. */
+    SHIZUKU("Shizuku (ADB)"),
+    ROOT("Root"),
+    /**
+     * Planned, not reachable yet: Deck set as the system's launcher and recents provider, so it
+     * runs the whole shell (App switcher, navigation, notifications and Quick Settings).
+     */
+    SYSTEM("System"),
+}
+
+/**
  * What this device lets Deck do. Deck runs on stock devices with no special access, and each
  * grant below turns more features on. Features ask the getters at the bottom, never the grants
  * directly, so the route to each one (shell, accessibility, a permission, a fallback) lives here.
@@ -42,6 +59,15 @@ data class AccessState(
 ) {
     /** Some way to run shell commands as a privileged user. */
     val shell: Boolean get() = root || shizuku == ShizukuStatus.READY
+
+    val level: AccessLevel get() = when {
+        root -> AccessLevel.ROOT
+        shizuku == ShizukuStatus.READY -> AccessLevel.SHIZUKU
+        else -> AccessLevel.STOCK
+    }
+
+    /** Some permission a shell can allow for Deck is still missing ([Shell.grantMissing]). */
+    val missingGrants: Boolean get() = !(notifications && usage && writeSettings && photos && manageMedia && bluetooth)
 
     /** Lock the screen (Sleep, "Turn off by: Lock", Lock after). */
     val canLock: Boolean get() = shell || accessibility

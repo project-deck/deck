@@ -263,8 +263,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dev.ryly.deck.sys.Access.state.collect { access = it } }
         viewModelScope.launch {
             // Root found on an earlier start stays on while it's checked again in the background.
-            // With root, grant everything Deck uses so it needs no setup.
-            if (dev.ryly.deck.sys.Access.verifyRoot(app)) dev.ryly.deck.sys.Shell.grantMissing(app)
+            dev.ryly.deck.sys.Access.verifyRoot(app)
             refreshApps()
         }
         link.start()
