@@ -154,6 +154,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onboarding = true
     }
 
+    /** Start (the gamepad's +) in the wizard: its Next. */
+    var onboardingNextTick by mutableStateOf(0)
+
     /** The wizard's Done: Deck opens to its start screen. */
     fun finishOnboarding() {
         updateSettings(settings.copy(onboarded = true))
@@ -173,15 +176,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val gap = sp.GAP.value
         fun count(avail: Float, range: IntRange) =
             range.lastOrNull { n -> (avail - gap * (n - 1)) / n >= MIN_CELL_DP } ?: range.first
-        val cols = count(w - 2 * sp.SIDE_PAD.value, 3..8)
-        val rows = count(h - sp.TOP_PAD.value - sp.BOTTOM_PAD.value, 2..5)
+        val cols = count(w - 2 * sp.SIDE_PAD.value, DeckLayout.COLS)
+        val rows = count(h - sp.TOP_PAD.value - sp.BOTTOM_PAD.value, DeckLayout.ROWS)
         return cols to rows
     }
 
     /** The wizard's grid step: lays the layout onto [cols] × [rows], without an undo step. */
     fun setOnboardingGrid(cols: Int, rows: Int) {
-        val c = cols.coerceIn(3, 8)
-        val r = rows.coerceIn(2, 5)
+        val c = cols.coerceIn(DeckLayout.COLS)
+        val r = rows.coerceIn(DeckLayout.ROWS)
         val next = if (onboardingFresh) DeckLayout.starter(c, r, "Hold to edit", home = settings.useHome)
         else (onboardingBase ?: layout).let { if (it.cols == c && it.rows == r) it else it.withGrid(c, r) }
         commit(next, record = false)
@@ -915,7 +918,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGrid(cols: Int, rows: Int) {
         if (cols == layout.cols && rows == layout.rows) return
-        commit(layout.withGrid(cols.coerceIn(3, 8), rows.coerceIn(2, 5)))
+        commit(layout.withGrid(cols.coerceIn(DeckLayout.COLS), rows.coerceIn(DeckLayout.ROWS)))
         deckPage = deckPage.coerceAtMost((layout.pages - 1).coerceAtLeast(0))
     }
 

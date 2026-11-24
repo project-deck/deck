@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
 import dev.ryly.deck.MainViewModel
+import dev.ryly.deck.data.HoldToEdit
 import dev.ryly.deck.Panel
 import dev.ryly.deck.SettingsSection
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -401,7 +402,7 @@ fun DeckScreen(vm: MainViewModel) {
             ) {
                 val motion = MaterialTheme.motionScheme
                 AnimatedVisibility(!vm.editing, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
-                    EmptyState("This is the deck — it's empty right now", "Swipe down three times to return home")
+                    EmptyState("This is the deck — it's empty right now", emptyHint(vm))
                 }
             }
         } else {
@@ -838,7 +839,7 @@ private fun DeckPage(
         ) {
             EmptyState(
                 if (vm.layout.pages <= 1) "This is the deck — it's empty right now" else "This page is empty",
-                "Swipe down three times to return home",
+                emptyHint(vm),
             )
         }
 
@@ -1194,3 +1195,7 @@ private fun ResizeHandle(lit: Boolean, modifier: Modifier) {
         drawPath(path, color, style = Stroke(stroke.toPx(), cap = StrokeCap.Round))
     }
 }
+
+/** Under an empty deck or page: how to leave Deck mode, and how to fill it (unless Hold to edit is Locked). */
+private fun emptyHint(vm: MainViewModel) =
+    "Swipe down three times to return home" + if (vm.settings.holdToEdit != HoldToEdit.LOCKED) "\nHold to edit" else ""

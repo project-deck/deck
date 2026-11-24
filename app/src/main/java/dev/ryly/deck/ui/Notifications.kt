@@ -89,9 +89,12 @@ import kotlinx.coroutines.launch
 
 /** Top-left of Home: bell (or DND) with the notification count. Opens the notifications panel. */
 @Composable
-fun NotificationsButton(vm: MainViewModel) {
-    val items by NotificationService.items.collectAsState()
-    val dnd by vm.device.dnd.collectAsState()
+fun NotificationsButton(vm: MainViewModel, still: Boolean = false) {
+    val live by NotificationService.items.collectAsState()
+    val liveDnd by vm.device.dnd.collectAsState()
+    // Still: as on a device with no notifications (the wizard's preview of Home).
+    val items = if (still) emptyList() else live
+    val dnd = !still && liveDnd
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
@@ -107,7 +110,7 @@ fun NotificationsButton(vm: MainViewModel) {
             .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
             .clip(CircleShape)
             .background(if (count > 0) c.surfaceContainerHigh else Color.Transparent)
-            .clickable(interaction, ripple()) { vm.notificationsOpen = true }
+            .then(if (still) Modifier else Modifier.clickable(interaction, ripple()) { vm.notificationsOpen = true })
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

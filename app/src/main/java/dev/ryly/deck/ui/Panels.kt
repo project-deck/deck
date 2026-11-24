@@ -113,6 +113,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
         },
         hidden = vm.carry != null || (vm.panel == null && carried),
         bare = bare,
+        full = last.value is Panel.AddWidget,
         blocked = openChoice != null,
     ) {
         when (val p = last.value) {

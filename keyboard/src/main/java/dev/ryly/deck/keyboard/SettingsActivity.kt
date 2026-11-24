@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -247,8 +248,13 @@ class SettingsActivity : ComponentActivity() {
                 ProvideLastRow(last) {
                     // System bars and cutout only (not IME), so opening the keyboard to try it never shifts the page.
                     Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
+                        // Scrolls when the tabs don't fit (a small or wide screen).
                         Column(
-                            Modifier.width(300.dp).fillMaxHeight().padding(start = 28.dp, top = 28.dp, end = 12.dp, bottom = 28.dp),
+                            Modifier
+                                .width(300.dp)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 28.dp, top = 28.dp, end = 12.dp, bottom = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(

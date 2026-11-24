@@ -67,7 +67,7 @@ data class AccessState(
     }
 
     /** Some permission a shell can allow for Deck is still missing ([Shell.grantMissing]). */
-    val missingGrants: Boolean get() = !(notifications && usage && writeSettings && photos && manageMedia && bluetooth)
+    val missingGrants: Boolean get() = !(notifications && accessibility && usage && writeSettings && photos && manageMedia && bluetooth)
 
     /** Lock the screen (Sleep, "Turn off by: Lock", Lock after). */
     val canLock: Boolean get() = shell || accessibility

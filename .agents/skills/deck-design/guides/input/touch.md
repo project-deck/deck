@@ -27,3 +27,7 @@ Only the first finger counts. Don't design multi-touch gestures for Deck mode.
 #### 7. Waking is not pressing
 
 The first tap after the screen dims only wakes it. It never also presses what's under the finger.
+
+#### 8. Touches never fall through a screen
+
+A full screen opened over another (All apps, Gallery, Settings, the wizard, a full-screen popup) takes every touch, even on its empty background. A tap that just misses one of its buttons must not reach Home under it (`ownTouches` in `App.kt`).

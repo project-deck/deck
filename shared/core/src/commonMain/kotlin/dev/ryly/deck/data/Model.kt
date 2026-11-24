@@ -32,7 +32,7 @@ data class Look(
     val seed: Int = SEED_SYSTEM,
     val style: String = "TonalSpot",
     val theme: ThemeMode = ThemeMode.DARK,
-    val pureBlack: Boolean = true,
+    val pureBlack: Boolean = false,
 )
 
 
@@ -605,6 +605,10 @@ data class DeckLayout(
     }
 
     companion object {
+        /** The grid sizes Deck mode allows, everywhere it can be changed. */
+        val COLS = 2..12
+        val ROWS = 2..8
+
         val DEFAULT = DeckLayout(
             // Pure black monochrome: the deck sits on all day, on an OLED.
             pageInfo = listOf(PageInfo(look = Look(seed = SEED_WHITE, theme = ThemeMode.DARK, pureBlack = true))), cols = 6, rows = 3,
@@ -621,19 +625,21 @@ data class DeckLayout(
         )
 
         /**
-         * A fresh install's layout on a [cols] × [rows] grid: [DEFAULT] spread onto it, plus a
-         * centered [hint] Text widget in the free cell nearest the bottom right. A grid with no
-         * free cell on the first page gives up the Battery widget for it. Without [home] (Deck
-         * used without its Home screen), the Home widget is left out.
+         * A fresh install's layout on a [cols] × [rows] grid: [DEFAULT] without its Power widget,
+         * spread onto it, plus a centered [hint] Text widget in the free cell nearest the bottom
+         * right, 2 × 1 when the cell to its left is free too. A grid with no free cell on the first page gives
+         * up the Battery widget for it. Without [home] (Deck used without its Home screen), the
+         * Home widget is left out.
          */
         fun starter(cols: Int, rows: Int, hint: String, home: Boolean = true): DeckLayout {
-            val base = if (home) DEFAULT else DEFAULT.copy(widgets = DEFAULT.widgets.filter { it.type != WidgetType.LAUNCHER })
-            val l = base.withGrid(cols, rows)
+            val drop = setOfNotNull(WidgetType.POWER, WidgetType.LAUNCHER.takeIf { !home })
+            val l = DEFAULT.copy(widgets = DEFAULT.widgets.filter { it.type !in drop }).withGrid(cols, rows)
             val probe = Widget(9, WidgetType.TEXT, 0, 0, 0, 1, 1, label = hint, color = "neutral", opts = mapOf("align" to "center"))
-            val free = (rows - 1 downTo 0).firstNotNullOfOrNull { y ->
-                (cols - 1 downTo 0).firstOrNull { x -> l.fits(probe.copy(x = x, y = y)) }?.let { it to y }
+            val cell = (rows - 1 downTo 0).firstNotNullOfOrNull { y ->
+                (cols - 1 downTo 0).firstOrNull { x -> l.fits(probe.copy(x = x, y = y)) }?.let { probe.copy(x = it, y = y) }
             }
-            if (free != null) return l.copy(widgets = l.widgets + probe.copy(x = free.first, y = free.second))
+            val free = cell?.let { c -> c.copy(x = c.x - 1, w = 2).takeIf { c.x > 0 && l.fits(it) } ?: c }
+            if (free != null) return l.copy(widgets = l.widgets + free)
             val battery = l.widgets.firstOrNull { it.type == WidgetType.BATTERY && it.page == 0 } ?: return l
             return l.copy(widgets = l.widgets.map { if (it.id == battery.id) probe.copy(x = it.x, y = it.y) else it })
         }

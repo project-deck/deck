@@ -121,7 +121,10 @@ fun EmptyState(title: String, hint: String? = null) {
         Text(title, style = MaterialTheme.typography.headlineSmall, color = c.onSurface)
         if (hint != null) {
             Spacer(Modifier.height(6.dp))
-            Text(hint, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
+            Text(
+                hint, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
 }

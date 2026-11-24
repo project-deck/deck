@@ -3,24 +3,22 @@ package dev.ryly.deck.ui
 import android.content.Context
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.ryly.deck.data.UI_SCALE_MAX
 import dev.ryly.deck.data.UI_SCALE_MIN
 import dev.ryly.deck.data.UI_SCALE_STEP
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
  * How big Deck draws itself. At 100% UI scale the screen fits a [BOX_W] × [BOX_H] dp box: the
  * RP5's 1920 × 1080 screen. On other shapes the box is as big as fits, and the screen around it
- * is extra room: Home, All apps, Gallery and Settings keep to the box ([Letterbox]), and Deck
- * mode fills the screen with more cells. The system's display size and font size don't matter.
+ * is extra room: Home, All apps, Gallery and Settings pad their content into the box ([Edge]),
+ * and Deck mode fills the screen with more cells. The system's display size and font size don't matter.
  */
 object UiScale {
     const val BOX_W = 1032f
@@ -56,29 +54,62 @@ object UiScale {
         return snap(REFERENCE_STOCK_DP / shortStockDp)
     }
 
+    /**
+     * The scales this screen allows. The top is where the screen is still [MIN_W] × [MIN_H] dp,
+     * the smallest Home, Settings and the wizard are laid out for: 125% on the RP5.
+     */
+    fun range(context: Context): ClosedFloatingPointRange<Float> {
+        val (l, s) = screenPx(context)
+        val d = density(l, s, 1f)
+        val fit = minOf(l / d / MIN_W, s / d / MIN_H)
+        val max = (floor(fit / UI_SCALE_STEP + 0.001f) * UI_SCALE_STEP).coerceIn(1f, UI_SCALE_MAX)
+        return UI_SCALE_MIN..max
+    }
+
+    /** [scale] moved [d] steps, or null at the end of [range]. */
+    fun step(scale: Float, d: Int, range: ClosedFloatingPointRange<Float>): Float? =
+        snap(scale + d * UI_SCALE_STEP).coerceIn(range).takeIf { abs(it - scale) > UI_SCALE_STEP / 2 }
+
     /** [scale] rounded to the nearest step. */
     fun snap(scale: Float): Float =
         ((scale / UI_SCALE_STEP).roundToInt() * UI_SCALE_STEP).coerceAtLeast(UI_SCALE_MIN)
 
     fun label(scale: Float) = "${(scale * 100).roundToInt()}%"
 
+    private const val MIN_W = 820f
+    private const val MIN_H = 460f
+
     /** The RP5's short side in stock dp (1080 px at 360 dpi). */
     private const val REFERENCE_STOCK_DP = 480f
 }
 
 /**
- * Keeps [content] to the shape of the 100% box ([UiScale]), centered, so it lays out the same
- * on any screen. [background] fills the rest of the screen; without it, what's behind shows.
+ * Screen-edge margins. A margin is the same size on screen at any UI scale (only the content
+ * between the margins zooms), and on a screen that isn't the box's shape ([UiScale]) the extra
+ * room is added to it, so Home, All apps, Gallery, Settings and the wizard keep their content
+ * inside the box. Backgrounds, and anything that scrolls, still run to the screen's edges.
+ *
+ * [x] and [y] are the room around the box; [k] turns a margin at 100% into dp at this scale.
  */
-@Composable
-fun Letterbox(background: Color? = null, content: @Composable () -> Unit) {
-    BoxWithConstraints(
-        Modifier.fillMaxSize().then(if (background != null) Modifier.background(background) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        val ratio = UiScale.BOX_W / UiScale.BOX_H
-        val w = minOf(maxWidth, maxHeight * ratio)
-        val h = minOf(maxHeight, maxWidth / ratio)
-        Box(Modifier.size(w, h)) { content() }
-    }
+@Immutable
+data class Edge(val x: Dp = 0.dp, val y: Dp = 0.dp, val k: Float = 1f) {
+    /** A left or right margin that is [d] at 100%. */
+    fun h(d: Dp) = d * k + x
+
+    /** A top or bottom margin that is [d] at 100%. */
+    fun v(d: Dp) = d * k + y
+
+    /** [d] at 100%, the same size on screen at any scale, without the room around the box. */
+    fun fixed(d: Dp) = d * k
+}
+
+val LocalEdge = compositionLocalOf { Edge() }
+
+/** [Edge] for a [longPx] × [shortPx] screen at [scale]. */
+fun edgeFor(longPx: Int, shortPx: Int, scale: Float): Edge {
+    val density = UiScale.density(longPx, shortPx, scale)
+    val ratio = UiScale.BOX_W / UiScale.BOX_H
+    val boxW = minOf(longPx.toFloat(), shortPx * ratio)
+    val boxH = minOf(shortPx.toFloat(), longPx / ratio)
+    return Edge(((longPx - boxW) / 2f / density).dp, ((shortPx - boxH) / 2f / density).dp, 1f / scale)
 }

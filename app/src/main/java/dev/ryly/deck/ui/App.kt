@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,7 +26,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.launch
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,8 +56,12 @@ import dev.ryly.deck.Screen
 fun ScaledDensity(scale: Float, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val px = remember(context) { UiScale.screenPx(context) }
-    val density = remember(px, scale) { Density(UiScale.density(px.first, px.second, scale), 1f) }
-    CompositionLocalProvider(LocalDensity provides density, content = content)
+    // A scale saved on a bigger screen (or before the limit) is held to this screen's range.
+    val range = remember(context) { UiScale.range(context) }
+    val fit = scale.coerceIn(range)
+    val density = remember(px, fit) { Density(UiScale.density(px.first, px.second, fit), 1f) }
+    val edge = remember(px, fit) { edgeFor(px.first, px.second, fit) }
+    CompositionLocalProvider(LocalDensity provides density, LocalEdge provides edge, content = content)
 }
 
 @Composable
@@ -251,7 +256,7 @@ private fun AppContent(vm: MainViewModel) {
             ) {
                 Themed(false) {
                     FocusLayer(blocked = overlay || vm.screen != Screen.LAUNCHER, Modifier.fillMaxSize()) {
-                        Letterbox(MaterialTheme.colorScheme.background) { LauncherScreen(vm) }
+                        LauncherScreen(vm)
                     }
                 }
             }
@@ -280,8 +285,8 @@ private fun AppContent(vm: MainViewModel) {
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
-                    FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
-                        Letterbox(MaterialTheme.colorScheme.background) { AllAppsScreen(vm) }
+                    FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
+                        AllAppsScreen(vm)
                     }
                 }
 
@@ -290,8 +295,8 @@ private fun AppContent(vm: MainViewModel) {
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
-                    FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
-                        Letterbox(MaterialTheme.colorScheme.background) { GalleryScreen(vm) }
+                    FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
+                        GalleryScreen(vm)
                     }
                 }
 
@@ -309,8 +314,8 @@ private fun AppContent(vm: MainViewModel) {
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
-                    FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
-                        Letterbox(MaterialTheme.colorScheme.background) { SettingsScreen(vm) }
+                    FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
+                        SettingsScreen(vm)
                     }
                 }
 
@@ -322,7 +327,7 @@ private fun AppContent(vm: MainViewModel) {
 
                 // Over everything but popups, which its steps open (Add desktop, Home Assistant).
                 if (vm.onboarding) Themed(false) {
-                    FocusLayer(blocked = panelOpen, Modifier.fillMaxSize()) { OnboardingScreen(vm) }
+                    FocusLayer(blocked = panelOpen, Modifier.fillMaxSize().ownTouches()) { OnboardingScreen(vm) }
                 }
 
                 Panels(vm)
@@ -361,4 +366,12 @@ private fun HoldToEditTimeout(vm: MainViewModel, content: @Composable () -> Unit
         }
     }
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides config, content = content)
+}
+
+/**
+ * Takes every touch on a full screen opened over Home (All apps, Gallery, Settings, the wizard),
+ * so a tap that just misses one of its buttons never reaches Home under it.
+ */
+private fun Modifier.ownTouches() = pointerInput(Unit) {
+    awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
 }

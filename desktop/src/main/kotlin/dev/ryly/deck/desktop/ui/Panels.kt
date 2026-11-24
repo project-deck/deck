@@ -147,8 +147,8 @@ fun PagePanel(info: DeckInfo, layout: DeckLayout, home: LookDto, st: EditorState
         }
         Field("Grid") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Stepper("Columns", layout.cols, 3, 8) { op(EditOp.Grid(it, layout.rows)) }
-                Stepper("Rows", layout.rows, 2, 5) { op(EditOp.Grid(layout.cols, it)) }
+                Stepper("Columns", layout.cols, DeckLayout.COLS.first, DeckLayout.COLS.last) { op(EditOp.Grid(it, layout.rows)) }
+                Stepper("Rows", layout.rows, DeckLayout.ROWS.first, DeckLayout.ROWS.last) { op(EditOp.Grid(layout.cols, it)) }
             }
         }
     }

@@ -55,6 +55,30 @@ fun SetupSection(vm: MainViewModel) {
     AccessLevelGroup(vm)
     Group("Mode") { RunModeRows(vm) }
     PermissionsGroup(vm)
+    Group("Keyboard") { KeyboardRow() }
+}
+
+internal const val KEYBOARD_PACKAGE = "dev.ryly.deck.keyboard"
+
+internal fun installed(context: Context, pkg: String) =
+    runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+
+/** A link to Deck Keyboard's own settings, when it's installed. */
+@Composable
+private fun KeyboardRow() {
+    val context = LocalContext.current
+    // Read each time Setup opens.
+    val open = remember { context.packageManager.getLaunchIntentForPackage(KEYBOARD_PACKAGE) }
+    val has = remember { installed(context, KEYBOARD_PACKAGE) }
+    SettingRow(
+        "Deck Keyboard",
+        icon = Res.drawable.ic_g_keyboard,
+        description = "A keyboard made for the gamepad.",
+        enabled = has && open != null,
+        onClick = { open?.let { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } },
+    ) {
+        if (!has) Text("Not installed", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /** The access level, and the rows that raise it (Shizuku, root). */
@@ -81,7 +105,7 @@ fun AccessLevelGroup(vm: MainViewModel) {
 }
 
 /**
- * Asks Android to make Deck the home app (Kiosk), or opens Android's home app settings when it
+ * Asks Android to make Deck the home app (Home app mode), or opens Android's home app settings when it
  * can't ask, or to pick another home app (App mode while Deck is still the home app).
  */
 @Composable
@@ -93,36 +117,36 @@ fun rememberHomeRole(vm: MainViewModel): (RunMode) -> Unit {
             val roles = context.getSystemService(RoleManager::class.java)
             val held = roles.isRoleHeld(RoleManager.ROLE_HOME)
             when {
-                mode == RunMode.KIOSK && !held && roles.isRoleAvailable(RoleManager.ROLE_HOME) ->
+                mode == RunMode.HOME_APP && !held && roles.isRoleAvailable(RoleManager.ROLE_HOME) ->
                     runCatching { askHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME)) }
-                mode == RunMode.KIOSK && !held || mode == RunMode.APP && held ->
+                mode == RunMode.HOME_APP && !held || mode == RunMode.APP && held ->
                     runCatching { context.startActivity(AppRepository.HOME_SETTINGS.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
     }
 }
 
-/** App or Kiosk, and in Kiosk whether Deck is the home app yet. */
+/** App or Home app, and as a home app whether Android has made Deck the default yet. */
 @Composable
 fun ColumnScope.RunModeRows(vm: MainViewModel) {
     val s = vm.settings
     val homeRole = rememberHomeRole(vm)
     ChoiceRow(
-        "Run as",
-        listOf(RunMode.APP to "App", RunMode.KIOSK to "Kiosk"),
+        "Open as",
+        listOf(RunMode.APP to "App", RunMode.HOME_APP to "Home app"),
         s.runMode,
         description = when (s.runMode) {
-            RunMode.APP -> "Deck opens like any other app."
-            RunMode.KIOSK -> "Deck replaces your home screen, so the home button and restarts open it."
+            RunMode.APP -> "Open Deck from your app list, like any other app."
+            RunMode.HOME_APP -> "Deck replaces your home screen and opens with the home button."
         },
     ) {
         vm.updateSettings(vm.settings.copy(runMode = it))
         homeRole(it)
     }
-    if (s.runMode == RunMode.KIOSK) SetupRow(
+    if (s.runMode == RunMode.HOME_APP) SetupRow(
         Res.drawable.ic_home_app_logo, "Default home app", vm.access.isHome,
         "The home button opens Deck.",
-    ) { homeRole(RunMode.KIOSK) }
+    ) { homeRole(RunMode.HOME_APP) }
 }
 
 /** Android permissions: all of them, or just [only]. */
@@ -148,9 +172,23 @@ fun PermissionsGroup(vm: MainViewModel, only: Set<Grant>? = null) {
     }
 
     Group("Permissions") {
-        // With Shizuku or root, the rows below can all be allowed in one go.
-        if (a.shell && a.missingGrants) SetupRow(null, "All permissions", false, missing = "Allow") {
-            scope.launch { Shell.grantMissing(context) }
+        // With Shizuku or root, the rows below can all be allowed in one go. Always shown, so it's
+        // clear what a shell would do; it's off once everything is allowed, or without a shell.
+        val via = if (a.root) "root" else if (a.shell) "Shizuku" else null
+        val done = !a.missingGrants
+        SettingRow(
+            if (done) "All permissions are set up" else "Allow all permissions",
+            description = when {
+                done -> null
+                via != null -> "Uses $via."
+                else -> "Needs Shizuku or root."
+            },
+            enabled = !done && via != null,
+            onClick = { scope.launch { Shell.grantMissing(context) } },
+        ) {
+            val c = MaterialTheme.colorScheme
+            if (done) Ico(Res.drawable.ic_check, tint = c.primary)
+            else if (via != null) Text("Allow", style = MaterialTheme.typography.bodyLarge, color = c.primary)
         }
         if (shows(Grant.NOTIFICATIONS)) SetupRow(
             Res.drawable.ic_g_notifications, "Notification access", a.notifications,

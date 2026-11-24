@@ -163,7 +163,7 @@ fun GalleryScreen(vm: MainViewModel) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = APP_GRID_SIDE_PADDING, end = APP_GRID_SIDE_PADDING, top = 24.dp, bottom = 12.dp),
+                        .padding(start = LocalEdge.current.h(APP_GRID_SIDE_PADDING), end = LocalEdge.current.h(APP_GRID_SIDE_PADDING), top = LocalEdge.current.v(24.dp), bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
@@ -359,7 +359,7 @@ private fun PhotoGrid(
         GridCells.Fixed(GALLERY_COLUMNS),
         state = state,
         modifier = Modifier.fillMaxSize().onFocusChanged { hasFocus = it.hasFocus; if (!it.hasFocus) onFocusPhoto(null) }.focusRequester(focus).focusRestorer(first),
-        contentPadding = PaddingValues(start = APP_GRID_SIDE_PADDING, end = APP_GRID_SIDE_PADDING, top = 8.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = LocalEdge.current.h(APP_GRID_SIDE_PADDING), end = LocalEdge.current.h(APP_GRID_SIDE_PADDING), top = 8.dp, bottom = LocalEdge.current.v(32.dp)),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

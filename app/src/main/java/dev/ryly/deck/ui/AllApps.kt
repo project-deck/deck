@@ -175,7 +175,7 @@ fun AppBrowserScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = APP_GRID_SIDE_PADDING, end = APP_GRID_SIDE_PADDING, top = 24.dp, bottom = 12.dp),
+                        .padding(start = LocalEdge.current.h(APP_GRID_SIDE_PADDING), end = LocalEdge.current.h(APP_GRID_SIDE_PADDING), top = LocalEdge.current.v(24.dp), bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val c = MaterialTheme.colorScheme
@@ -409,10 +409,10 @@ fun AppIconGrid(
                 state = gridState,
                 columns = GridCells.Fixed(COLUMNS),
                 contentPadding = PaddingValues(
-                    start = APP_GRID_SIDE_PADDING,
-                    end = APP_GRID_SIDE_PADDING,
+                    start = LocalEdge.current.h(APP_GRID_SIDE_PADDING),
+                    end = LocalEdge.current.h(APP_GRID_SIDE_PADDING),
                     top = 48.dp,
-                    bottom = APP_GRID_SIDE_PADDING,
+                    bottom = LocalEdge.current.v(APP_GRID_SIDE_PADDING),
                 ),
                 horizontalArrangement = Arrangement.spacedBy(GRID_SPACING),
                 verticalArrangement = Arrangement.spacedBy(GRID_SPACING),

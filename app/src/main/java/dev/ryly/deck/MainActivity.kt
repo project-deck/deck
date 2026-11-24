@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         ValueAnimator.registerDurationScaleChangeListener(durationScaleListener)
 
         // Back from the first screen: in App mode Deck goes to the background like any app; a
-        // home screen (Kiosk) stays. Compose BackHandlers take priority over this.
+        // home app stays. Compose BackHandlers take priority over this.
         onBackPressedDispatcher.addCallback(this) {
             if (vm.settings.runMode == dev.ryly.deck.data.RunMode.APP) moveTaskToBack(true)
         }
@@ -440,8 +440,11 @@ class MainActivity : ComponentActivity() {
             }
             KeyEvent.KEYCODE_BUTTON_L1 -> { if (down) shoulder(-1); return true }
             KeyEvent.KEYCODE_BUTTON_R1 -> { if (down) shoulder(+1); return true }
-            // The deck is touch-only; Start does nothing there.
-            KeyEvent.KEYCODE_BUTTON_START -> return true
+            // Start (+) is the wizard's Next. The deck is touch-only; Start does nothing there.
+            KeyEvent.KEYCODE_BUTTON_START -> {
+                if (down && vm.onboarding && vm.panel == null && dev.ryly.deck.ui.openChoice == null) { vm.onGamepadKey(); vm.onboardingNextTick++ }
+                return true
+            }
             KeyEvent.KEYCODE_BUTTON_SELECT -> {
                 if (down && !vm.onboarding) { if (vm.screen == Screen.DECK) vm.goHome() else vm.openDeck() }
                 return true

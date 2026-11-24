@@ -79,6 +79,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
@@ -109,6 +110,7 @@ import dev.ryly.deck.Panel
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.ClockFormat
+import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.QuickButton
 import dev.ryly.deck.data.SwipeDown
@@ -200,11 +202,18 @@ fun SettingsScreen(vm: MainViewModel) {
         focusSectionTop()
     }
 
+    val edge = LocalEdge.current
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         FocusLayer(blocked = vm.hiddenAppsOpen, Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize()) {
+                // Scrolls when the tabs don't fit (a high UI scale).
                 Column(
-                    Modifier.width(300.dp).fillMaxHeight().padding(start = 28.dp, top = 28.dp, end = 12.dp),
+                    Modifier
+                        .padding(start = edge.h(28.dp))
+                        .width(272.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = edge.v(28.dp), end = 12.dp, bottom = edge.v(28.dp)),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 20.dp)) {
@@ -286,8 +295,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                 }
                                 .focusGroup()
                                 .verticalScroll(scroll)
-                                .padding(start = 24.dp, end = 56.dp, top = 40.dp, bottom = 48.dp)
-                                .widthIn(max = 820.dp),
+                                .padding(start = 24.dp, end = edge.h(56.dp), top = edge.v(40.dp), bottom = edge.v(48.dp)),
                             verticalArrangement = Arrangement.spacedBy(28.dp),
                         ) {
                             when (sec) {
@@ -628,7 +636,13 @@ private fun SliderRow(
             value, onChange, valueRange = range,
             onValueChangeFinished = onChangeFinished,
             modifier = Modifier
-                .width(360.dp)
+                // Half the row, up to 360 dp: every slider lines up, and at a high UI scale none
+                // squeezes its title.
+                .layout { m, c ->
+                    val w = minOf(c.maxWidth / 2, 360.dp.roundToPx())
+                    val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+                    layout(p.width, p.height) { p.place(0, 0) }
+                }
                 .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
         )
     }
@@ -659,10 +673,15 @@ private fun StepperRow(title: String, value: Int, min: Int, max: Int, onChange: 
 /** UI scale, in [UI_SCALE_STEP] steps. Each step applies at once, so the screen itself is the preview. */
 @Composable
 internal fun ScaleRow(scale: Float, onChange: (Float) -> Unit) {
-    fun step(d: Int) = UiScale.snap(scale + d * UI_SCALE_STEP).coerceIn(UI_SCALE_MIN, UI_SCALE_MAX).let { if (it != scale) onChange(it) }
-    SettingRow("UI scale", onStep = ::step) { editing ->
+    val context = LocalContext.current
+    val range = remember(context) { UiScale.range(context) }
+    val value = scale.coerceIn(range)
+    // A lambda, not a reference to a local fun: Compose can keep a local fun reference from an
+    // earlier composition, still holding the scale it saw then.
+    val step = { d: Int -> UiScale.step(value, d, range)?.let(onChange); Unit }
+    SettingRow("UI scale", onStep = { d -> step(d) }) { editing ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalIconButton({ step(-1) }, IconButtonDefaults.shapes(), enabled = scale > UI_SCALE_MIN) { Ico(Res.drawable.ic_remove) }
+            FilledTonalIconButton({ step(-1) }, IconButtonDefaults.shapes(), enabled = value > range.start) { Ico(Res.drawable.ic_remove) }
             Box(
                 Modifier
                     .width(80.dp)
@@ -670,9 +689,9 @@ internal fun ScaleRow(scale: Float, onChange: (Float) -> Unit) {
                     .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(UiScale.label(scale), style = MaterialTheme.typography.titleLarge)
+                Text(UiScale.label(value), style = MaterialTheme.typography.titleLarge)
             }
-            FilledTonalIconButton({ step(1) }, IconButtonDefaults.shapes(), enabled = scale < UI_SCALE_MAX) { Ico(Res.drawable.ic_add) }
+            FilledTonalIconButton({ step(1) }, IconButtonDefaults.shapes(), enabled = value < range.endInclusive) { Ico(Res.drawable.ic_add) }
         }
     }
 }
@@ -1014,8 +1033,8 @@ private fun DeckSection(vm: MainViewModel) {
     val s = vm.settings
     DisposableEffect(Unit) { onDispose { vm.brightnessPreview = null } }
     Group("Layout") {
-        StepperRow("Columns", vm.layout.cols, 3, 8) { vm.setGrid(it, vm.layout.rows) }
-        StepperRow("Rows", vm.layout.rows, 2, 5) { vm.setGrid(vm.layout.cols, it) }
+        StepperRow("Columns", vm.layout.cols, DeckLayout.COLS.first, DeckLayout.COLS.last) { vm.setGrid(it, vm.layout.rows) }
+        StepperRow("Rows", vm.layout.rows, DeckLayout.ROWS.first, DeckLayout.ROWS.last) { vm.setGrid(vm.layout.cols, it) }
         ChoiceRow(
             "Page dots",
             listOf(PageDotsMode.SHOW to "Show", PageDotsMode.SWIPING to "While swiping", PageDotsMode.HIDE to "Hide"),
@@ -1501,7 +1520,7 @@ private fun AboutSection(vm: MainViewModel) {
                 .setPrimaryClip(android.content.ClipData.newPlainText("Deck info", env.asText()))
             copied = true
         }) { Ico(if (copied) Res.drawable.ic_check else Res.drawable.ic_g_content_copy, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        ActionRow(null, "Run setup again") { vm.startOnboarding() }
+        ActionRow(Res.drawable.ic_restart_alt, "Run setup again") { vm.startOnboarding() }
     }
     Group("Device") {
         env.device.forEach { InfoRow(it.label, it.value) }

@@ -13,8 +13,8 @@ enum class PageDotsMode { SHOW, SWIPING, HIDE }
 /** How long a press in Deck mode must be held to enter edit mode; LOCKED never enters it. */
 enum class HoldToEdit(val ms: Long) { SHORT(400), LONG(1500), LOCKED(0) }
 enum class StartScreen { HOME, DECK }
-/** APP: Deck is a normal app, and Back from its first screen leaves it. KIOSK: Deck is the home app. */
-enum class RunMode { APP, KIOSK }
+/** APP: Deck is a normal app, and Back from its first screen leaves it. HOME_APP: Deck is the home app. */
+enum class RunMode { APP, HOME_APP }
 enum class SwipeUp { NONE, DECK, SWITCHER }
 enum class SwipeDown { NONE, NOTIFICATIONS, QUICK_SETTINGS }
 
@@ -157,7 +157,9 @@ class SettingsStore(context: Context) {
             uiScale = scale.coerceIn(UI_SCALE_MIN, UI_SCALE_MAX),
             onboarded = o.optBoolean("onboarded", existing),
             // Installs from before run modes were home apps.
-            runMode = e("runMode", if (existing) RunMode.KIOSK else d.runMode, RunMode.entries.toTypedArray()),
+            // Home app was called Kiosk.
+            runMode = if (o.optString("runMode") == "KIOSK") RunMode.HOME_APP
+            else e("runMode", if (existing) RunMode.HOME_APP else d.runMode, RunMode.entries.toTypedArray()),
             useHome = o.optBoolean("useHome", d.useHome),
             roundedText = o.optBoolean("roundedText", d.roundedText),
             home = o.optJSONObject("home")?.let { lookFromJson(it) } ?: legacy("launcherTheme"),

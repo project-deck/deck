@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -164,8 +165,10 @@ fun LauncherScreen(vm: MainViewModel) {
             .focusGroup()
             .pointerInput(Unit) { detectTapGestures { touchedKey = null } },
     ) {
-        val h = maxHeight
-        val w = maxWidth
+        // Laid out in the 100% box; Recents scrolls out to the screen's edges.
+        val edge = LocalEdge.current
+        val h = maxHeight - edge.y * 2
+        val w = maxWidth - edge.x * 2
         val tile = h * TILE
         val side = w * SIDE
 
@@ -173,8 +176,8 @@ fun LauncherScreen(vm: MainViewModel) {
             vm,
             Modifier
                 .fillMaxWidth()
-                .padding(top = h * 0.107f - 18.dp)
-                .padding(horizontal = w * 0.045f),
+                .padding(top = edge.y + h * 0.107f - 18.dp)
+                .padding(horizontal = edge.x + w * 0.045f),
         )
 
         // Name of the focused tile, centered over it (unless every tile shows its own).
@@ -184,7 +187,7 @@ fun LauncherScreen(vm: MainViewModel) {
             focusedLabel.takeUnless { allNames },
             transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
             // Sits well clear of the focused tile's ring (the tile scales up on focus).
-            modifier = Modifier.fillMaxWidth().offset(y = h * ROW_TOP - 50.dp),
+            modifier = Modifier.fillMaxWidth().offset(y = edge.y + h * ROW_TOP - 50.dp),
             label = "title",
         ) { label ->
             if (label != null) CenteredAt(
@@ -197,15 +200,15 @@ fun LauncherScreen(vm: MainViewModel) {
         }
 
         // Keep the focused tile (and its ring) the side margin away from the edges.
-        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(side)) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(edge.x + side)) {
             LazyRow(
                 state = listState,
-                contentPadding = PaddingValues(horizontal = side, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = edge.x + side, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(w * 0.019f),
                 modifier = Modifier
                     .fillMaxWidth()
                     // Names sit above the tiles; lift the row so the tiles stay where they were.
-                    .offset(y = h * ROW_TOP - 16.dp - if (allNames) NAME_SPACE else 0.dp)
+                    .offset(y = edge.y + h * ROW_TOP - 16.dp - if (allNames) NAME_SPACE else 0.dp)
                     .focusRestorer(),
             ) {
                 itemsIndexed(recents, key = { _, a -> a.key }) { index, app ->
@@ -257,17 +260,55 @@ fun LauncherScreen(vm: MainViewModel) {
             onBlur = { label -> if (buttonLabel == label) buttonLabel = null },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = h * DOCK_CENTER - dockH / 2)
+                .offset(y = edge.y + h * DOCK_CENTER - dockH / 2)
                 .height(dockH),
         )
         AnimatedContent(
             buttonLabel,
             transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
-            modifier = Modifier.fillMaxWidth().offset(y = h * DOCK_CENTER + dockH / 2 + 10.dp),
+            modifier = Modifier.fillMaxWidth().offset(y = edge.y + h * DOCK_CENTER + dockH / 2 + 10.dp),
             label = "btn",
         ) { label ->
             if (label != null) CenteredAt(label, buttonX, MaterialTheme.colorScheme.primary, 220.dp, small = true)
         }
+    }
+}
+
+/**
+ * Home as a still picture, laid out exactly like [LauncherScreen]: the real status bar and Quick
+ * bar with nothing live in them, and blank tiles for Recents. The wizard's Size step shows it
+ * full screen. Nothing in it takes focus or touches.
+ */
+@Composable
+fun HomePreview(vm: MainViewModel, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val c = MaterialTheme.colorScheme
+    BoxWithConstraints(modifier.fillMaxSize().background(c.background)) {
+        val edge = LocalEdge.current
+        val h = maxHeight - edge.y * 2
+        val w = maxWidth - edge.x * 2
+        val tile = h * TILE
+        val gap = w * 0.019f
+        StatusBar(
+            vm,
+            Modifier.fillMaxWidth().padding(top = edge.y + h * 0.107f - 18.dp).padding(horizontal = edge.x + w * 0.045f),
+            still = true,
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = edge.x + w * SIDE, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            userScrollEnabled = false,
+            modifier = Modifier.fillMaxWidth().offset(y = edge.y + h * ROW_TOP - 16.dp),
+        ) {
+            items(((maxWidth - edge.x - w * SIDE) / (tile + gap)).toInt() + 1) {
+                Box(Modifier.size(tile).clip(RoundedCornerShape(tile * 0.1f)).background(c.surfaceContainerHigh))
+            }
+        }
+        val dockH = 88.dp
+        SystemDock(
+            vm, context, onFocus = { _, _ -> }, onBlur = {}, still = true,
+            modifier = Modifier.align(Alignment.TopCenter).offset(y = edge.y + h * DOCK_CENTER - dockH / 2).height(dockH),
+        )
     }
 }
 
@@ -392,6 +433,7 @@ private fun SystemDock(
     onFocus: (String, Float) -> Unit,
     onBlur: (String) -> Unit,
     modifier: Modifier,
+    still: Boolean = false,
 ) {
     fun start(i: Intent) = runCatching { context.startActivity(i) }
     val c = MaterialTheme.colorScheme
@@ -415,17 +457,24 @@ private fun SystemDock(
             onLong: (() -> Unit)? = null, glyph: (@Composable (Color) -> Unit)? = null, onClick: () -> Unit,
         ) {
             val t = tint(hue).let { if (dim) c.onSurfaceVariant.copy(alpha = 0.5f) else it }
-            DockButton(icon, label, t, filled, { onFocus(label, it) }, { onBlur(label) }, onLong, glyph, onClick)
+            DockButton(icon, label, t, filled, { onFocus(label, it) }, { onBlur(label) }, onLong, glyph, still, onClick)
         }
 
         val scope = rememberCoroutineScope()
-        val net by vm.device.net.collectAsState()
-        val wifiOn by vm.device.wifiOn.collectAsState()
-        val btOn by vm.device.btOn.collectAsState()
-        val btConnected by vm.device.btConnected.collectAsState()
-        val btCount by vm.device.btCount.collectAsState()
-        val volume by vm.device.volume.collectAsState()
+        val liveNet by vm.device.net.collectAsState()
+        val liveWifiOn by vm.device.wifiOn.collectAsState()
+        val liveBtOn by vm.device.btOn.collectAsState()
+        val liveBtConnected by vm.device.btConnected.collectAsState()
+        val liveBtCount by vm.device.btCount.collectAsState()
+        val liveVolume by vm.device.volume.collectAsState()
         val brightness by vm.device.brightness.collectAsState()
+        // Still: full Wi-Fi, Bluetooth on with nothing connected, volume up.
+        val net = if (still) liveNet.copy(type = NetType.WIFI, level = 4) else liveNet
+        val wifiOn = still || liveWifiOn
+        val btOn = still || liveBtOn
+        val btConnected = !still && liveBtConnected
+        val btCount = if (still) 0 else liveBtCount
+        val volume = if (still) 1f else liveVolume
 
         val hidden = vm.settings.hiddenQuickButtons
         val access = vm.access
@@ -434,23 +483,23 @@ private fun SystemDock(
         // The first button left can't move focus further left.
         val first = QuickButton.entries.firstOrNull(::shown)
         @Composable
-        fun Edge(q: QuickButton, content: @Composable () -> Unit) =
+        fun Leftmost(q: QuickButton, content: @Composable () -> Unit) =
             if (q == first) Box(Modifier.focusProperties { left = FocusRequester.Cancel }) { content() } else content()
 
-        if (shown(QuickButton.DECK)) Edge(QuickButton.DECK) {
+        if (shown(QuickButton.DECK)) Leftmost(QuickButton.DECK) {
             B(Res.drawable.ic_dashboard, "Deck", null, filled = true) { vm.openDeck() }
         }
-        if (shown(QuickButton.SWITCHER)) Edge(QuickButton.SWITCHER) {
+        if (shown(QuickButton.SWITCHER)) Leftmost(QuickButton.SWITCHER) {
             B(Res.drawable.ic_recents, "App switcher", Hue.PURPLE) { vm.openSwitcher() }
         }
-        if (shown(QuickButton.GALLERY)) Edge(QuickButton.GALLERY) {
+        if (shown(QuickButton.GALLERY)) Leftmost(QuickButton.GALLERY) {
             B(Res.drawable.ic_g_image, "Gallery", Hue.GREEN) { vm.openGallery() }
         }
-        if (shown(QuickButton.FILES)) Edge(QuickButton.FILES) {
+        if (shown(QuickButton.FILES)) Leftmost(QuickButton.FILES) {
             B(Res.drawable.ic_folder, "Files", Hue.ORANGE) { start(AppRepository.FILES) }
         }
         // Wi-Fi, Bluetooth and Volume show live status; long-press toggles the radios.
-        if (shown(QuickButton.WIFI)) Edge(QuickButton.WIFI) { when {
+        if (shown(QuickButton.WIFI)) Leftmost(QuickButton.WIFI) { when {
             net.type == NetType.ETHERNET -> B(
                 Res.drawable.ic_lan,
                 "Ethernet",
@@ -475,7 +524,7 @@ private fun SystemDock(
                 dim = true,
                 onLong = { scope.launch { vm.device.setWifi(!wifiOn) } }) { start(AppRepository.WIFI) }
         } }
-        if (shown(QuickButton.BLUETOOTH)) Edge(QuickButton.BLUETOOTH) { B(
+        if (shown(QuickButton.BLUETOOTH)) Leftmost(QuickButton.BLUETOOTH) { B(
             when {
                 !btOn -> Res.drawable.ic_bluetooth_disabled; btConnected -> Res.drawable.ic_bluetooth_connected; else -> Res.drawable.ic_bluetooth
             },
@@ -487,13 +536,13 @@ private fun SystemDock(
             Hue.BLUE, dim = !btOn,
             onLong = { scope.launch { vm.device.setBluetooth(!btOn) } },
         ) { start(AppRepository.BLUETOOTH) } }
-        if (shown(QuickButton.BRIGHTNESS)) Edge(QuickButton.BRIGHTNESS) {
+        if (shown(QuickButton.BRIGHTNESS)) Leftmost(QuickButton.BRIGHTNESS) {
             // Without Modify system settings, it opens Setup, where Deck can be allowed to.
             B(Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) {
                 if (access.canSetBrightness) vm.panel = Panel.Brightness else vm.openSettings(SettingsSection.SETUP)
             }
         }
-        if (shown(QuickButton.VOLUME)) Edge(QuickButton.VOLUME) { B(
+        if (shown(QuickButton.VOLUME)) Leftmost(QuickButton.VOLUME) { B(
             when {
                 volume <= 0f -> Res.drawable.ic_volume_off; volume < 0.5f -> Res.drawable.ic_g_volume_down; else -> Res.drawable.ic_volume_up
             },
@@ -518,6 +567,7 @@ private fun DockButton(
     onBlur: () -> Unit,
     onLongClick: (() -> Unit)?,
     glyph: (@Composable (Color) -> Unit)?,
+    still: Boolean,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -541,11 +591,13 @@ private fun DockButton(
             .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
             .clip(CircleShape)
             .background(if (filled) c.primary else Color.Transparent)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = ripple(),
-                onClick = onClick,
-                onLongClick = onLongClick,
+            .then(
+                if (still) Modifier else Modifier.combinedClickable(
+                    interactionSource = interaction,
+                    indication = ripple(),
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -588,14 +640,14 @@ fun clockText(format: ClockFormat): Pair<String, String> {
 }
 
 @Composable
-private fun StatusBar(vm: MainViewModel, modifier: Modifier) {
+private fun StatusBar(vm: MainViewModel, modifier: Modifier, still: Boolean = false) {
     val (time, ampm) = clockText(vm.settings.clock)
     val battery by vm.device.battery.collectAsState()
     val c = MaterialTheme.colorScheme
     val big = 24.sp
     val small = 15.sp
     Row(modifier.height(36.dp), verticalAlignment = Alignment.CenterVertically) {
-        NotificationsButton(vm)
+        NotificationsButton(vm, still)
         Spacer(Modifier.weight(1f))
         Text(
             buildAnnotatedString {

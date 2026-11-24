@@ -206,10 +206,12 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     val railShown = remember { BringIntoViewRequester() }
     LaunchedEffect(current, p.allRemoved) { railShown.bringIntoView() }
 
-    Row(Modifier.height(440.dp)) {
+    // Full screen; the close button floats at the top right, over the cards.
+    val edge = LocalEdge.current
+    Row(Modifier.fillMaxSize()) {
         // Rail: search, then a link to each source; the one being read lists its groups.
         Column(
-            Modifier.width(240.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+            Modifier.width(240.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = edge.v(28.dp)),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SearchField(query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 12.dp))
@@ -235,7 +237,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
             }
         }
         Spacer(Modifier.width(24.dp))
-        BoxWithConstraints(Modifier.width(640.dp).fillMaxHeight()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             // Columns that fit even when two cards share a row (each card has its own padding).
             val cols = maxOf(MIN_CARD_COLS, floor(((maxWidth - CARD_PAD * 4 + GAP) / (CELL + GAP))).toInt())
             when {
@@ -243,7 +245,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                 shown.isEmpty() && removed.isEmpty() ->
                     Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center).alpha(0.3f), size = 56.dp)
                 else -> Column(
-                    Modifier.fillMaxSize().verticalScroll(scroll).onPlaced { content[0] = it }.padding(bottom = 8.dp),
+                    Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = edge.v(28.dp)).onPlaced { content[0] = it },
                     verticalArrangement = Arrangement.spacedBy(GAP),
                 ) {
                     if (removed.isNotEmpty()) {
@@ -393,14 +395,15 @@ private fun RemovedRow(vm: MainViewModel, env: WidgetEnv, removed: List<Widget>,
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RemovedOverview(vm: MainViewModel, env: WidgetEnv, removed: List<Widget>, back: () -> Unit, onAdd: (Widget) -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(top = LocalEdge.current.v(28.dp))) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
             IconButton(back, Modifier.noFocus()) { Ico(Res.drawable.ic_arrow_back) }
             Spacer(Modifier.width(8.dp))
             Text("Recently removed", style = MaterialTheme.typography.titleLarge)
         }
         FlowRow(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = CARD_PAD),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(start = CARD_PAD, end = CARD_PAD, bottom = LocalEdge.current.v(28.dp)),
             horizontalArrangement = Arrangement.spacedBy(GAP),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

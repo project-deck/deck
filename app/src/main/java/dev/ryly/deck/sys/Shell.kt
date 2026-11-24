@@ -34,7 +34,7 @@ object Shell {
     suspend fun readRootFile(path: String): ByteArray? = if (Access.now.root) Root.readBytes(path) else null
 
     /**
-     * Grants the access a launcher needs (app-ops, Bluetooth, photos, Notification access) when
+     * Grants the access a launcher needs (app-ops, Bluetooth, photos, Notification access, Accessibility) when
      * a shell can, from Setup's "All permissions" row. Then re-reads [Access].
      */
     suspend fun grantMissing(context: Context) {
@@ -49,6 +49,16 @@ object Shell {
             if (!runCatching { MediaStore.canManageMedia(context) }.getOrDefault(true)) add("appops set $pkg MANAGE_MEDIA allow")
             if (!NotificationService.hasAccess(context)) {
                 add("cmd notification allow_listener ${NotificationService.component(context).flattenToString()}")
+            }
+            // Adds Deck's service to the ones already on, keeping theirs.
+            if (!DeckAccessibility.isOn(context)) {
+                val me = DeckAccessibility.component(context).flattenToString()
+                val key = "enabled_accessibility_services"
+                add(
+                    "cur=\$(settings get secure $key); " +
+                        "case \"\$cur\" in null|'') new='$me';; *) new=\"\$cur:$me\";; esac; " +
+                        "settings put secure $key \"\$new\"; settings put secure accessibility_enabled 1",
+                )
             }
         }
         if (cmds.isNotEmpty() && run(cmds.joinToString("; "))) Access.refresh(context)

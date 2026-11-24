@@ -6,6 +6,7 @@ Bugs we've already hit. Check for these when touching state, gestures or input.
 
 - **No state writes in constructors.** `MainViewModel` and `DeckLink` can be created inside a composition, where state can't be written. Pass the starting value to `mutableStateOf(initial)` instead.
 - **Pagers keep their page by key** when pages are reordered. Track pages by id, never by index.
+- **Pass a lambda, not `::localFun`,** as a composable's callback. Compose can keep a reference to a local function from an earlier composition, still holding the values it saw then: the UI scale stepper used to step from a stale scale, so it skipped back over 100%.
 
 ## Gestures
 
@@ -27,3 +28,7 @@ Bugs we've already hit. Check for these when touching state, gestures or input.
 - Springs on `0..1` values or cell units need a sub-pixel `visibilityThreshold`, or they stop early and snap.
 - In-app motion ignores the system animator duration scale: `MainActivity` pins it to 1. Don't rely on the system setting.
 - **ColorBlendr's monochrome theme** turns every dynamic `*Container` color pure black. The shared `Theme.kt` rebuilds containers that come out darker than their surface. Check contrast on the device.
+
+## A step's leaving content can steal focus
+
+During an `AnimatedContent` change, the content on its way out is still composed. Its `autoFocus` can take focus (after touch, when the input mode flips back to keyboard) and then drop it when it's removed, leaving nothing focused. A screen that handles the d-pad itself should take focus back whenever it loses it (the wizard's `holding` in `Onboarding.kt`).

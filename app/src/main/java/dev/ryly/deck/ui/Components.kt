@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -158,6 +160,7 @@ fun MenuItem(
  * Modal panel floating over a scrim; back / B or tapping outside dismisses. No close button:
  * popups leave enough backdrop to tap (deck-design popups guide).
  * [hidden] makes it invisible but keeps it alive (a widget is being dragged out of it).
+ * [full] fills the screen instead, with a floating close (X) button at its top right, for touch.
  */
 @Composable
 fun BoxScope.Overlay(
@@ -165,6 +168,7 @@ fun BoxScope.Overlay(
     onDismiss: () -> Unit,
     hidden: Boolean = false,
     bare: Boolean = false,
+    full: Boolean = false,
     blocked: Boolean = false,
     /** Back / B, when it should go back one level inside the panel instead of closing it. */
     onBack: () -> Unit = onDismiss,
@@ -184,10 +188,31 @@ fun BoxScope.Overlay(
     AnimatedVisibility(
         visible,
         modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = show },
-        enter = scaleIn(spatial.defaultSpatialSpec(), initialScale = 0.85f) + fadeIn(spatial.defaultEffectsSpec()),
-        exit = scaleOut(spatial.fastEffectsSpec(), targetScale = 0.9f) + fadeOut(spatial.fastEffectsSpec()),
+        // A full panel opens like a screen: it grows less.
+        enter = scaleIn(spatial.defaultSpatialSpec(), initialScale = if (full) 0.94f else 0.85f) + fadeIn(spatial.defaultEffectsSpec()),
+        exit = scaleOut(spatial.fastEffectsSpec(), targetScale = if (full) 0.96f else 0.9f) + fadeOut(spatial.fastEffectsSpec()),
     ) {
-        if (bare) {
+        if (full) {
+            val edge = LocalEdge.current
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    // No margin at the top or bottom: lists scroll on to the screen's edges, and add
+                    // their own room inside.
+                    FocusLayer(
+                        blocked = !visible || blocked,
+                        Modifier.fillMaxSize().padding(horizontal = edge.h(28.dp)),
+                    ) { content() }
+                    // Touch only: B closes it.
+                    FilledTonalIconButton(
+                        onDismiss, IconButtonDefaults.shapes(),
+                        Modifier.align(Alignment.TopEnd).padding(top = edge.v(16.dp), end = edge.h(16.dp)).noFocus(),
+                    ) { Ico(Res.drawable.ic_close) }
+                }
+            }
+        } else if (bare) {
             FocusLayer(
                 blocked = !visible || blocked,
                 Modifier.pointerInput(Unit) { detectTapGestures { } },
