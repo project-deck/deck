@@ -254,10 +254,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         dev.ryly.deck.sys.ShizukuShell.start(app)
         viewModelScope.launch { dev.ryly.deck.sys.Access.state.collect { access = it } }
         viewModelScope.launch {
-            // Root found on an earlier start is trusted, so starting doesn't run su every time;
-            // Setup checks again. With root, grant everything Deck uses so it needs no setup.
-            val a = dev.ryly.deck.sys.Access
-            if (a.now.root || a.probeRoot(app)) dev.ryly.deck.sys.Shell.grantMissing(app)
+            // Root found on an earlier start stays on while it's checked again in the background.
+            // With root, grant everything Deck uses so it needs no setup.
+            if (dev.ryly.deck.sys.Access.verifyRoot(app)) dev.ryly.deck.sys.Shell.grantMissing(app)
             refreshApps()
         }
         link.start()

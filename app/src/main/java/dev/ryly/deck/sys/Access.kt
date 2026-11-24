@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Process
 import android.provider.MediaStore
 import android.provider.Settings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -19,7 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
  * directly, so the route to each one (shell, accessibility, a permission, a fallback) lives here.
  */
 data class AccessState(
-    /** `su` works for Deck. Cached across starts; checked on a first start and in Setup ([Access.probeRoot]). */
+    /** `su` works for Deck. Cached across starts, confirmed at start ([Access.verifyRoot]), and asked for in Setup. */
     val root: Boolean = false,
     /** Shizuku (adb-level shell without root): installed, running, and allowed Deck to use it. */
     val shizuku: ShizukuStatus = ShizukuStatus.MISSING,
@@ -98,6 +99,25 @@ object Access {
         _state.value = _state.value.copy(root = ok)
         return ok
     }
+
+    /**
+     * At start: confirms that root found before still works, so a later refusal turns root
+     * features off. `su` may not be ready right after boot, so it tries a few times before
+     * giving up. Without root before, it only checks on a first start: asking again on every
+     * start would show the root manager's prompt each time. Setup's Root row asks on demand.
+     */
+    suspend fun verifyRoot(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!now.root) return if (prefs.contains("root")) false else probeRoot(context)
+        repeat(ROOT_RETRIES) {
+            if (Root.check()) return true
+            delay(ROOT_RETRY_MS)
+        }
+        return probeRoot(context)
+    }
+
+    private const val ROOT_RETRIES = 2
+    private const val ROOT_RETRY_MS = 10_000L
 
     fun setShizuku(status: ShizukuStatus) {
         if (_state.value.shizuku != status) _state.value = _state.value.copy(shizuku = status)
