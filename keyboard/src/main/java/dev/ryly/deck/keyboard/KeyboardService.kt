@@ -88,14 +88,56 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     private var view: View? = null
 
+    /** The UI was let go while hidden ([releaseUi]); it's composed again before the next showing. */
+    private var uiReleased = false
+
     override fun onCreateInputView(): View {
         window.window?.decorView?.let {
             it.setViewTreeLifecycleOwner(this)
             it.setViewTreeSavedStateRegistryOwner(this)
         }
+        uiReleased = false
         return ComposeView(this).apply {
             setContent { KeyboardUi(this@KeyboardService) }
         }.also { view = it }
+    }
+
+    // ---- Memory while hidden ---------------------------------------------------------------------
+    //
+    // The keyboard's process stays alive between uses, so it holds as little as it can while
+    // hidden: the spell checker session (which keeps the spell checker's app running) closes at
+    // once, and the UI is let go when memory runs low or after a while unused.
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        suggest.idle()
+        handler.removeCallbacks(releaseUiLater)
+        handler.postDelayed(releaseUiLater, RELEASE_UI_MS)
+    }
+
+    private val releaseUiLater = Runnable { releaseUi() }
+
+    private fun releaseUi() {
+        val v = view as? ComposeView ?: return
+        if (isInputViewShown || uiReleased) return
+        v.disposeComposition()
+        uiReleased = true
+    }
+
+    private fun restoreUi() {
+        handler.removeCallbacks(releaseUiLater)
+        if (!uiReleased) return
+        (view as? ComposeView)?.setContent { KeyboardUi(this@KeyboardService) }
+        uiReleased = false
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !isInputViewShown) {
+            suggest.idle()
+            releaseUi()
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) suggest.dropWords()
+        }
     }
 
     override fun onEvaluateFullscreenMode() = false
@@ -162,6 +204,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     /** The window is on screen: play the open animation. */
     override fun onWindowShown() {
         super.onWindowShown()
+        restoreUi()
         opened.intValue++
     }
 
@@ -169,7 +212,10 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        restoreUi()
         fillScreen()
+        // A restart skips onFinishInputView: don't let the next composing text replace the last.
+        if (live && state.composing.isNotEmpty()) currentInputConnection?.finishComposingText()
         live = settings.liveTyping
         closing = false
         closingAnim.value = false
@@ -679,6 +725,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         private const val BLUR_DP = 32
         /** The keyboard's height as far as apps know (see the Window section). */
         private const val REPORTED_PX = 4
+        /** How long the keyboard stays hidden before it lets go of its UI. */
+        private const val RELEASE_UI_MS = 60_000L
         private val REPEATING = setOf(Fn.BACKSPACE, Fn.LEFT, Fn.RIGHT, Fn.SPACE)
 
         /** Keys the system handles: volume, power, Home. */

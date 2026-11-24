@@ -60,6 +60,12 @@ object Shell {
         return run(safe.joinToString("; ") { "am force-stop $it" })
     }
 
+    /** Removes tasks from recents, closing their activities without stopping the app. */
+    suspend fun removeTasks(taskIds: Collection<Int>): Boolean {
+        if (taskIds.isEmpty()) return true
+        return run(taskIds.joinToString("; ") { "am stack remove $it" })
+    }
+
     suspend fun startComponent(component: String): Boolean {
         if (!CMP_RE.matches(component)) return false
         return run("am start -n $component")

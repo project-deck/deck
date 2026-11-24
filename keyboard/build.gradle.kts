@@ -26,11 +26,11 @@ android {
             // Personal device build: sign with the local debug key.
             signingConfig = signingConfigs.getByName("debug")
         }
+        // Unlike Deck's dev build, this one is minified too: the keyboard stays in memory all
+        // the time, and unminified code takes about 20 MB of it.
         create("dev") {
             initWith(getByName("release"))
             isDebuggable = false
-            isMinifyEnabled = false
-            isShrinkResources = false
             matchingFallbacks += listOf("release")
         }
     }

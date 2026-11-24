@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
+import android.provider.Settings
 import dev.ryly.deck.sys.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,6 +54,19 @@ object SwitcherRepository {
         "com.android.nfc",
         "com.android.se",
     )
+
+    /**
+     * Closes [apps]: force-stops each one, except the app of the keyboard in use. Android
+     * forgets the chosen keyboard when its app is force-stopped, so that app only loses its
+     * task: its window closes and the keyboard keeps running.
+     */
+    suspend fun close(context: Context, apps: Collection<SwitcherApp>) {
+        val keyboard = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/')
+        val (keep, stop) = apps.partition { it.pkg == keyboard }
+        Shell.forceStop(stop.map { it.pkg })
+        Shell.removeTasks(keep.mapNotNull { it.taskId })
+    }
 
     fun readMemoryInfo(context: Context): Pair<Long, Long> {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

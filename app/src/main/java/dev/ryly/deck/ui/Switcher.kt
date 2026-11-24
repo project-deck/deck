@@ -169,7 +169,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         val nextPkg = currentOrder.getOrNull(idx + 1)?.pkg ?: currentOrder.getOrNull(idx - 1)?.pkg
         if (armedPkg == app.pkg) armedPkg = null
         vm.switcherItems = vm.switcherItems.filterNot { it.pkg == app.pkg }
-        scope.launch { Shell.forceStop(listOf(app.pkg)) }
+        scope.launch { SwitcherRepository.close(context, listOf(app)) }
         if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)
@@ -179,12 +179,12 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
     }
 
     fun closeAll() {
-        val toClose = (if (closeAllBg) ordered else items.filter { !it.isBackground }).map { it.pkg }
+        val toClose = if (closeAllBg) ordered else items.filter { !it.isBackground }
         if (toClose.isEmpty()) return
         armedPkg = null
         val remaining = if (closeAllBg) emptyList() else items.filter { it.isBackground }
         vm.switcherItems = remaining
-        scope.launch { Shell.forceStop(toClose) }
+        scope.launch { SwitcherRepository.close(context, toClose) }
         if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)

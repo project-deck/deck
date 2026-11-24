@@ -14,21 +14,42 @@ import kotlin.concurrent.thread
  * locale, and fills in English completions from the bundled list (assets/words.txt).
  */
 class Suggest(private val context: Context, private val onResult: (List<String>, Boolean) -> Unit) {
-    @Volatile private var words: List<String> = emptyList()
+    /**
+     * The bundled words, most common first, one per line. Kept as one string, which takes a
+     * tenth of the memory of a list of words. Loaded on first use, and dropped when memory is low.
+     */
+    @Volatile private var words: String? = null
     @Volatile private var offensive: Set<String> = emptySet()
+    @Volatile private var loading = false
     private var session: SpellCheckerSession? = null
     private var sessionLocale: Locale? = null
     private var seq = 0
     private var pending = ""
     private var pendingLocale: Locale = Locale.US
 
-    init {
+    /** Loads the bundled words in the background, if they aren't loaded yet. */
+    fun prepare() {
+        if (words != null || loading) return
+        loading = true
         thread(name = "deck-keyboard-words", isDaemon = true) {
-            words = runCatching { context.assets.open("words.txt").bufferedReader().readLines().filter { it.isNotBlank() } }.getOrDefault(emptyList())
-            offensive = runCatching {
+            if (offensive.isEmpty()) offensive = runCatching {
                 context.assets.open("offensive.txt").bufferedReader().readLines().map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
             }.getOrDefault(emptySet())
+            words = runCatching { context.assets.open("words.txt").bufferedReader().readText() }.getOrDefault("")
+            loading = false
         }
+    }
+
+    /** The keyboard is hidden: close the spell checker session, so its app can stop. */
+    fun idle() {
+        session?.close()
+        session = null
+        sessionLocale = null
+    }
+
+    /** Memory is low: drop the bundled words until they're needed again. */
+    fun dropWords() {
+        if (!loading) words = null
     }
 
     private fun session(locale: Locale): SpellCheckerSession? {
@@ -56,6 +77,7 @@ class Suggest(private val context: Context, private val onResult: (List<String>,
 
     /** Asks for suggestions for [word] in [locale]. Results arrive on the main thread through onResult. */
     fun request(word: String, locale: Locale = Locale.US) {
+        prepare()
         pending = word
         pendingLocale = locale
         seq++
@@ -83,8 +105,8 @@ class Suggest(private val context: Context, private val onResult: (List<String>,
         val merged = if (osSuggestions.isNotEmpty()) {
             osSuggestions.take(MAX)
         } else {
-            words.asSequence()
-                .filter { it.length > word.length && it.lowercase().startsWith(key) && (!hideOffensive || !isOffensive(it)) }
+            completions(key)
+                .filter { !hideOffensive || !isOffensive(it) }
                 .map { matchCase(word, it) }
                 .distinctBy { it.lowercase() }
                 .filter { it.lowercase() != key && it.isNotBlank() }
@@ -93,6 +115,20 @@ class Suggest(private val context: Context, private val onResult: (List<String>,
         }
         val offerShowOffensive = hideOffensive && merged.isEmpty() && key in offensive
         onResult(merged, offerShowOffensive)
+    }
+
+    /** Bundled words longer than [key] that start with it, most common first. */
+    private fun completions(key: String): Sequence<String> = sequence {
+        val all = words ?: return@sequence
+        var i = 0
+        while (i < all.length) {
+            val end = all.indexOf('\n', i).let { if (it < 0) all.length else it }
+            if (end - i > key.length && all.regionMatches(i, key, 0, key.length, ignoreCase = true)) {
+                val w = all.substring(i, end).trim()
+                if (w.length > key.length) yield(w)
+            }
+            i = end + 1
+        }
     }
 
     private fun isOffensive(suggestion: String): Boolean {
@@ -110,10 +146,7 @@ class Suggest(private val context: Context, private val onResult: (List<String>,
         else -> word
     }
 
-    fun close() {
-        session?.close()
-        session = null
-    }
+    fun close() = idle()
 
     companion object {
         const val MAX = 5
