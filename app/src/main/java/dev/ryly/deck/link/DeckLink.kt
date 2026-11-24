@@ -69,6 +69,8 @@ class PcConn(pc: PairedPc) {
     var obsLevels by mutableStateOf<Map<String, List<Float>>>(emptyMap()); internal set
     /** AI usage the desktop reads from its CLIProxyAPI hub (empty while it's offline). */
     var ai by mutableStateOf(dev.ryly.deck.protocol.AiState()); internal set
+    /** The desktop's window is open ([PcMsg.Watching]): its editor shows the deck's widgets live. */
+    var watching by mutableStateOf(false); internal set
     internal var socket: WebSocket? = null
     internal var job: Job? = null
     internal val kick = Channel<Unit>(Channel.CONFLATED)
@@ -251,6 +253,9 @@ class DeckLink(
 
     private fun online() = pcs.filter { it.status == LinkStatus.ONLINE }
 
+    /** Some desktop's window is open, so the deck keeps its widgets live for its editor. */
+    val watched: Boolean get() = pcs.any { it.watching && it.status == LinkStatus.ONLINE }
+
     private fun send(c: PcConn, m: DeckMsg) {
         c.socket?.send(DeckJson.encodeToString(DeckMsg.serializer(), m))
     }
@@ -313,6 +318,7 @@ class DeckLink(
                 c.obs = ObsState()
                 c.obsLevels = emptyMap()
                 c.ai = dev.ryly.deck.protocol.AiState()
+                c.watching = false
                 if (connected) backoff = 1000L
                 // Wait, but wake early when discovery or the USB probe sees something new.
                 withTimeoutOrNull(backoff) { c.kick.receive() }
@@ -357,6 +363,7 @@ class DeckLink(
                         is PcMsg.Obs -> c.obs = m.state.received(System.currentTimeMillis())
                         is PcMsg.ObsLevels -> c.obsLevels = m.levels
                         is PcMsg.Ai -> c.ai = m.state
+                        is PcMsg.Watching -> c.watching = m.on
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
                         is PcMsg.Edit -> onEdit(m.op)
                         // Older desktops say so only in the reason.

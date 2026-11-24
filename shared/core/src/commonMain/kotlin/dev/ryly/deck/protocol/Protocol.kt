@@ -66,6 +66,14 @@ sealed interface DeckMsg {
         val canRedo: Boolean = false,
     ) : DeckMsg
 
+    /**
+     * Whether the deck's widgets are live: Deck mode is on screen or was a minute ago, or a
+     * desktop's window is open. Desktops send meter levels only to a live deck. Older decks never
+     * send it, so a desktop treats them as live.
+     */
+    @Serializable @SerialName("active")
+    data class Active(val on: Boolean = true) : DeckMsg
+
     /** The deck's own live state, so editors draw its widgets exactly as the deck shows them. Sent on change. */
     @Serializable @SerialName("live")
     data class Live(val live: DeckLive) : DeckMsg
@@ -157,6 +165,13 @@ sealed interface PcMsg {
     /** Live state for a key such as [StateKeys.SINK]: a 0..1 [value], an [on] flag, and optional [extra] (e.g. duration ms). */
     @Serializable @SerialName("state")
     data class State(val key: String, val value: Float? = null, val on: Boolean? = null, val extra: Long? = null) : PcMsg
+
+    /**
+     * The desktop's window is open (or closed), so the deck keeps its widgets live for the editor
+     * even when Deck mode isn't on screen. Older desktops never send it.
+     */
+    @Serializable @SerialName("watching")
+    data class Watching(val on: Boolean = false) : PcMsg
 
     /** Outcome of an [DeckMsg.Invoke] (commands report failure; the deck flashes it). */
     @Serializable @SerialName("result")

@@ -80,6 +80,10 @@ fun main(args: Array<String>) {
             }
         }
 
+        // While the window is open, decks keep their widgets live for the editor. A snapshot run
+        // draws the deck too.
+        LaunchedEffect(visible) { hub.watching = visible || snapshot != null }
+
         // A deck asking to pair brings the window back.
         LaunchedEffect(hub.attention) { if (hub.attention > 0 && snapshot == null) visible = true }
 

@@ -62,10 +62,11 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun AppIcon(icon: IconRef, modifier: Modifier = Modifier, fill: Boolean = false) {
-    val loaded = remember(icon) { mutableStateOf(icon.peek()) }
-    val shown = remember(icon) { Animatable(if (loaded.value != null) 1f else 0f) }
+    val epoch = dev.ryly.deck.data.Icons.epoch
+    val loaded = remember(icon, epoch) { mutableStateOf(icon.peek()) }
+    val shown = remember(icon, epoch) { Animatable(if (loaded.value != null) 1f else 0f) }
     val spec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    LaunchedEffect(icon) {
+    LaunchedEffect(icon, epoch) {
         if (loaded.value != null) return@LaunchedEffect
         loaded.value = icon.get() ?: return@LaunchedEffect
         shown.animateTo(1f, spec)

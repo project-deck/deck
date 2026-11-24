@@ -94,6 +94,12 @@ data class Settings(
     // About
     /** Debug overlay with Deck's own CPU, memory and frame stats. */
     val showResourceUsage: Boolean = false,
+    /** Debug: in the background, unload at once instead of after a minute. */
+    val unloadNow: Boolean = false,
+    /** Debug: free app icons as soon as Deck leaves the screen, so they load (and fade in) again. */
+    val unloadIconsNow: Boolean = false,
+    /** Debug: icons take an extra 300 ms to load, to check the placeholder and fade. */
+    val slowIcons: Boolean = false,
 )
 
 /** True when [hour] falls between [from] and [until], wrapping past midnight. */
@@ -174,6 +180,9 @@ class SettingsStore(context: Context) {
             deckSoundsAsAlarm = o.optBoolean("deckSoundsAsAlarm", d.deckSoundsAsAlarm),
             deckSoundVolume = o.optDouble("deckSoundVolume", d.deckSoundVolume.toDouble()).toFloat(),
             showResourceUsage = o.optBoolean("showResourceUsage", d.showResourceUsage),
+            unloadNow = o.optBoolean("unloadNow", d.unloadNow),
+            unloadIconsNow = o.optBoolean("unloadIconsNow", d.unloadIconsNow),
+            slowIcons = o.optBoolean("slowIcons", d.slowIcons),
         )
     }
 
@@ -215,6 +224,9 @@ class SettingsStore(context: Context) {
             .put("deckSoundVolume", s.deckSoundVolume.toDouble())
             .put("deckSoundsAsAlarm", s.deckSoundsAsAlarm)
             .put("showResourceUsage", s.showResourceUsage)
+            .put("unloadNow", s.unloadNow)
+            .put("unloadIconsNow", s.unloadIconsNow)
+            .put("slowIcons", s.slowIcons)
         prefs.edit { putString("v1", o.toString()) }
         appContext.contentResolver.notifyChange(ThemeProvider.URI, null)
     }

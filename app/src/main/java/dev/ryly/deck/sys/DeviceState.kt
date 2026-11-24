@@ -208,7 +208,19 @@ class DeviceState(private val context: Context) {
         list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
     }.getOrNull()
 
+    private var started = false
+    private var pollMedia = true
+
+    /** Media playback is checked every second only while something shows it (Deck mode, or a desktop's editor). */
+    fun setMediaPolling(on: Boolean) {
+        if (on == pollMedia) return
+        pollMedia = on
+        handler.removeCallbacks(poll)
+        if (on && started) handler.post(poll)
+    }
+
     fun start() {
+        started = true
         context.contentResolver.registerContentObserver(
             Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, brightnessObserver,
         )
@@ -237,10 +249,11 @@ class DeviceState(private val context: Context) {
         _btOn.value = bt?.isEnabled == true
         _dnd.value = readDnd()
         refreshBt()
-        handler.post(poll)
+        if (pollMedia) handler.post(poll)
     }
 
     fun stop() {
+        started = false
         context.contentResolver.unregisterContentObserver(brightnessObserver)
         context.contentResolver.unregisterContentObserver(vibrateObserver)
         runCatching { context.unregisterReceiver(receiver) }

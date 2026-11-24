@@ -136,8 +136,12 @@ class MainActivity : ComponentActivity() {
         // Another app came to the front: let go of the UI after a while. Not when the screen
         // just turned off, so Deck mode is back at once when it wakes.
         if (getSystemService(PowerManager::class.java)?.isInteractive != false) {
-            unloadJob = lifecycleScope.launch { delay(UNLOAD_AFTER_MS); unload() }
+            // Not Main.immediate: unload() waits until Deck has actually stopped.
+            val after = if (vm.settings.unloadNow) 0L else UNLOAD_AFTER_MS
+            unloadJob = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Main) { delay(after); unload() }
         }
+        // Debug (Settings › About): icons load again, and fade in, on return.
+        if (vm.settings.unloadIconsNow) dev.ryly.deck.data.Icons.clear(redraw = true)
         super.onStop()
     }
 

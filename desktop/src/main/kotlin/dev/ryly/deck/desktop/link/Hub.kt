@@ -56,6 +56,8 @@ class DeckConn(val id: String, name: String, val address: String) {
     var info by mutableStateOf<DeckInfo?>(null)
     var layout by mutableStateOf<DeckMsg.Layout?>(null)
     var live by mutableStateOf<dev.ryly.deck.protocol.DeckLive?>(null)
+    /** The deck's widgets are live ([DeckMsg.Active]); only then does it get meter levels. */
+    var active by mutableStateOf(true)
     /** Web widgets as the deck shows them, and those whose source is unreachable. */
     var web by mutableStateOf(DeckMsg.Web())
     /** Picture widgets' preview images (base64), by widget id. */
@@ -131,6 +133,17 @@ class Hub(private val scope: CoroutineScope) {
     /** Bumped when the window should come to the front (a deck wants to pair). */
     var attention by mutableStateOf(0); private set
 
+    /**
+     * The window is open: decks keep their widgets live so the editor shows them as they are
+     * ([PcMsg.Watching]). Set by the app as the window opens and closes.
+     */
+    var watching = false
+        set(on) {
+            if (field == on) return
+            field = on
+            broadcast(PcMsg.Watching(on))
+        }
+
     private val mdns = Mdns()
     private val adb = AdbReverse()
     private var server: io.ktor.server.engine.EmbeddedServer<*, *>? = null
@@ -152,7 +165,7 @@ class Hub(private val scope: CoroutineScope) {
                 kotlinx.coroutines.delay(50)
             }
         }
-        scope.launch { obs.levels.collect { broadcast(PcMsg.ObsLevels(it)) } }
+        scope.launch { obs.levels.collect { l -> decks.toList().filter { it.active }.forEach { it.post(PcMsg.ObsLevels(l)) } } }
         ai.start()
         scope.launch { ai.state.collect { broadcast(PcMsg.Ai(it)) } }
         startServer()
@@ -304,6 +317,7 @@ class Hub(private val scope: CoroutineScope) {
         media.state.value.let { sendMsg(PcMsg.State(StateKeys.MEDIA, it.progress, it.playing, it.durationMs)) }
         sendMsg(PcMsg.Obs(obs.state.value.sent(nowMs())))
         sendMsg(PcMsg.Ai(ai.state.value))
+        if (watching) sendMsg(PcMsg.Watching(true))
         withContext(Dispatchers.Main) {
             decks.removeAll { it.id == conn.id }
             decks.add(conn)
@@ -369,6 +383,7 @@ class Hub(private val scope: CoroutineScope) {
             is DeckMsg.Info -> withContext(Dispatchers.Main) { conn.info = m.info }
             is DeckMsg.Layout -> withContext(Dispatchers.Main) { conn.layout = m; updateMeters() }
             is DeckMsg.Live -> withContext(Dispatchers.Main) { conn.live = m.live }
+            is DeckMsg.Active -> withContext(Dispatchers.Main) { conn.active = m.on; updateMeters() }
             is DeckMsg.Invoke -> invoke(conn, m)
             is DeckMsg.SaveCommand -> withContext(Dispatchers.Main) { saveCommand(m.command) }
             is DeckMsg.DeleteCommand -> withContext(Dispatchers.Main) { deleteCommand(m.id) }
@@ -458,9 +473,9 @@ class Hub(private val scope: CoroutineScope) {
 
     private fun state(key: String, l: AudioLevel) = PcMsg.State(key, l.volume, l.muted)
 
-    /** Mixer widgets with a meter, on any connected deck: only their levels are sent. */
+    /** Mixer widgets with a meter, on any connected deck that's live: only their levels are sent. */
     private fun updateMeters() {
-        val inputs = decks.toList().flatMap { it.layout?.layout?.widgets.orEmpty() }
+        val inputs = decks.toList().filter { it.active }.flatMap { it.layout?.layout?.widgets.orEmpty() }
             .filter { it.type == dev.ryly.deck.data.WidgetType.OBS_VOLUME.name && it.opts["src"] == config.pcId && it.opts["meter"] == "1" }
             .mapNotNull { it.opts["input"] }
             .toSet()

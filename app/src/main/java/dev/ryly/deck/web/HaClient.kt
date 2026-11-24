@@ -94,6 +94,18 @@ class HaClient(
         entries.forEach { it.start() }
     }
 
+    private var active = true
+
+    /**
+     * Connected only while Deck mode's widgets are live. Paused, the widgets keep showing what HA
+     * last said (not dimmed as offline), and coming back reconnects and catches up at once.
+     */
+    fun setActive(on: Boolean) {
+        if (on == active) return
+        active = on
+        entries.forEach { if (on) it.start() else it.stop() }
+    }
+
     /** Listens for Home Assistant on mDNS, for setup. Only while Deck is on screen. */
     fun setDiscovery(on: Boolean) = if (on) discovery.start() else discovery.stop()
 
@@ -450,7 +462,7 @@ class HaClient(
         fun toStatus() = HaInstanceStatus(id, url, name, state, error, login = clientId != null)
 
         fun start() {
-            if (hasCredentials(id) && job?.isActive != true) {
+            if (active && hasCredentials(id) && job?.isActive != true) {
                 job = scope.launch { connect() }
             }
         }
@@ -591,7 +603,8 @@ class HaClient(
                     ws.cancel()
                     c.close()
                     if (conn === c) conn = null
-                    widgets.keys.forEach { if (widgets[it]?.haEntity != null || widgets[it]?.haTemplate != null) offline[it] = true }
+                    // Paused on purpose (see setActive): what HA last said still stands.
+                    if (active) widgets.keys.forEach { if (widgets[it]?.haEntity != null || widgets[it]?.haTemplate != null) offline[it] = true }
                 }
                 if (rejected) {
                     // An expired access token gets one fresh try; a rejected long-lived token waits for setup.

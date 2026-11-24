@@ -4,7 +4,11 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.util.LruCache
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -18,7 +22,10 @@ class IconRef internal constructor(private val id: String, private val group: St
 
     /** The icon, decoding it off the main thread when needed. Null if the app has none. */
     suspend fun get(): Drawable? = peek() ?: withContext(Icons.loading) {
-        peek() ?: runCatching(loader).getOrNull()?.also { Icons.put(id, group, gen, it) }
+        peek() ?: run {
+            if (Icons.slowMs > 0) delay(Icons.slowMs)
+            runCatching(loader).getOrNull()?.also { Icons.put(id, group, gen, it) }
+        }
     }
 
     override fun equals(other: Any?) = other is IconRef && other.id == id && other.group == group && other.gen == gen
@@ -58,8 +65,20 @@ object Icons {
         cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
     }
 
-    /** Frees every decoded icon; they load again when shown. */
-    fun clear() = cache.evictAll()
+    /** Debug (Settings › About): extra time each icon takes to load. */
+    @Volatile var slowMs = 0L
+
+    /** Bumped by [clear] with redraw: icons on screen let go of theirs and load again. */
+    var epoch by mutableIntStateOf(0); private set
+
+    /**
+     * Frees every decoded icon; they load again when shown. With [redraw], icons already drawn
+     * drop theirs too (on their next frame), instead of keeping them until they leave the screen.
+     */
+    fun clear(redraw: Boolean = false) {
+        cache.evictAll()
+        if (redraw) epoch++
+    }
 
     private fun bytes(d: Drawable?): Int = when (d) {
         null -> 0

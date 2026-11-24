@@ -53,7 +53,8 @@ install_apk() {
     serial=$(rp5)
     echo "Installing $variant on $serial"
     adb -s "$serial" install -r "app/build/outputs/apk/$variant/app-$variant.apk"
-    adb -s "$serial" shell am start -n dev.ryly.deck/.MainActivity >/dev/null
+    # As Home: a plain start makes a second Deck, with its own state, beside the Home one.
+    adb -s "$serial" shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n dev.ryly.deck/.MainActivity >/dev/null
 }
 
 stop_desktop() {

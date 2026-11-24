@@ -29,6 +29,7 @@ scripts/deck.sh keyboard       # Deck Keyboard dev build (minified, as it stays 
 - Don't test `debug` builds on the device. Compose debug builds are much slower.
 - `deck.sh` finds the deck among the adb devices (`DECK_SERIAL` overrides). Several devices are usually connected, so always pass `-s <serial>` to plain `adb`.
 - Force-stopping the app of the keyboard in use makes Android forget it as the keyboard (`ime set` puts it back). Deck's App switcher only removes that app's task instead (`SwitcherRepository.close`).
+- Start Deck as Home: `adb -s <serial> shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n dev.ryly.deck/.MainActivity`. A plain `am start -n` makes a second Deck beside the Home one, with its own state and connections, which skews any test.
 - If Deck crashes, Android forgets it as the home app: `adb -s <serial> shell cmd package set-home-activity dev.ryly.deck/.MainActivity`.
 
 ## Using the device

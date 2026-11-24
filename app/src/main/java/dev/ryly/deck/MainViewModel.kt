@@ -50,6 +50,7 @@ import dev.ryly.deck.protocol.DeckLive
 import dev.ryly.deck.sys.Battery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -115,8 +116,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Web widgets and pictures: fetching, push, actions (see web/WebSources.kt). */
     val web = WebSources(app, viewModelScope, secrets, images)
     val plugins = PluginRegistry(app, viewModelScope, web.http)
-    /** The activity is started (MainActivity sets it); web widgets only run while it is. */
+    /** The activity is started (MainActivity sets it). */
     var foreground by mutableStateOf(false)
+    /**
+     * Deck mode's widgets are live (web widgets fetch, Home Assistant is connected, media is
+     * polled): while Deck mode or Settings is on screen, for a minute after, and whenever a
+     * desktop's window is open, so its editor shows them as they are. Off saves the work on Home,
+     * in a game, or with the screen blank; coming back fetches everything at once.
+     */
+    var deckLive by mutableStateOf(true); private set
 
     var appList by mutableStateOf<List<AppEntry>>(emptyList()); private set
     var appPrefs by mutableStateOf(appPrefsStore.load()); private set
@@ -854,8 +862,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         plugins.refresh()
         web.ha.start()
         viewModelScope.launch { snapshotFlow { layout.widgets }.collect { web.sync(it) } }
-        // Not while in the background or blanked: an OLED deck sits there all day.
-        viewModelScope.launch { snapshotFlow { foreground && idle != Idle.OFF }.collect { web.setActive(it) } }
+        // Deck mode's widgets refresh only while they're live (see deckLive).
+        viewModelScope.launch {
+            snapshotFlow { (foreground && idle != Idle.OFF && (screen == Screen.DECK || settingsOpen)) to link.watched }
+                .collectLatest { (shown, watched) ->
+                    if (shown || watched) deckLive = true
+                    else { kotlinx.coroutines.delay(LIVE_AFTER_MS); deckLive = false }
+                }
+        }
+        viewModelScope.launch { snapshotFlow { settings.slowIcons }.collect { dev.ryly.deck.data.Icons.slowMs = if (it) 300L else 0L } }
+        viewModelScope.launch {
+            snapshotFlow { deckLive }.collect { live ->
+                web.setActive(live)
+                web.ha.setActive(live)
+                device.setMediaPolling(live)
+                link.retain("active", DeckMsg.Active(live))
+            }
+        }
         // Looking for desktops and Home Assistant on the network is only for while Deck is on screen.
         viewModelScope.launch {
             snapshotFlow { foreground }.collect {
@@ -967,5 +990,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_UNDO = 50
+        /** How long Deck mode's widgets stay live after it leaves the screen. */
+        const val LIVE_AFTER_MS = 60_000L
     }
 }

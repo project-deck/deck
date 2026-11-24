@@ -1484,6 +1484,16 @@ private fun AboutSection(vm: MainViewModel) {
         env.device.forEach { InfoRow(it.label, it.value) }
     }
     Group("Debug") {
-        SwitchRow("Show resource usage", vm.settings.showResourceUsage) { vm.setShowResourceUsage(it) }
+        val st = vm.settings
+        SwitchRow("Show resource usage", st.showResourceUsage) { vm.setShowResourceUsage(it) }
+        SwitchRow("Unload right away", st.unloadNow, description = "In the background, Deck lets go of its screen and images at once instead of after a minute.") {
+            vm.updateSettings(st.copy(unloadNow = it))
+        }
+        SwitchRow("Unload icons right away", st.unloadIconsNow, description = "App icons are freed as soon as Deck leaves the screen, and load again on return.") {
+            vm.updateSettings(st.copy(unloadIconsNow = it))
+        }
+        SwitchRow("Slow icon loading", st.slowIcons, description = "Icons take 300 ms longer to load, to check how they fade in.") {
+            vm.updateSettings(st.copy(slowIcons = it))
+        }
     }
 }
