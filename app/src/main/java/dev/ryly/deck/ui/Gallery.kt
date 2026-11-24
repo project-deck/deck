@@ -423,8 +423,8 @@ private fun PhotoTile(
                     .padding(10.dp)
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(if (selected) c.primary else Color.Black.copy(alpha = 0.35f))
-                    .border(2.dp, if (selected) c.primary else Color.White, CircleShape),
+                    .background(if (selected) c.primary else c.surfaceContainerHighest.copy(alpha = 0.6f))
+                    .border(2.dp, if (selected) c.primary else c.onSurface, CircleShape),
                 contentAlignment = Alignment.Center,
             ) { if (selected) Ico(Res.drawable.ic_check, tint = c.onPrimary, size = 20.dp) }
         }
