@@ -8,6 +8,11 @@ import kotlinx.coroutines.withContext
  * directly: they go through [Shell], which uses root or Shizuku, whichever is available.
  */
 object Root {
+    /** An `su` binary is on the PATH. Says nothing about whether it lets Deck in; runs no process. */
+    fun installed(): Boolean = runCatching {
+        System.getenv("PATH").orEmpty().split(':').any { it.isNotEmpty() && java.io.File(it, "su").exists() }
+    }.getOrDefault(false)
+
     /** `su` exists and lets Deck in. May wait for a root manager's prompt, so never on the main thread. */
     suspend fun check(): Boolean = withContext(Dispatchers.IO) {
         runCatching {

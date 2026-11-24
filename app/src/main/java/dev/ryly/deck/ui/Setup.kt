@@ -13,7 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import dev.ryly.deck.MainViewModel
@@ -22,6 +22,7 @@ import dev.ryly.deck.res.*
 import dev.ryly.deck.sys.Access
 import dev.ryly.deck.sys.DeckAccessibility
 import dev.ryly.deck.sys.NotificationService
+import dev.ryly.deck.sys.Root
 import dev.ryly.deck.sys.Shell
 import dev.ryly.deck.sys.ShizukuShell
 import dev.ryly.deck.sys.ShizukuStatus
@@ -49,8 +50,6 @@ fun SetupSection(vm: MainViewModel) {
     // Runtime permissions: Android's own prompt. Once it has been refused for good, the prompt no
     // longer shows, so the row opens App info instead.
     fun refusedForGood(p: String) = (context as? Activity)?.shouldShowRequestPermissionRationale(p) == false
-    // Root can come and go between starts; Deck only checks for it here and on a first start.
-    LaunchedEffect(Unit) { Access.probeRoot(context) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         refresh()
         if (result.values.any { !it } && result.keys.all(::refusedForGood)) open(appInfo)
@@ -119,10 +118,13 @@ fun SetupSection(vm: MainViewModel) {
     Group("Full access") {
         // Root already covers everything Shizuku would.
         if (!a.root) ShizukuRow(vm)
+        // Asks su only on a tap, which shows the root manager's prompt; it's never asked unprompted.
+        val su = remember { Root.installed() }
         SetupRow(
             null, "Root", a.root,
             "Everything, including App switcher previews.",
-            missing = NOT_FOUND,
+            missing = if (su) "Grant" else "Not found",
+            missingMuted = !su,
         ) {
             scope.launch { if (Access.probeRoot(context)) Shell.grantMissing(context) }
         }
@@ -162,7 +164,7 @@ private const val SHIZUKU_URL = "https://shizuku.rikka.app/"
 
 /**
  * One kind of access. [on] null: a link with no status of its own. [icon] marks rows that open
- * Android settings (links); Root has none, since a tap only checks again.
+ * Android settings (links); Root has none, since a tap asks su in Deck.
  */
 @Composable
 private fun SetupRow(
@@ -171,17 +173,16 @@ private fun SetupRow(
     on: Boolean?,
     description: String,
     missing: String = "Allow",
+    missingMuted: Boolean = false,
     onClick: () -> Unit,
 ) = SettingRow(title, description = description, icon = icon, onClick = onClick) {
     val c = MaterialTheme.colorScheme
     when (on) {
         true -> Ico(Res.drawable.ic_check, tint = c.primary)
-        false -> Text(missing, style = MaterialTheme.typography.bodyLarge, color = if (missing == NOT_FOUND) c.onSurfaceVariant else c.primary)
+        false -> Text(missing, style = MaterialTheme.typography.bodyLarge, color = if (missingMuted) c.onSurfaceVariant else c.primary)
         null -> {}
     }
 }
-
-private const val NOT_FOUND = "Not found"
 
 private fun packageUri(context: Context) = Uri.parse("package:${context.packageName}")
 
