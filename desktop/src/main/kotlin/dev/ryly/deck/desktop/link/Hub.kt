@@ -40,6 +40,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -71,7 +72,32 @@ class DeckConn(val id: String, name: String, val address: String) {
         val key = instanceId ?: ha.allInstances.firstOrNull()?.id ?: dev.ryly.deck.web.HA_DEFAULT_ID
         return haEntitiesByInstance[key] ?: haEntities.takeIf { it.instanceId == null || it.instanceId == key } ?: DeckMsg.HaEntities()
     }
+    /** Messages that must all arrive (edits, results, pairing). */
     internal val out = Channel<PcMsg>(Channel.UNLIMITED)
+    /**
+     * State that only matters at its newest (audio, media, OBS and its levels, AI usage, commands):
+     * one of each waits to go out, so a stalled connection can't pile them up.
+     */
+    private val latest = java.util.concurrent.ConcurrentHashMap<String, PcMsg>()
+    internal val latestReady = Channel<Unit>(Channel.CONFLATED)
+
+    /** Queues [m]: state replaces any older one of its kind still waiting, everything else is kept. */
+    internal fun post(m: PcMsg) {
+        val kind = when (m) {
+            is PcMsg.State -> "state:${m.key}"
+            is PcMsg.Obs -> "obs"
+            is PcMsg.ObsLevels -> "levels"
+            is PcMsg.Ai -> "ai"
+            is PcMsg.Commands -> "commands"
+            else -> null
+        }
+        if (kind == null) { out.trySend(m); return }
+        latest[kind] = m
+        latestReady.trySend(Unit)
+    }
+
+    /** Takes the waiting state messages. */
+    internal fun takeLatest(): List<PcMsg> = latest.keys.toList().mapNotNull { latest.remove(it) }
     internal var session: DefaultWebSocketServerSession? = null
     /** Combos held down by this deck (hold-to-press), released if it disconnects mid-hold. */
     internal val held = mutableSetOf<String>()
@@ -175,7 +201,7 @@ class Hub(private val scope: CoroutineScope) {
     fun edit(deck: DeckConn, op: EditOp) { deck.out.trySend(PcMsg.Edit(op)) }
 
     /** Anything else for the deck: secrets, plugins, images, refreshes. */
-    fun send(deck: DeckConn, m: PcMsg) { deck.out.trySend(m) }
+    fun send(deck: DeckConn, m: PcMsg) { deck.post(m) }
 
     fun saveCommand(cmd: CommandDto) {
         updateConfig { c -> c.copy(commands = if (c.commands.any { it.id == cmd.id }) c.commands.map { if (it.id == cmd.id) cmd else it } else c.commands + cmd) }
@@ -284,7 +310,12 @@ class Hub(private val scope: CoroutineScope) {
         }
         note("${conn.name} connected${if (conn.viaUsb) " over USB" else ""}")
         val writer = launch {
-            for (m in conn.out) {
+            while (true) {
+                val m = select<PcMsg?> {
+                    conn.out.onReceive { it }
+                    conn.latestReady.onReceive { null }
+                }
+                if (m == null) { conn.takeLatest().forEach { sendMsg(it) }; continue }
                 sendMsg(m)
                 if (m is PcMsg.Denied) { close(CloseReason(CloseReason.Codes.NORMAL, m.reason)); break }
             }
@@ -436,7 +467,7 @@ class Hub(private val scope: CoroutineScope) {
         obs.setMeterInputs(inputs)
     }
 
-    private fun broadcast(m: PcMsg) { decks.toList().forEach { it.out.trySend(m) } }
+    private fun broadcast(m: PcMsg) { decks.toList().forEach { it.post(m) } }
 
     private companion object {
         val random = SecureRandom()
