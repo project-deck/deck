@@ -340,7 +340,8 @@ class DeckLink(
                         is PcMsg.Ai -> c.ai = m.state
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
                         is PcMsg.Edit -> onEdit(m.op)
-                        is PcMsg.Denied -> { if (online || m.reason.startsWith("Unpaired")) unpairedRemotely(c); break }
+                        // Older desktops say so only in the reason.
+                        is PcMsg.Denied -> { if (online || m.unpaired || m.reason.startsWith("Unpaired")) unpairedRemotely(c); break }
                         is PcMsg.PairPending, is PcMsg.Paired -> break
                         else -> onMessage(m)
                     }

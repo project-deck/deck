@@ -192,7 +192,7 @@ class Hub(private val scope: CoroutineScope) {
 
     fun unpair(id: String) {
         updateConfig { c -> c.copy(decks = c.decks.filter { it.id != id }) }
-        decks.filter { it.id == id }.forEach { it.out.trySend(PcMsg.Denied("Unpaired on ${config.name}")) }
+        decks.filter { it.id == id }.forEach { it.out.trySend(PcMsg.Denied("Unpaired on ${config.name}", unpaired = true)) }
     }
 
     fun rename(name: String) {

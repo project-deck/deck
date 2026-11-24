@@ -133,9 +133,13 @@ sealed interface PcMsg {
     @Serializable @SerialName("pair.ok")
     data class Paired(val token: String) : PcMsg
 
-    /** Pairing refused, timed out, or the token is no longer valid. The socket closes after this. */
+    /**
+     * Pairing refused, timed out, or the token is no longer valid. The socket closes after this.
+     * [unpaired]: the user unpaired this deck on the desktop, so the deck forgets it. Older
+     * desktops don't send it; their reason starts with "Unpaired".
+     */
     @Serializable @SerialName("denied")
-    data class Denied(val reason: String) : PcMsg
+    data class Denied(val reason: String, val unpaired: Boolean = false) : PcMsg
 
     @Serializable @SerialName("welcome")
     data class Welcome(
