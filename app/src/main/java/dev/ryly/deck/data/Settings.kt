@@ -101,7 +101,8 @@ fun inHours(hour: Int, from: Int, until: Int) =
     if (from <= until) hour in from until until else hour >= from || hour < until
 
 class SettingsStore(context: Context) {
-    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun load(): Settings {
         val o = runCatching { JSONObject(prefs.getString("v1", null) ?: "{}") }.getOrDefault(JSONObject())
@@ -215,6 +216,7 @@ class SettingsStore(context: Context) {
             .put("deckSoundsAsAlarm", s.deckSoundsAsAlarm)
             .put("showResourceUsage", s.showResourceUsage)
         prefs.edit { putString("v1", o.toString()) }
+        appContext.contentResolver.notifyChange(ThemeProvider.URI, null)
     }
 }
 
