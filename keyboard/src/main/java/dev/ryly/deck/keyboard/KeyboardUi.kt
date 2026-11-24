@@ -66,8 +66,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -89,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
@@ -419,8 +424,16 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
 @Composable
 private fun Chip(focused: Boolean, container: Color, content: Color, hint: String? = null, onClick: () -> Unit, body: @Composable () -> Unit) {
     val shape = CircleShape
+    // The top row scrolls sideways: keep the focused chip in view, with some of the next one.
+    val bring = remember { BringIntoViewRequester() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val ahead = with(LocalDensity.current) { 48.dp.toPx() }
+    LaunchedEffect(focused) {
+        if (focused) bring.bringIntoView(Rect(-ahead, 0f, size.width + ahead, size.height.toFloat()))
+    }
     Row(
-        Modifier.height(40.dp).clip(shape).background(container.keyFill())
+        Modifier.bringIntoViewRequester(bring).onSizeChanged { size = it }
+            .height(40.dp).clip(shape).background(container.keyFill())
             .pointerInput(onClick) { detectTapGestures { onClick() } }
             .innerFocusRing(focused, shape)
             .padding(start = 18.dp, end = if (hint != null) 8.dp else 18.dp),

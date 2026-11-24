@@ -152,7 +152,8 @@ data class Glass(val backdrop: Float?, val keyboard: Float, val frame: Float, va
 
 /** The settings, shared by the keyboard and its settings screen (one process). */
 object Store {
-    private const val MAX_RECENT_EMOJIS = 16
+    /** About as many as fit in the top row beside the close button on the deck (about 1000dp wide). */
+    private const val MAX_RECENT_EMOJIS = 12
     private const val EMOJI_SEP = "\u001F"
 
     var settings by mutableStateOf(KbSettings())
