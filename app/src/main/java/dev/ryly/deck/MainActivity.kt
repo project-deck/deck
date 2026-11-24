@@ -27,6 +27,7 @@ import dev.ryly.deck.sys.Access
 import dev.ryly.deck.sys.SystemActions
 import dev.ryly.deck.ui.App
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -80,15 +81,18 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             vm.device.brightness.collect { if (vm.idle == Idle.DIM) applyWindow() }
         }
-        // Night brightness and screen-off hours; checked every half minute.
+        // Night brightness and screen-off hours: checked every half minute, and right away when
+        // their hours change, so a new From or Until shows at once.
         lifecycleScope.launch {
-            while (true) {
-                val s = vm.settings
-                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                vm.night = dev.ryly.deck.data.inHours(hour, s.nightFrom, s.nightUntil)
-                vm.offHours = dev.ryly.deck.data.inHours(hour, s.offFrom, s.offUntil)
-                delay(30_000)
-            }
+            snapshotFlow { vm.settings.let { listOf(it.nightFrom, it.nightUntil, it.offFrom, it.offUntil) } }
+                .collectLatest { (nightFrom, nightUntil, offFrom, offUntil) ->
+                    while (true) {
+                        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                        vm.night = dev.ryly.deck.data.inHours(hour, nightFrom, nightUntil)
+                        vm.offHours = dev.ryly.deck.data.inHours(hour, offFrom, offUntil)
+                        delay(30_000)
+                    }
+                }
         }
         // Wake on dock: USB power turns the screen on, even while the deck sleeps (the activity
         // isn't resumed then, so the dock watcher below doesn't run).
