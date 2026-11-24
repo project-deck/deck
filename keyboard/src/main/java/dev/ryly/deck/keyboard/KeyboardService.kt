@@ -330,7 +330,16 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     }
 
     fun openLayoutPicker() {
-        if (settings.layouts.size > 1) state.openLayoutPicker(settings.layouts)
+        val layouts = settings.layouts
+        when {
+            layouts.size <= 1 -> return
+            layouts.size == 2 -> {
+                val next = if (state.activeLayout == layouts[0]) layouts[1] else layouts[0]
+                state.switchLayout(next)
+                refreshSuggestions()
+            }
+            else -> state.openLayoutPicker(layouts)
+        }
     }
 
     fun pickLayout(layout: KeyboardLayout) {

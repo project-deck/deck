@@ -10,11 +10,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +25,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,7 +36,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,44 +43,60 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.ui.common.AppTheme
-import dev.ryly.deck.ui.common.innerFocusRing
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class SettingsSection(val icon: Int, val label: String) {
+    SETUP(R.drawable.ic_settings, "Setup"),
+    TYPING(R.drawable.ic_keyboard, "Typing"),
+    LAYOUTS(R.drawable.ic_globe, "Layouts"),
+}
+
+private class LastSetting {
+    var section: SettingsSection? = null
+    var row: FocusRequester? = null
+    fun forSection(sec: SettingsSection): (FocusRequester) -> Unit = { section = sec; row = it }
+}
 
 /**
- * Deck Keyboard's settings, with setup (turn it on, switch to it) at the top. X, Y or + opens
+ * Deck Keyboard's settings, laid out with a sidebar like Deck's Settings. X, Y or + opens
  * the keyboard on an empty field to try the settings.
  */
 class SettingsActivity : ComponentActivity() {
@@ -133,12 +151,43 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun Screen(enabled: Boolean, selected: Boolean) {
         val scheme = MaterialTheme.colorScheme
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
         val popups = remember { Popups() }
         val last = remember { LastRow() }
-        val keyboardMode = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+        val inputMode = LocalInputModeManager.current.inputMode
+        val keyboardMode = inputMode == InputMode.Keyboard
+
+        var section by remember { mutableStateOf(if (enabled && selected) SettingsSection.TYPING else SettingsSection.SETUP) }
+        val railFocus = remember { FocusRequester() }
+        val initialTabFocus = remember { FocusRequester() }
+        val sectionFirst = remember { SettingsSection.entries.associateWith { FocusRequester() } }
+        val sectionScrolls = remember { SettingsSection.entries.associateWith { ScrollState(0) } }
+        val lastSetting = remember { LastSetting() }
+
+        LaunchedEffect(section) {
+            if (lastSetting.section != section) {
+                lastSetting.section = null
+                lastSetting.row = null
+                sectionScrolls[section]?.scrollTo(0)
+            }
+        }
+
+        fun focusSectionTop() {
+            sectionScrolls[section]?.let { sc -> scope.launch { sc.animateScrollTo(0) } }
+            sectionFirst[section]?.let { r -> runCatching { r.requestFocus() } }
+        }
+
+        fun focusSection() {
+            val row = lastSetting.row.takeIf { lastSetting.section == section }
+            if (row != null && runCatching { row.requestFocus() }.getOrDefault(false)) return
+            focusSectionTop()
+        }
+
+        fun update(change: (KbSettings) -> KbSettings) = Store.update(context, change)
 
         // Trying the keyboard: an invisible field takes focus and opens it. When the keyboard
-        // closes, focus goes back to the row it was opened from.
+        // closes, focus goes back to the control it was opened from.
         var trying by remember { mutableStateOf(false) }
         var tryShown by remember { mutableStateOf(false) }
         var tryFocused by remember { mutableStateOf(false) }
@@ -164,7 +213,7 @@ class SettingsActivity : ComponentActivity() {
         }
         BackHandler(enabled = trying) { trying = false }
         RestoreFocus(covered = trying, last = last)
-        LaunchedEffect(Unit) { delay(50); if (keyboardMode) runCatching { last.first?.requestFocus() } }
+        LaunchedEffect(Unit) { delay(50); if (keyboardMode) runCatching { initialTabFocus.requestFocus() } }
 
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             InterceptPlatformTextInput(
@@ -183,8 +232,8 @@ class SettingsActivity : ComponentActivity() {
                     tryText,
                     modifier = Modifier.size(1.dp).alpha(0f).focusRequester(tryField)
                         .onFocusChanged { tryFocused = it.isFocused }
-                        // Focusable only while trying, but it keeps focus until the row it was
-                        // opened from takes it back; otherwise focus lands on the first row for a moment.
+                        // Focusable only while trying, but it keeps focus until the control it was
+                        // opened from takes it back; otherwise focus lands elsewhere for a moment.
                         .focusProperties { canFocus = trying || tryFocused },
                     lineLimits = TextFieldLineLimits.MultiLine(),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -192,20 +241,112 @@ class SettingsActivity : ComponentActivity() {
             }
             FocusLayer(blocked = { popups.open != null }, Modifier.fillMaxSize()) {
                 ProvideLastRow(last) {
-                    // Scroll a row and a half ahead of focus (gamepad guide, rule 6).
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(140.dp)) {
+                    // System bars and cutout only (not IME), so opening the keyboard to try it never shifts the page.
+                    Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
                         Column(
-                            // System bars and cutout only (not IME), so opening the keyboard to try it never shifts the page.
-                            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
-                                .verticalScroll(rememberScrollState()),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                            Modifier.width(300.dp).fillMaxHeight().padding(start = 28.dp, top = 28.dp, end = 12.dp, bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            Text(
+                                "Deck Keyboard",
+                                style = MaterialTheme.typography.headlineSmall,
+                                modifier = Modifier.padding(start = 20.dp, bottom = 20.dp),
+                            )
                             Column(
-                                Modifier.widthIn(max = 820.dp).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 48.dp),
-                                verticalArrangement = Arrangement.spacedBy(28.dp),
+                                Modifier
+                                    .focusRequester(railFocus)
+                                    .focusRestorer()
+                                    .focusGroup(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Header(tryEnabled = selected, hint = rememberGamepadConnected()) { openTry() }
-                                Sections(enabled, selected, popups)
+                                SettingsSection.entries.forEach { sec ->
+                                    NavItem(
+                                        icon = sec.icon,
+                                        label = sec.label,
+                                        selected = section == sec,
+                                        modifier = (if (sec == section) Modifier.focusRequester(initialTabFocus) else Modifier)
+                                            .onKeyEvent {
+                                                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                                    focusSection()
+                                                    true
+                                                } else false
+                                            },
+                                    ) {
+                                        section = sec
+                                        if (inputMode != InputMode.Touch) focusSectionTop()
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                val hints = rememberGamepadConnected()
+                                NavItem(
+                                    icon = R.drawable.ic_keyboard,
+                                    label = "Try it",
+                                    selected = false,
+                                    selectOnFocus = false,
+                                    enabled = selected,
+                                    modifier = Modifier.onKeyEvent {
+                                        if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                            focusSection()
+                                            true
+                                        } else false
+                                    },
+                                    trailing = {
+                                        if (hints) {
+                                            Box(
+                                                Modifier.heightIn(min = 20.dp).clip(CircleShape)
+                                                    .background(scheme.onSurfaceVariant.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 7.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("X", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    },
+                                ) { openTry() }
+                            }
+                        }
+
+                        val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                        AnimatedContent(
+                            section,
+                            transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
+                            modifier = Modifier.weight(1f),
+                            label = "section",
+                        ) { sec ->
+                            val layoutsKey = if (sec == SettingsSection.LAYOUTS) Store.settings.layouts else Unit
+                            val slot = remember(sec, layoutsKey) { FirstSettingSlot(sectionFirst.getValue(sec)) }
+                            val scroll = sectionScrolls.getValue(sec)
+                            // Scroll a row and a half ahead of focus (gamepad guide, rule 6).
+                            CompositionLocalProvider(
+                                LocalFirstSetting provides slot,
+                                LocalLastSetting provides lastSetting.forSection(sec),
+                                LocalBringIntoViewSpec provides rememberShowAhead(140.dp),
+                            ) {
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .focusProperties {
+                                            left = railFocus
+                                            onExit = {
+                                                if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down) {
+                                                    cancelFocusChange()
+                                                }
+                                            }
+                                        }
+                                        .focusGroup()
+                                        .verticalScroll(scroll)
+                                        .padding(start = 24.dp, end = 56.dp, top = 40.dp, bottom = 48.dp)
+                                        .widthIn(max = 820.dp),
+                                    verticalArrangement = Arrangement.spacedBy(28.dp),
+                                ) {
+                                    when (sec) {
+                                        SettingsSection.SETUP -> SetupSection(enabled, selected)
+                                        SettingsSection.TYPING -> TypingSection(popups, ::update)
+                                        SettingsSection.LAYOUTS -> LayoutsSection(popups, ::update) {
+                                            if (keyboardMode) scope.launch { delay(50); focusSectionTop() }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -216,46 +357,7 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Header(tryEnabled: Boolean, hint: Boolean, onTry: () -> Unit) {
-        val scheme = MaterialTheme.colorScheme
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp)) {
-            Text("Deck Keyboard", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            val interaction = remember { MutableInteractionSource() }
-            val focused by interaction.collectIsFocusedAsState()
-            // Focus comes back here when the keyboard it opened closes.
-            val self = remember { FocusRequester() }
-            val last = LocalLastRow.current
-            LaunchedEffect(focused) { if (focused) last?.row = self }
-            val bg by animateColorAsState(if (focused) scheme.primary else scheme.secondaryContainer, label = "bg")
-            val fg = if (focused) scheme.onPrimary else scheme.onSecondaryContainer
-            Row(
-                Modifier.focusRequester(self).height(48.dp).clip(CircleShape).background(bg)
-                    .innerFocusRing(focused, CircleShape)
-                    .clickable(interaction, ripple(), enabled = tryEnabled, onClick = onTry)
-                    .alpha(if (tryEnabled) 1f else 0.4f)
-                    .padding(start = 18.dp, end = if (hint) 10.dp else 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_keyboard), null, tint = fg, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("Try it", style = MaterialTheme.typography.titleSmall, color = fg)
-                if (hint) {
-                    Spacer(Modifier.width(10.dp))
-                    Box(Modifier.heightIn(min = 20.dp).clip(CircleShape).background(fg.copy(alpha = 0.16f)).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
-                        Text("X", style = MaterialTheme.typography.labelSmall, color = fg)
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun Sections(enabled: Boolean, selected: Boolean, popups: Popups) {
-        val context = LocalContext.current
-        val s = Store.settings
-        val feedback = remember { Feedback(context) }
-        fun update(change: (KbSettings) -> KbSettings) = Store.update(context, change)
-
+    private fun SetupSection(enabled: Boolean, selected: Boolean) {
         Group("Setup") {
             LinkRow("Turn on Deck Keyboard", R.drawable.ic_settings, done = enabled) {
                 startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -264,35 +366,14 @@ class SettingsActivity : ComponentActivity() {
                 getSystemService(InputMethodManager::class.java).showInputMethodPicker()
             }
         }
-        Group("Layouts") {
-            val last = LocalLastRow.current
-            val canRemove = s.layouts.size > 1
-            s.layouts.forEach { layout ->
-                SettingRow(
-                    layout.label,
-                    onClick = if (canRemove) {
-                        {
-                            popups.open(Popup("Remove ${layout.label}?", listOf("Remove"), -1) {
-                                runCatching { last?.first?.requestFocus() }
-                                update { it.removeLayout(layout) }
-                            }, last?.row)
-                        }
-                    } else null,
-                )
-            }
-            val available = s.availableLayouts()
-            SettingRow(
-                "Add layout",
-                enabled = available.isNotEmpty(),
-                onClick = {
-                    popups.open(Popup("Add layout", available.map { it.label }, -1) { i ->
-                        update { it.addLayout(available[i]) }
-                    }, last?.row)
-                },
-            ) {
-                if (available.isEmpty()) ValueText("All added")
-            }
-        }
+    }
+
+    @Composable
+    private fun TypingSection(popups: Popups, update: ((KbSettings) -> KbSettings) -> Unit) {
+        val context = LocalContext.current
+        val s = Store.settings
+        val feedback = remember { Feedback(context) }
+
         Group("Typing") {
             ChoiceRow("Send text", listOf(false to "On submit", true to "As you type"), s.liveTyping, popups) { v -> update { it.copy(liveTyping = v) } }
             ChoiceRow("Hold for", HoldFor.entries.map { it to it.label }, s.holdFor, popups) { v -> update { it.copy(holdFor = v) } }
@@ -319,15 +400,49 @@ class SettingsActivity : ComponentActivity() {
             }
             SwitchRow("Open and close animation", s.animations) { v -> update { it.copy(animations = v) } }
         }
-        Group("Keys and buttons") {
+        Group("Controls") {
             val last = LocalLastRow.current
             val keys = listOfNotNull("Symbols".takeIf { s.showSymbols }, "Accents".takeIf { s.showAccents }, "Cursor".takeIf { s.showArrows })
-            SettingRow("Keys", onClick = { popups.open(Popup("Keys", content = { KeysPopup(::update) }), last?.row) }) {
+            SettingRow("Keys", onClick = { popups.open(Popup("Keys", content = { KeysPopup(update) }), last?.row) }) {
                 ValueText(keys.joinToString().ifEmpty { "None" })
             }
             val custom = Action.entries.any { s.padFor(it) != it.default }
-            SettingRow("Buttons", onClick = { popups.open(Popup("Buttons", content = { ButtonsPopup(popups, ::update) }), last?.row) }) {
+            SettingRow("Buttons", onClick = { popups.open(Popup("Buttons", content = { ButtonsPopup(popups, update) }), last?.row) }) {
                 ValueText(if (custom) "Custom" else "Default")
+            }
+        }
+    }
+
+    @Composable
+    private fun LayoutsSection(popups: Popups, update: ((KbSettings) -> KbSettings) -> Unit, onRemoved: () -> Unit) {
+        val s = Store.settings
+        val last = LocalLastRow.current
+        Group("Layouts") {
+            val canRemove = s.layouts.size > 1
+            s.layouts.forEach { layout ->
+                SettingRow(
+                    layout.label,
+                    onClick = if (canRemove) {
+                        {
+                            popups.open(Popup("Remove ${layout.label}?", listOf("Remove"), danger = true) {
+                                update { it.removeLayout(layout) }
+                                onRemoved()
+                            }, last?.row)
+                        }
+                    } else null,
+                )
+            }
+            val available = s.availableLayouts()
+            SettingRow(
+                "Add layout",
+                enabled = available.isNotEmpty(),
+                onClick = {
+                    popups.open(Popup("Add layout", available.map { it.label }) { i ->
+                        update { it.addLayout(available[i]) }
+                    }, last?.row)
+                },
+            ) {
+                if (available.isEmpty()) ValueText("All added")
             }
         }
     }
@@ -353,7 +468,7 @@ class SettingsActivity : ComponentActivity() {
             }
         }
         SettingRow("Reset buttons", enabled = Action.entries.any { s.padFor(it) != it.default }, onClick = {
-            popups.open(Popup("Reset buttons?", listOf("Reset"), -1) {
+            popups.open(Popup("Reset buttons?", listOf("Reset"), danger = true) {
                 // Move focus off Reset before it disables itself.
                 runCatching { last?.first?.requestFocus() }
                 update { it.copy(bindings = KbSettings().bindings) }

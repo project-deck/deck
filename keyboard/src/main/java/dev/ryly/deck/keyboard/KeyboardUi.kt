@@ -201,10 +201,15 @@ fun KeyboardUi(svc: KeyboardService) {
                             EmojiPanel(svc, hints, cw, ch, gridH)
                         } else {
                             for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
-                            svc.state.accents?.let { AccentsPopup(svc, it, cw, ch, gridW) }
                         }
                     }
                 }
+            }
+            svc.state.accents?.let { a ->
+                val navBottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
+                val gridLeft = (maxWidth - gridW) / 2
+                val gridTop = maxHeight - navBottom - PANEL_BOTTOM - gridH
+                AccentsPopup(svc, a, cw, ch, gridW, gridLeft, gridTop)
             }
             svc.state.layoutPickerIndex?.let { LayoutPickerPopup(svc, it) }
         }
@@ -600,7 +605,7 @@ private fun Modifier.staticRing(show: Boolean, radius: Dp, color: Color): Modifi
 
 /** The row of accents for a held key, just above it. Tap outside to close. */
 @Composable
-private fun AccentsPopup(svc: KeyboardService, a: Accents, cw: Dp, ch: Dp, gridW: Dp) {
+private fun AccentsPopup(svc: KeyboardService, a: Accents, cw: Dp, ch: Dp, gridW: Dp, gridLeft: Dp, gridTop: Dp) {
     val cell = min(cw, ch)
     val s = svc.state
     val scheme = MaterialTheme.colorScheme
@@ -609,8 +614,8 @@ private fun AccentsPopup(svc: KeyboardService, a: Accents, cw: Dp, ch: Dp, gridW
     val w = cw * n + GAP * (n - 1) + pad * 2
     val h = ch + pad * 2
     val keyX = (cw + GAP) * a.key.col + cw / 2
-    val x = (keyX - w / 2).coerceIn(0.dp, (gridW - w).coerceAtLeast(0.dp))
-    val y = (ch + GAP) * a.key.row - h - GAP / 2
+    val x = gridLeft + (keyX - w / 2).coerceIn(0.dp, (gridW - w).coerceAtLeast(0.dp))
+    val y = (gridTop + (ch + GAP) * a.key.row - h - GAP / 2).coerceAtLeast(0.dp)
     val size = with(LocalDensity.current) { (cell * 0.42f).toSp() }
 
     Box(Modifier.fillMaxSize().zIndex(1f).pointerInput(Unit) { detectTapGestures { s.closeAccents() } })

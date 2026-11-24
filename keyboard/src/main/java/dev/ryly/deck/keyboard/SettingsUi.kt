@@ -68,6 +68,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.ui.common.focusRing
 import dev.ryly.deck.ui.common.innerFocusRing
@@ -77,13 +78,73 @@ import kotlinx.coroutines.launch
 // Settings rows and the options popup, drawn like Deck's own Settings (SettingsScreen.kt and
 // ChoicePopup.kt in app/). Deck Keyboard is a separate app, so it has its own copy.
 
-/** Remembers the last focused row, so focus goes back to it after a popup or the test keyboard. */
+/** Remembers the last focused control, so focus goes back to it after a popup or the test keyboard. */
 class LastRow {
     var row: FocusRequester? = null
     var first: FocusRequester? = null
 }
 
 val LocalLastRow = staticCompositionLocalOf<LastRow?> { null }
+
+/** Records the last focused setting row in the current section (for Right from the sidebar). */
+val LocalLastSetting = staticCompositionLocalOf<((FocusRequester) -> Unit)?> { null }
+
+/** Lets the first interactive [SettingRow] in a section claim focus when moving Right from the sidebar. */
+class FirstSettingSlot(val requester: FocusRequester) {
+    var claimed = false
+}
+
+val LocalFirstSetting = staticCompositionLocalOf<FirstSettingSlot?> { null }
+
+/** A section (or action, when [selectOnFocus] is false) in the sidebar. */
+@Composable
+fun NavItem(
+    icon: Int,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    selectOnFocus: Boolean = true,
+    enabled: Boolean = true,
+    trailing: @Composable () -> Unit = {},
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val c = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        when { selected -> c.secondaryContainer; focused -> c.surfaceContainerHigh; else -> Color.Transparent },
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "bg",
+    )
+    val select by rememberUpdatedState(onClick)
+    LaunchedEffect(focused) { if (selectOnFocus && focused && !selected) select() }
+    val self = remember { FocusRequester() }
+    val last = LocalLastRow.current
+    LaunchedEffect(focused) { if (focused) last?.row = self }
+    Row(
+        modifier
+            .focusRequester(self)
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .innerFocusRing(focused, CircleShape)
+            .clickable(interaction, ripple(), enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.4f)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, tint = if (selected) c.onSecondaryContainer else c.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(
+            label, style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) c.onSecondaryContainer else c.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        trailing()
+    }
+}
 
 @Composable
 fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
@@ -119,8 +180,22 @@ fun SettingRow(
     val focused by interaction.collectIsFocusedAsState()
     val self = remember { FocusRequester() }
     val last = LocalLastRow.current
-    remember(last) { if (last != null && last.first == null) last.first = self }
-    LaunchedEffect(focused) { if (focused) last?.row = self }
+    val recordSetting = LocalLastSetting.current
+    val slot = LocalFirstSetting.current
+    val interactive = enabled && (onStep != null || onClick != null)
+    val firstModifier = remember(slot, interactive) {
+        if (slot != null && interactive && !slot.claimed) {
+            slot.claimed = true
+            Modifier.focusRequester(slot.requester)
+        } else Modifier
+    }
+    remember(last, interactive) { if (last != null && interactive && last.first == null) last.first = self }
+    LaunchedEffect(focused) {
+        if (focused) {
+            last?.row = self
+            recordSetting?.invoke(self)
+        }
+    }
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(focused, enabled) { if (!focused || !enabled) editing = false }
     BackHandler(enabled = editing) { editing = false }
@@ -135,6 +210,7 @@ fun SettingRow(
     }
     Row(
         Modifier
+            .then(firstModifier)
             .focusRequester(self)
             .fillMaxWidth()
             .heightIn(min = 64.dp)
@@ -214,11 +290,13 @@ fun StepRow(title: String, steps: Int, index: Int, label: String, onDone: () -> 
 /**
  * A popup over the settings: a setting's [options] (A picks one), or rows of its own [content]
  * (a sub-page, such as the buttons). Popups stack; B or a tap on the backdrop closes the top one.
+ * Radio indicators show only when [selected] is non-null.
  */
 class Popup(
     val title: String,
     val options: List<String> = emptyList(),
-    val selected: Int = -1,
+    val selected: Int? = null,
+    val danger: Boolean = false,
     val content: (@Composable ColumnScope.() -> Unit)? = null,
     val onSelect: (Int) -> Unit = {},
 )
@@ -284,11 +362,14 @@ private fun BoxScope.PopupLayer(popups: Popups, p: Popup, index: Int, maxCard: a
                 } else {
                     val first = remember { FocusRequester() }
                     LaunchedEffect(p) { delay(50); runCatching { first.requestFocus() } }
+                    val initialFocus = (p.selected ?: 0).coerceAtLeast(0)
                     Column(list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         p.options.forEachIndexed { i, label ->
                             MenuItem(
-                                label, selected = i == p.selected,
-                                modifier = if (i == p.selected.coerceAtLeast(0)) Modifier.focusRequester(first) else Modifier,
+                                label,
+                                selected = p.selected?.let { i == it },
+                                danger = p.danger,
+                                modifier = if (i == initialFocus) Modifier.focusRequester(first) else Modifier,
                             ) { popups.close(restoreFocus = inputMode.inputMode == InputMode.Keyboard); p.onSelect(i) }
                         }
                     }
@@ -299,11 +380,12 @@ private fun BoxScope.PopupLayer(popups: Popups, p: Popup, index: Int, maxCard: a
 }
 
 @Composable
-private fun MenuItem(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun MenuItem(label: String, selected: Boolean?, danger: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val c = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (focused) c.secondaryContainer else Color.Transparent, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
+    val fg = when { danger -> c.error; focused -> c.onSecondaryContainer; else -> c.onSurface }
     val shape = RoundedCornerShape(18.dp)
     Row(
         modifier.fillMaxWidth().height(56.dp).clip(shape).background(bg)
@@ -312,11 +394,13 @@ private fun MenuItem(label: String, selected: Boolean, modifier: Modifier, onCli
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.titleMedium, color = if (focused) c.onSecondaryContainer else c.onSurface, modifier = Modifier.weight(1f))
-        Box(
-            Modifier.size(22.dp).border(2.dp, if (selected) c.primary else c.outline, CircleShape).padding(5.dp)
-                .clip(CircleShape).background(if (selected) c.primary else Color.Transparent),
-        )
+        Text(label, style = MaterialTheme.typography.titleMedium, color = fg, modifier = Modifier.weight(1f))
+        if (selected != null) {
+            Box(
+                Modifier.size(22.dp).border(2.dp, if (selected) c.primary else c.outline, CircleShape).padding(5.dp)
+                    .clip(CircleShape).background(if (selected) c.primary else Color.Transparent),
+            )
+        }
     }
 }
 
