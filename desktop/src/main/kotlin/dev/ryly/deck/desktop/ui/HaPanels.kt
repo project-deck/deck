@@ -55,6 +55,7 @@ import dev.ryly.deck.web.haIcon
 import dev.ryly.deck.web.haInstance
 import dev.ryly.deck.web.haView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,14 +91,19 @@ fun HaSetup(hub: Hub, deck: DeckConn) {
     var busy by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
-    fun back() { error = null; busy = false; step = if (instances.isNotEmpty()) HaStep.Manage else HaStep.Choose() }
+    // The running check or browser sign-in. Leaving its step stops it, which closes the sign-in's
+    // loopback server (it would otherwise listen for 10 minutes, and a new sign-in opens another).
+    var job by remember { mutableStateOf<Job?>(null) }
+    fun stop() { job?.cancel(); job = null; busy = false }
+    fun back() { stop(); error = null; step = if (instances.isNotEmpty()) HaStep.Manage else HaStep.Choose() }
 
     fun next(input: String, targetId: String?) {
         val base = haBaseUrl(input) ?: run { error = "That isn't an address"; return }
+        stop()
         error = null; busy = true
-        scope.launch {
+        job = scope.launch {
             probe(base).onSuccess { step = HaStep.SignIn(base, targetId) }.onFailure { error = it.message }
-            busy = false
+            if (isActive) busy = false
         }
     }
 
@@ -191,20 +197,21 @@ fun HaSetup(hub: Hub, deck: DeckConn) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
                         {
+                            stop()
                             error = null; busy = true
-                            scope.launch {
+                            job = scope.launch {
                                 runCatching { browserSignIn(st.url) }
                                     .onSuccess { (client, code) ->
                                         step = HaStep.Waiting(st.url, st.targetId, instances.size)
                                         hub.send(deck, PcMsg.HaLogin(st.url, client, code, st.targetId))
                                     }
                                     .onFailure { if (it !is kotlinx.coroutines.CancellationException) error = it.message }
-                                busy = false
+                                if (isActive) busy = false
                             }
                         },
                         enabled = !busy, shapes = ButtonDefaults.shapes(),
                     ) { Text("Sign in with browser") }
-                    TextButton({ step = HaStep.Token(st.url, st.targetId) }) { Text("Use a token") }
+                    TextButton({ stop(); step = HaStep.Token(st.url, st.targetId) }) { Text("Use a token") }
                     TextButton(::back) { Text("Back") }
                 }
             }
