@@ -209,11 +209,13 @@ private fun DetailRow(title: String, detail: String?, error: Boolean = false, mo
 @Composable
 private fun PluginsSetup(hub: Hub, deck: DeckConn) {
     var url by remember(deck.id) { mutableStateOf("") }
+    var removing by remember(deck.id) { mutableStateOf<dev.ryly.deck.web.PluginDto?>(null) }
     deck.plugins.forEach { p ->
         DetailRow(pluginName(p), p.error ?: p.url, error = p.error != null) {
-            IconAction(Res.drawable.ic_delete, "Remove") { hub.send(deck, PcMsg.RemovePlugin(p.url)) }
+            IconAction(Res.drawable.ic_delete, "Remove") { removing = p }
         }
     }
+    removing?.let { p -> ConfirmDialog("Remove ${pluginName(p)}?", "Remove", { removing = null }) { hub.send(deck, PcMsg.RemovePlugin(p.url)) } }
     SectionHeader("Add a plugin")
     val ok = url.startsWith("http://") || url.startsWith("https://")
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -230,7 +232,9 @@ private fun SecretsSetup(hub: Hub, deck: DeckConn) {
     var value by remember(deck.id) { mutableStateOf("") }
     var editing by remember(deck.id) { mutableStateOf<String?>(null) }
     var editValue by remember(deck.id) { mutableStateOf("") }
+    var deleting by remember(deck.id) { mutableStateOf<String?>(null) }
     val c = MaterialTheme.colorScheme
+    deleting?.let { s -> ConfirmDialog("Delete {secret:$s}?", "Delete", { deleting = null }) { hub.send(deck, PcMsg.SetSecret(s, null)) } }
     deck.secrets.forEach { s ->
         if (editing == s) {
             Column(
@@ -257,7 +261,7 @@ private fun SecretsSetup(hub: Hub, deck: DeckConn) {
         } else {
             DetailRow("{secret:$s}", null, mono = true) {
                 IconAction(Res.drawable.ic_g_edit, "Edit") { editing = s; editValue = "" }
-                IconAction(Res.drawable.ic_delete, "Delete") { hub.send(deck, PcMsg.SetSecret(s, null)) }
+                IconAction(Res.drawable.ic_delete, "Delete") { deleting = s }
             }
         }
     }

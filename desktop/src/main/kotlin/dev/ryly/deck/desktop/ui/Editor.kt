@@ -385,6 +385,12 @@ fun Modifier.dragToDeck(st: EditorState, make: () -> Pair<Widget, Source>): Modi
 @Composable
 private fun PageBar(layout: DeckLayout, canUndo: Boolean, canRedo: Boolean, st: EditorState, op: (EditOp) -> Unit) {
     val n = layout.pages
+    // Like the deck: a page with widgets asks first (they go to Recently removed).
+    var deleting by remember { mutableStateOf<Int?>(null) }
+    deleting?.let { page ->
+        val count = layout.widgets.count { it.page == page }
+        ConfirmDialog(if (count == 1) "Delete page and its widget?" else "Delete page and its $count widgets?", "Delete", { deleting = null }) { op(EditOp.RemovePage(page)) }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         IconAction(Res.drawable.ic_g_undo, "Undo", enabled = canUndo) { op(EditOp.Undo) }
         IconAction(Res.drawable.ic_g_redo, "Redo", enabled = canRedo) { op(EditOp.Redo) }
@@ -397,7 +403,9 @@ private fun PageBar(layout: DeckLayout, canUndo: Boolean, canRedo: Boolean, st: 
         IconAction(Res.drawable.ic_g_chevron_left, "Move page left", enabled = st.page > 0) { op(EditOp.MovePage(st.page, -1)) }
         IconAction(Res.drawable.ic_chevron_right, "Move page right", enabled = st.page < n - 1) { op(EditOp.MovePage(st.page, 1)) }
         IconAction(Res.drawable.ic_library_add, "Add page") { st.nextPage = if (n == 0) 0 else st.page + 1; op(EditOp.AddPage(st.page)) }
-        IconAction(Res.drawable.ic_delete, "Delete page", enabled = n > 0) { op(EditOp.RemovePage(st.page)) }
+        IconAction(Res.drawable.ic_delete, "Delete page", enabled = n > 0) {
+            if (layout.widgets.any { it.page == st.page }) deleting = st.page else op(EditOp.RemovePage(st.page))
+        }
         IconAction(Res.drawable.ic_open_in_new, "Show on deck", enabled = n > 0) { op(EditOp.ShowPage(st.page)) }
     }
 }

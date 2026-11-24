@@ -94,6 +94,7 @@ fun HaSetup(hub: Hub, deck: DeckConn) {
     // The running check or browser sign-in. Leaving its step stops it, which closes the sign-in's
     // loopback server (it would otherwise listen for 10 minutes, and a new sign-in opens another).
     var job by remember { mutableStateOf<Job?>(null) }
+    var signingOut by remember(deck.id) { mutableStateOf<dev.ryly.deck.web.HaInstanceStatus?>(null) }
     fun stop() { job?.cancel(); job = null; busy = false }
     fun back() { stop(); error = null; step = if (instances.isNotEmpty()) HaStep.Manage else HaStep.Choose() }
 
@@ -121,6 +122,9 @@ fun HaSetup(hub: Hub, deck: DeckConn) {
         }
     }
 
+    signingOut?.let { inst ->
+        ConfirmDialog("Sign out of ${inst.displayName}?", "Sign out", { signingOut = null }) { hub.send(deck, PcMsg.HaSignOut(inst.id)) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (val st = step) {
             HaStep.Manage -> {
@@ -150,7 +154,7 @@ fun HaSetup(hub: Hub, deck: DeckConn) {
                                 step = HaStep.SignIn(inst.url, inst.id)
                             }
                         }
-                        IconAction(Res.drawable.ic_delete, "Sign out") { hub.send(deck, PcMsg.HaSignOut(inst.id)) }
+                        IconAction(Res.drawable.ic_delete, "Sign out") { signingOut = inst }
                     }
                 }
                 Row {

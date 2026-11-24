@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +29,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.TooltipBox
@@ -139,6 +141,15 @@ fun IconAction(icon: DrawableResource, label: String, enabled: Boolean = true, t
         }
     }
 }
+
+/** Asks before something that can't be undone. [action] is the confirm button's label ("Unpair"). */
+@Composable
+fun ConfirmDialog(title: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title) },
+    confirmButton = { TextButton({ onDismiss(); onConfirm() }) { Text(action) } },
+    dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+)
 
 @Composable
 fun SectionHeader(text: String) = Text(

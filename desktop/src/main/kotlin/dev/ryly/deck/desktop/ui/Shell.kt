@@ -130,6 +130,7 @@ fun deckStatus(conn: DeckConn?): String = when {
 @Composable
 private fun DeckMenu(hub: Hub, current: DeckConn?, onPick: (String) -> Unit, onAdd: () -> Unit) {
     var open by remember { mutableStateOf(false) }
+    var unpairing by remember { mutableStateOf<Pair<String, String>?>(null) }
     val c = MaterialTheme.colorScheme
     Box {
         Row(
@@ -148,7 +149,7 @@ private fun DeckMenu(hub: Hub, current: DeckConn?, onPick: (String) -> Unit, onA
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp), modifier = Modifier.width(340.dp)) {
             hub.config.decks.forEach { d ->
                 val conn = hub.decks.find { it.id == d.id }
-                DeckItem(d.name, conn, selected = conn != null && conn.id == current?.id, onUnpair = { hub.unpair(d.id) }) { onPick(d.id); open = false }
+                DeckItem(d.name, conn, selected = conn != null && conn.id == current?.id, onUnpair = { open = false; unpairing = d.id to d.name }) { onPick(d.id); open = false }
             }
             if (hub.config.decks.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 6.dp))
             DropdownMenuItem(
@@ -158,6 +159,7 @@ private fun DeckMenu(hub: Hub, current: DeckConn?, onPick: (String) -> Unit, onA
             )
         }
     }
+    unpairing?.let { (id, name) -> ConfirmDialog("Unpair $name?", "Unpair", { unpairing = null }) { hub.unpair(id) } }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
