@@ -75,6 +75,7 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
     private val raw = mutableMapOf<Long, JsonObject>()
     private var widgets: Map<Long, Widget> = emptyMap()
     private var active = false
+    private var released = false
 
     // --- lifecycle ------------------------------------------------------------------------------
 
@@ -111,12 +112,23 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
     }
 
     /**
-     * Frees the pictures' images while Deck is in the background; they load again (and fade in)
-     * when it's back. The desktop previews ([thumbs]) are small and stay.
+     * Frees the pictures' images while Deck is in the background; [restorePictures] loads them
+     * again (and they fade in) when it's back. The desktop previews ([thumbs]) are small and stay.
      */
     fun releasePictures() {
         pictures.clear()
         shownFile.clear()
+        released = true
+    }
+
+    /**
+     * Deck is on screen again: pictures freed by [releasePictures] load again. Their runners may
+     * have kept running (a desktop's window kept Deck mode live), waiting for their next refresh.
+     */
+    fun restorePictures() {
+        if (!released) return
+        released = false
+        widgets.values.filter { it.type == WidgetType.PICTURE && it.id !in pictures }.forEach { refresh(it.id) }
     }
 
     private fun stop(id: Long) {

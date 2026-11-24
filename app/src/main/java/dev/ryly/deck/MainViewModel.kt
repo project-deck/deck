@@ -884,6 +884,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             snapshotFlow { foreground }.collect {
                 link.setForeground(it)
                 web.ha.setDiscovery(it)
+                if (it) web.restorePictures()
             }
         }
         // What desktops need to draw web widgets and pictures, and to offer plugins and secrets.
