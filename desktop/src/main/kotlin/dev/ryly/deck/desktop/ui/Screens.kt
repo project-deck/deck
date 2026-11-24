@@ -135,7 +135,7 @@ fun SettingsScreen(hub: Hub) {
             item {
                 Card {
                     SwitchLine("Allow commands", hub.config.allowCommands) { on -> hub.updateConfig { it.copy(allowCommands = on) } }
-                    SwitchLine("Connect over USB (adb reverse)", hub.config.adbReverse) { hub.setAdbReverse(it) }
+                    SwitchLine("Connect over USB", hub.config.adbReverse) { hub.setAdbReverse(it) }
                 }
             }
             item {
