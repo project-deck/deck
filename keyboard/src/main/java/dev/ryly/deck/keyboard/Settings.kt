@@ -103,6 +103,14 @@ data class KbSettings(
     fun availableLayouts(): List<KeyboardLayout> = KeyboardLayout.entries.filter { it !in layouts }
     fun addLayout(layout: KeyboardLayout): KbSettings = if (layout in layouts) this else copy(layouts = layouts + layout)
     fun removeLayout(layout: KeyboardLayout): KbSettings = if (layouts.size <= 1) this else copy(layouts = layouts - layout)
+    fun moveLayout(layout: KeyboardLayout, delta: Int): KbSettings {
+        val i = layouts.indexOf(layout)
+        val j = i + delta
+        if (i < 0 || j !in layouts.indices) return this
+        val next = layouts.toMutableList()
+        next[i] = next[j].also { next[j] = next[i] }
+        return copy(layouts = next)
+    }
 
     /** Binds [pad] to [action]. The action that had [pad] takes [action]'s old button, if any. */
     fun bind(action: Action, pad: Pad?): KbSettings {

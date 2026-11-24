@@ -380,15 +380,19 @@ private fun BoxScope.PopupLayer(popups: Popups, p: Popup, index: Int, maxCard: a
 }
 
 @Composable
-private fun MenuItem(label: String, selected: Boolean?, danger: Boolean, modifier: Modifier, onClick: () -> Unit) {
+fun MenuItem(label: String, selected: Boolean? = null, danger: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val self = remember { FocusRequester() }
+    val last = LocalLastRow.current
+    remember(last) { if (last != null && last.first == null) last.first = self }
+    LaunchedEffect(focused) { if (focused) last?.row = self }
     val c = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (focused) c.secondaryContainer else Color.Transparent, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
     val fg = when { danger -> c.error; focused -> c.onSecondaryContainer; else -> c.onSurface }
     val shape = RoundedCornerShape(18.dp)
     Row(
-        modifier.fillMaxWidth().height(56.dp).clip(shape).background(bg)
+        modifier.focusRequester(self).fillMaxWidth().height(56.dp).clip(shape).background(bg)
             .innerFocusRing(focused, shape)
             .clickable(interaction, ripple(), onClick = onClick)
             .padding(horizontal = 18.dp),

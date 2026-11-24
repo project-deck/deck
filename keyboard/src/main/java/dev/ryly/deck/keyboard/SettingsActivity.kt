@@ -43,12 +43,14 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,10 +78,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import dev.ryly.deck.data.Look
 import dev.ryly.deck.ui.common.AppTheme
+import dev.ryly.deck.ui.common.isDark
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -110,8 +113,8 @@ class SettingsActivity : ComponentActivity() {
         enableEdgeToEdge()
         Store.load(this)
         setContent {
-            AppTheme(dark = true, look = Look(), roundedText = false) {
-                tick.intValue
+            val theme = rememberDeckTheme(tick.intValue)
+            AppTheme(dark = theme.look.theme.isDark(), look = theme.look.copy(pureBlack = false), roundedText = theme.roundedText) {
                 Screen(enabled = isEnabled(), selected = isSelected())
             }
         }
@@ -271,6 +274,16 @@ class SettingsActivity : ComponentActivity() {
                                                     true
                                                 } else false
                                             },
+                                        trailing = {
+                                            if (sec == SettingsSection.SETUP && enabled && selected) {
+                                                Icon(
+                                                    painterResource(R.drawable.ic_check),
+                                                    null,
+                                                    tint = scheme.primary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        },
                                     ) {
                                         section = sec
                                         if (inputMode != InputMode.Touch) focusSectionTop()
@@ -417,20 +430,52 @@ class SettingsActivity : ComponentActivity() {
     private fun LayoutsSection(popups: Popups, update: ((KbSettings) -> KbSettings) -> Unit, onRemoved: () -> Unit) {
         val s = Store.settings
         val last = LocalLastRow.current
+        val inputMode = LocalInputModeManager.current
         Group("Layouts") {
-            val canRemove = s.layouts.size > 1
-            s.layouts.forEach { layout ->
-                SettingRow(
-                    layout.label,
-                    onClick = if (canRemove) {
-                        {
-                            popups.open(Popup("Remove ${layout.label}?", listOf("Remove"), danger = true) {
-                                update { it.removeLayout(layout) }
-                                onRemoved()
-                            }, last?.row)
-                        }
-                    } else null,
-                )
+            val multi = s.layouts.size > 1
+            s.layouts.forEachIndexed { idx, layout ->
+                key(layout) {
+                    SettingRow(
+                        layout.label,
+                        onClick = if (multi) {
+                            {
+                                val opener = last?.row
+                                popups.open(
+                                    Popup(
+                                        layout.label,
+                                        content = {
+                                            if (idx > 0) {
+                                                MenuItem("Move up") {
+                                                    popups.close(restoreFocus = inputMode.inputMode == InputMode.Keyboard)
+                                                    update { it.moveLayout(layout, -1) }
+                                                }
+                                            }
+                                            if (idx < s.layouts.lastIndex) {
+                                                MenuItem("Move down") {
+                                                    popups.close(restoreFocus = inputMode.inputMode == InputMode.Keyboard)
+                                                    update { it.moveLayout(layout, 1) }
+                                                }
+                                            }
+                                            MenuItem("Remove", danger = true) {
+                                                popups.close(restoreFocus = false)
+                                                popups.open(
+                                                    Popup("Remove ${layout.label}?", listOf("Remove"), danger = true) {
+                                                        update { it.removeLayout(layout) }
+                                                        onRemoved()
+                                                    },
+                                                    opener,
+                                                )
+                                            }
+                                        },
+                                    ),
+                                    opener,
+                                )
+                            }
+                        } else null,
+                    ) {
+                        if (multi && idx == 0) ValueText("Default")
+                    }
+                }
             }
             val available = s.availableLayouts()
             SettingRow(

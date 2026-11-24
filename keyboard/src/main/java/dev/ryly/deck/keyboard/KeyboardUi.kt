@@ -90,9 +90,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
-import dev.ryly.deck.data.Look
 import dev.ryly.deck.ui.common.AppTheme
 import dev.ryly.deck.ui.common.innerFocusRing
+import dev.ryly.deck.ui.common.isDark
 import kotlin.math.exp
 
 private val GAP = 8.dp
@@ -113,9 +113,10 @@ private const val FLASH_MS = 130
 /** The full-screen keyboard: the app dimmed behind, its own text field, then the keys. */
 @Composable
 fun KeyboardUi(svc: KeyboardService) {
-    AppTheme(dark = true, look = Look(), roundedText = false) {
+    val opened = svc.opened.intValue
+    val theme = rememberDeckTheme(opened)
+    AppTheme(dark = theme.look.theme.isDark(), look = theme.look, roundedText = theme.roundedText) {
         val scheme = MaterialTheme.colorScheme
-        val opened = svc.opened.intValue
         val closing = svc.closingAnim.value
         val animate = svc.settings.animations
         // 0 hidden, 1 open. Opening plays forward; closing plays the same motion in reverse,
