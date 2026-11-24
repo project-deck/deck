@@ -24,5 +24,6 @@ Use the same colors for the same meaning everywhere: if two widgets show related
 
 ## Shape
 
-- **Reuse the existing shapes.** Widgets choose from `widgetShape()`: two rounded rectangles plus four Material expressive polygons. Everything else (tiles, cards, buttons, badges) uses rounded squares or pills. Don't introduce new shapes, like a cookie shape for an icon that sits on a rounded square.
+- **Reuse the existing shapes.** Widgets choose from `widgetShape()`: two rounded rectangles plus four Material expressive polygons. Everything else (tiles, cards, buttons, badges) uses rounded squares, pills, or those same expressive polygons (a cookie behind an icon is fine). Don't make up new shapes.
+- **A focus ring takes the shape it surrounds.** A cookie gets a cookie-shaped ring, not a rounded square drawn around it.
 - **Corners match what they contain:** an inner element's radius is the outer radius minus the padding between them. Focus rings follow the same rule outwards ([gamepad](../input/gamepad.md)).
