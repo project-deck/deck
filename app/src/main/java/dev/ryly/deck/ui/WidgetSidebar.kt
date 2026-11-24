@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -95,6 +96,9 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
     val density = LocalDensity.current
     val dismissPx = with(density) { 110.dp.toPx() }
     val drag = remember(w.id) { Animatable(0f) }
+    // Selected again while it's still sliding away after a swipe: come back fully on screen.
+    val selected = vm.editingWidget == w.id
+    LaunchedEffect(selected) { if (selected && drag.value != 0f) drag.animateTo(0f, spring(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.5f)) }
     // Only toward the edge it came from.
     fun clamp(x: Float) = if (left) x.coerceAtMost(0f) else x.coerceAtLeast(0f)
     val outward = if (left) -1f else 1f
