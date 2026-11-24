@@ -32,11 +32,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,7 +50,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -81,7 +78,6 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -91,7 +87,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
@@ -103,9 +98,7 @@ import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.Screen
 import dev.ryly.deck.SettingsSection
-import dev.ryly.deck.data.Tone
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
@@ -271,7 +264,7 @@ fun DeckScreen(vm: MainViewModel) {
 
         /** Held over the bottom of the screen: letting go removes the widget. */
         fun overRemove(m: MoveDrag) = m.pointer.y > heightPx - removeZone
-        val removing by remember { derivedStateOf { move?.let { overRemove(it) } == true } }
+        val removing by remember(heightPx, removeZone) { derivedStateOf { move?.let { overRemove(it) } == true } }
 
         // Where the dragged or resized widget would land, and what that does to the others.
         val proposal by remember(layout, grid) {
@@ -459,7 +452,7 @@ fun DeckScreen(vm: MainViewModel) {
                 // Page dots: always in edit mode; otherwise as set (always, while swiping, or never).
                 var swiping by remember { mutableStateOf(false) }
                 LaunchedEffect(pager.isScrollInProgress) {
-                    if (pager.isScrollInProgress) swiping = true else { kotlinx.coroutines.delay(1000); swiping = false }
+                    if (pager.isScrollInProgress) swiping = true else { delay(1000); swiping = false }
                 }
                 val dotsWanted = vm.editing || when (vm.settings.pageDots) {
                     PageDotsMode.SHOW -> true
@@ -483,7 +476,7 @@ fun DeckScreen(vm: MainViewModel) {
                 LaunchedEffect(vm.editLockedTick) {
                     if (vm.editLockedTick == 0) return@LaunchedEffect
                     lockedNote = true
-                    kotlinx.coroutines.delay(2500)
+                    delay(2500)
                     lockedNote = false
                 }
                 AnimatedVisibility(
@@ -627,20 +620,23 @@ fun DeckScreen(vm: MainViewModel) {
                     }
                 }
 
-                val last = remember { mutableStateOf<Widget?>(null) }
-                if (editingWidget != null) last.value = editingWidget
+                // Each side keeps its own last widget, so a panel sliding out keeps showing its own
+                // widget while the other side opens for a newly selected one.
+                val lastLeft = remember { mutableStateOf<Widget?>(null) }
+                val lastRight = remember { mutableStateOf<Widget?>(null) }
+                if (editingWidget != null) (if (sidebarLeft) lastLeft else lastRight).value = editingWidget
                 AnimatedVisibility(
                     editingWidget != null && sidebarLeft,
                     modifier = Modifier.align(Alignment.CenterStart),
                     enter = slideInHorizontally(motion.defaultSpatialSpec()) { -it } + fadeIn(motion.defaultEffectsSpec()),
                     exit = slideOutHorizontally(motion.fastEffectsSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
-                ) { last.value?.let { WidgetSidebar(vm, it, left = true) } }
+                ) { lastLeft.value?.let { WidgetSidebar(vm, it, left = true) } }
                 AnimatedVisibility(
                     editingWidget != null && !sidebarLeft,
                     modifier = Modifier.align(Alignment.CenterEnd),
                     enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
                     exit = slideOutHorizontally(motion.fastEffectsSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-                ) { last.value?.let { WidgetSidebar(vm, it, left = false) } }
+                ) { lastRight.value?.let { WidgetSidebar(vm, it, left = false) } }
             }
         }
     }
@@ -776,8 +772,6 @@ private fun OverflowBar(vm: MainViewModel) {
         }
     }
 }
-
-
 
 /** A widget drawn outside the grid (being carried across pages, or waiting in overflow mode). */
 @Composable
@@ -1194,5 +1188,3 @@ private fun ResizeHandle(lit: Boolean, modifier: Modifier) {
         drawPath(path, color, style = Stroke(stroke.toPx(), cap = StrokeCap.Round))
     }
 }
-
-/** Toned and flat: no background of its own. */

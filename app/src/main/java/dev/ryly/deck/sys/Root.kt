@@ -12,8 +12,10 @@ object Root {
     suspend fun check(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val p = ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText()
+            // Wait first: reading blocks until su exits, which would make the timeout useless.
+            // The output is a few bytes, so it can't fill the pipe meanwhile.
             if (!p.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)) { p.destroy(); return@runCatching false }
+            val out = p.inputStream.bufferedReader().readText()
             p.exitValue() == 0 && out.trim() == "0"
         }.getOrDefault(false)
     }

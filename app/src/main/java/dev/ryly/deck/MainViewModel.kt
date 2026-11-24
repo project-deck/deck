@@ -19,7 +19,6 @@ import dev.ryly.deck.data.AppSort
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.DeckStore
 import dev.ryly.deck.data.Kind
-import dev.ryly.deck.data.Tone
 import androidx.compose.ui.geometry.Offset
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.PageInfo
@@ -75,8 +74,7 @@ sealed interface Panel {
     data class AppOptions(val app: AppEntry) : Panel
     data class HideApp(val app: AppEntry) : Panel
     data class EditApp(val app: AppEntry) : Panel
-    /** [cell] is the empty grid cell that was tapped, if any. */
-    /** [allRemoved]: showing every recently removed widget instead of the whole list. */
+    /** [cell] is the empty grid cell that was tapped, if any. [allRemoved]: showing every recently removed widget. */
     data class AddWidget(val cell: Pair<Int, Int>? = null, val allRemoved: Boolean = false) : Panel
     /** Icon / app choosers for the widget editor. */
     data class PickIcon(val widget: Long, val badge: Boolean = false) : Panel
@@ -203,9 +201,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Whether anything on Home has focus; the launcher keeps this current. */
     var homeHasFocus = false
-    /** Bumped to put focus on the first recent app right away. */
     /** Home has focused its first app once since Deck started (see LauncherScreen). */
     var startFocused = false
+    /** Bumped to put focus on the first recent app right away. */
     var focusFirstTick by mutableStateOf(0); private set
     fun focusFirstRecent() { focusFirstTick++ }
     /** Bumped when MainActivity handles a gamepad shortcut directly, so Compose leaves touch mode. */
@@ -285,7 +283,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     layout.widgets.filter { it.type == WidgetType.APP }.mapNotNull { it.opt("app") }.toSet() to appList,
                 )
             }
-            val icons = mutableMapOf<String, AppLook>()
+            // Per component: the icon it was made from, so a renamed app or a new icon is sent again.
+            val icons = mutableMapOf<String, Pair<android.graphics.drawable.Drawable, AppLook>>()
             combine(deviceFlow, ownFlow) { ds, own -> ds to own }
                 .collect { (ds, own) ->
                     val (deckBrightness, tapSounds, appsPair) = own
@@ -293,9 +292,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val looks = components.mapNotNull { comp ->
                         val cn = android.content.ComponentName.unflattenFromString(comp)
                         val app = apps.find { it.component == cn && !it.isShortcut } ?: return@mapNotNull null
-                        comp to icons.getOrPut(comp) {
-                            AppLook(app.label, withContext(Dispatchers.Default) { appIconPng(app.icon) })
-                        }
+                        val cached = icons[comp]?.takeIf { it.first === app.icon && it.second.label == app.label }?.second
+                        comp to (cached ?: AppLook(app.label, withContext(Dispatchers.Default) { appIconPng(app.icon) })
+                            .also { icons[comp] = app.icon to it })
                     }.toMap()
                     val battery = ds[6] as Battery
                     val mediaProg = ds[7] as dev.ryly.deck.sys.MediaProgress
@@ -430,9 +429,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { photoList = photos.load() }
     }
 
-    /** Android's delete request for photos the user confirmed; Gallery launches it (it needs an activity). */
     /** Bumped by X in Gallery. */
     var galleryDeleteTick by mutableStateOf(0)
+    /** Android's delete request for photos the user confirmed; Gallery launches it (it needs an activity). */
     var deleteRequest by mutableStateOf<android.content.IntentSender?>(null)
     /** Bumped after photos are deleted, so Gallery leaves selection mode. */
     var photosDeleted by mutableStateOf(0); private set
@@ -618,7 +617,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 widgets = parked.widgets.map { if (it.page > page) it.copy(page = it.page - 1) else it },
             ),
         )
-        deckPage = deckPage.coerceAtMost((layout.pages - 1).coerceAtLeast(0))
+        // A page before the shown one went (from a desktop editor): keep showing the same page.
+        val shown = if (page < deckPage) deckPage - 1 else deckPage
+        deckPage = shown.coerceAtMost((layout.pages - 1).coerceAtLeast(0))
     }
 
     // --- deck editing -------------------------------------------------------

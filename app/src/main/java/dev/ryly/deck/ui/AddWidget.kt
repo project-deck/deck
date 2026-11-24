@@ -30,11 +30,9 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,8 +57,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -216,21 +212,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
             Modifier.width(240.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            KeyboardField("Search") {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it.take(32) },
-                    placeholder = { Text("Search") },
-                    leadingIcon = { Ico(Res.drawable.ic_search) },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        { IconButton({ query = "" }) { Ico(Res.drawable.ic_close) } }
-                    } else null,
-                    singleLine = true,
-                    shape = CircleShape,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                )
-            }
+            SearchField(query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 12.dp))
             if (removed.isNotEmpty()) {
                 val here = p.allRemoved || current == REMOVED
                 NavItem(Res.drawable.ic_g_undo, "Recently removed", here, if (here) Modifier.bringIntoViewRequester(railShown) else Modifier, selectOnFocus = false) {

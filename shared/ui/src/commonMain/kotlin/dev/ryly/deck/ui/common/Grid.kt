@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,9 +25,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.res.Res
-import dev.ryly.deck.res.ic_home
-import dev.ryly.deck.res.ic_widgets
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -124,8 +119,6 @@ fun EmptyState(title: String, hint: String? = null) {
         }
         Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.headlineSmall, color = c.onSurface)
-        Spacer(Modifier.height(6.dp))
-        Text("Long press to add widgets", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
         if (hint != null) {
             Spacer(Modifier.height(6.dp))
             Text(hint, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)

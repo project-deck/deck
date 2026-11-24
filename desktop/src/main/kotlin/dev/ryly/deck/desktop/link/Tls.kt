@@ -18,10 +18,13 @@ class TlsIdentity private constructor(val keyStore: KeyStore, val fingerprint: S
 
         fun loadOrCreate(): TlsIdentity {
             val file = File(Paths.dir, "tls.p12")
-            val ks = runCatching {
+            val loaded = runCatching {
                 KeyStore.getInstance("PKCS12").apply { file.inputStream().use { load(it, PASSWORD) } }
                     .takeIf { it.containsAlias(ALIAS) }
-            }.getOrNull() ?: buildKeyStore {
+            }.getOrNull()
+            // Unreadable: keep a copy before making a new identity (which means pairing again).
+            if (loaded == null && file.exists()) runCatching { file.copyTo(File(Paths.dir, "tls.p12.broken"), overwrite = true) }
+            val ks = loaded ?: buildKeyStore {
                 certificate(ALIAS) {
                     password = String(PASSWORD)
                     domains = listOf("localhost")

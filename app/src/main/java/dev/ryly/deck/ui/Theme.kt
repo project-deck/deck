@@ -5,9 +5,6 @@ import dev.ryly.deck.ui.common.*
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import dev.ryly.deck.MainViewModel
-import dev.ryly.deck.ui.common.AppTheme
-import dev.ryly.deck.ui.common.isDark
-import dev.ryly.deck.ui.common.rememberScheme
 
 // Colors, type and widget colors are shared with the desktop (shared/ui, ui/common/Theme.kt).
 

@@ -44,9 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import dev.ryly.deck.data.AUTO_COLOR
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.nowMs
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_g_image
@@ -103,10 +101,12 @@ fun rememberTimerNow(v: ViewState?): Long {
     val since = v?.since
     if (until == null && since == null) return 0L
     val now by produceState(nowMs(), until, since) {
+        // Ticks just after each second of the timer itself, not of the clock, so no second is skipped.
+        val origin = since ?: until!!
         while (true) {
             value = nowMs()
-            if (since == null && until != null && value >= until) break
-            delay(1000 - value % 1000 + 5)
+            if (since == null && value >= origin) break
+            delay(1000 - (value - origin).mod(1000L) + 5)
         }
     }
     return now
@@ -198,7 +198,8 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
                 // Where the value should be by now (a usage limit's even pace), on sideways bars.
                 live.graph?.paceNow?.takeIf { dir == "right" || dir == "left" }?.let { f ->
                     val x = (if (dir == "left") 1f - f else f) * size.width
-                    val covered = if (dir == "left") f > 1f - level else f < level
+                    // Both bars grow from their start edge, so the line is covered below the level.
+                    val covered = f < level
                     drawLine(
                         (if (covered) colors.onFill else c.onSurface).copy(alpha = 0.7f),
                         Offset(x, size.height * 0.25f), Offset(x, size.height * 0.75f), strokeWidth = 2.dp.toPx(),
@@ -306,9 +307,3 @@ internal fun PictureWidget(live: WidgetLive, w: Widget) {
         }
     }
 }
-
-/** Web widgets that haven't been given a color of their own. */
-val Widget.autoColor get() = type.web && color == AUTO_COLOR
-
-/** Web widgets that are just a button (no state endpoint). */
-val Widget.isPlainWebButton get() = type == WidgetType.WEB_BUTTON && opt("url").isNullOrBlank()

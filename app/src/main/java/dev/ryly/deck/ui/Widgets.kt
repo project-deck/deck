@@ -1,6 +1,5 @@
 package dev.ryly.deck.ui
 
-import android.content.ComponentName
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -144,7 +143,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         return { m -> Box(m) { AppIcon(app.icon, Modifier.fillMaxSize()) } }
     }
 
-    private fun app(w: Widget) = w.opt("app")?.let { ComponentName.unflattenFromString(it) }?.let { c -> vm.appList.find { it.component == c && !it.isShortcut } }
+    private fun app(w: Widget) = widgetApp(vm, w)
 
     /** Each toggle's last drawn state, so a tap knows which way it turns. */
     private val shownOn = mutableMapOf<Long, Boolean>()
@@ -171,7 +170,6 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         when (a) {
             WidgetAction.Edit -> vm.requestEdit()
             WidgetAction.ClearFailed -> { vm.link.failed.remove(w.id); vm.web.failed.remove(w.id) }
-            // Web widgets: a tap that isn't set up yet opens the widget's editor.
             // A tap on a widget with nothing to do yet (no endpoint or entity) opens its settings.
             else -> if (w.type.obs) obsAct(w, a) else if (w.type.web) { if (!vm.web.act(w, a) && (a == WidgetAction.Press || (a == WidgetAction.Toggle && w.type.ha))) editWidget(w) } else deviceAct(w, a)
         }
@@ -228,7 +226,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
     private fun press(w: Widget) {
         when (w.type) {
             WidgetType.SCREEN_OFF ->
-                if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK && Access.now.canLock) scope.launch { SystemActions.lock() }
+                if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK && Access.now.canLock) scope.launch { if (!SystemActions.lock()) vm.idle = Idle.OFF }
                 else vm.idle = Idle.OFF
             WidgetType.LAUNCHER -> vm.goHome()
             WidgetType.POWER -> scope.launch {

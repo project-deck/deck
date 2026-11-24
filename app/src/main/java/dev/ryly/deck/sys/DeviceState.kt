@@ -341,13 +341,18 @@ class DeviceState(private val context: Context) {
      * flows update from the system broadcasts.
      */
     suspend fun setWifi(on: Boolean) {
-        if (Access.now.canToggleRadios) { _wifiOn.value = on; Shell.run("svc wifi ${if (on) "enable" else "disable"}") }
-        else open(Intent(Settings.Panel.ACTION_WIFI))
+        if (Access.now.canToggleRadios) {
+            _wifiOn.value = on
+            // No broadcast comes when nothing changed, so put the real state back on failure.
+            if (!Shell.run("svc wifi ${if (on) "enable" else "disable"}")) _wifiOn.value = wifi.isWifiEnabled
+        } else open(Intent(Settings.Panel.ACTION_WIFI))
     }
 
     suspend fun setBluetooth(on: Boolean) {
-        if (Access.now.canToggleRadios) { _btOn.value = on; Shell.run("svc bluetooth ${if (on) "enable" else "disable"}") }
-        else if (on && Access.now.bluetooth) open(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        if (Access.now.canToggleRadios) {
+            _btOn.value = on
+            if (!Shell.run("svc bluetooth ${if (on) "enable" else "disable"}")) _btOn.value = bt?.isEnabled == true
+        } else if (on && Access.now.bluetooth) open(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
         else open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
     }
 
@@ -380,16 +385,28 @@ class DeviceState(private val context: Context) {
     suspend fun setVibration(on: Boolean) {
         if (!Access.now.canSetVibration) return
         _vibration.value = on
-        Shell.run(VIBRATION_KEYS.joinToString("; ") { if (on) "settings delete system $it" else "settings put system $it 0" })
+        if (!Shell.run(VIBRATION_KEYS.joinToString("; ") { if (on) "settings delete system $it" else "settings put system $it 0" })) {
+            _vibration.value = readVibration()
+        }
     }
 
     private fun cleanSsid(s: String?) = s?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
 
-    /** SSID through a shell when the public API hides it (it needs location access otherwise). */
-    private fun fetchSsid() = io.launch {
-        if (!Access.now.shell) return@launch
-        val out = Shell.output("dumpsys wifi | grep -m1 'mWifiInfo SSID'") ?: return@launch
-        val ssid = Regex("SSID: \"?([^\",]+)\"?,").find(out)?.groupValues?.get(1)?.let(::cleanSsid) ?: return@launch
+    private var ssidJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * SSID through a shell when the public API hides it (it needs location access otherwise).
+     * Capabilities change with every signal update, so only one lookup runs at a time.
+     */
+    private fun fetchSsid() {
+        if (ssidJob?.isActive == true) return
+        ssidJob = io.launch { readSsid() }
+    }
+
+    private suspend fun readSsid() {
+        if (!Access.now.shell) return
+        val out = Shell.output("dumpsys wifi | grep -m1 'mWifiInfo SSID'") ?: return
+        val ssid = Regex("SSID: \"?([^\",]+)\"?,").find(out)?.groupValues?.get(1)?.let(::cleanSsid) ?: return
         val n = _net.value
         if (n.type == NetType.WIFI) _net.value = n.copy(ssid = ssid)
     }

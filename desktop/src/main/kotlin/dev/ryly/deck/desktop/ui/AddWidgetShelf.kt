@@ -153,7 +153,7 @@ private class PluginsSource(
 private fun span(cells: Int): Dp = CELL * cells + GAP * (cells - 1)
 private fun cardWidth(cols: Int): Dp = span(cols) + CARD_PAD * 2
 
-private fun pluginName(p: PluginDto) = p.manifest?.name?.ifBlank { null } ?: p.url.substringAfter("://").substringBefore('/')
+internal fun pluginName(p: PluginDto) = p.manifest?.name?.ifBlank { null } ?: p.url.substringAfter("://").substringBefore('/')
 private fun pluginHost(p: PluginDto) = p.url.substringAfter("://").substringBefore('/')
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -173,7 +173,6 @@ fun AddWidgetShelf(
     var query by remember { mutableStateOf("") }
     val q = query.trim()
     fun matches(vararg names: String) = q.isEmpty() || names.any { it.contains(q, ignoreCase = true) }
-    fun parkedName(w: Widget) = w.label.ifBlank { if (w.type == WidgetType.APP) deck.live?.apps?.get(w.opt("app"))?.label ?: w.type.title else w.type.title }
     fun spot(w: Int, h: Int, probe: Widget) = st.cell ?: layout.firstFree(st.page, w, h, probe)
     fun haSourceId(key: String): String? = key.removePrefix("$HA_KEY:").takeIf { key.startsWith("$HA_KEY:") }
 
@@ -227,7 +226,7 @@ fun AddWidgetShelf(
             }
         }
     }
-    val removed = layout.pruned().parked.filter { matches(parkedName(it), it.type.title) }
+    val removed = layout.pruned().parked.filter { matches(removedName(deck, it), it.type.title) }
     LaunchedEffect(removed.isEmpty()) { if (removed.isEmpty()) st.allRemoved = false }
 
     fun optsFor(t: WidgetType, src: String): Map<String, String> = when {
@@ -276,7 +275,7 @@ fun AddWidgetShelf(
 
     fun restoreParked(w: Widget) {
         val (x, y) = spot(w.w, w.h, w) ?: (0 to 0)
-        op(EditOp.Place(w.copy(page = st.page, x = x.coerceAtMost(layout.cols - w.w), y = y.coerceAtMost(layout.rows - w.h)).toDto()))
+        op(EditOp.Place(w.copy(page = st.page, x = x.coerceIn(0, (layout.cols - w.w).coerceAtLeast(0)), y = y.coerceIn(0, (layout.rows - w.h).coerceAtLeast(0))).toDto()))
         st.cell = null
     }
 
@@ -750,7 +749,7 @@ private fun RemovedTile(deck: DeckConn, env: WidgetEnv, w: Widget, st: EditorSta
     val fullW = cell * w.w + gap * (w.w - 1)
     val fullH = cell * w.h + gap * (w.h - 1)
     val scale = minOf(REMOVED_W / fullW, REMOVED_H / fullH)
-    val name = w.label.ifBlank { if (w.type == WidgetType.APP) deck.live?.apps?.get(w.opt("app"))?.label ?: w.type.title else w.type.title }
+    val name = removedName(deck, w)
     Column(Modifier.width(REMOVED_W), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(REMOVED_W, REMOVED_H), contentAlignment = Alignment.Center) {
             ShelfPreviewTile(env, w, scale, Modifier.size(fullW * scale, fullH * scale), Modifier.dragToDeck(st) { w to Source.PARKED }, onClick)
@@ -763,6 +762,10 @@ private fun RemovedTile(deck: DeckConn, env: WidgetEnv, w: Widget, st: EditorSta
         }
     }
 }
+
+/** A removed widget's name: its label, else its app's name or its type's. */
+private fun removedName(deck: DeckConn, w: Widget): String =
+    w.label.ifBlank { if (w.type == WidgetType.APP) deck.live?.apps?.get(w.opt("app"))?.label ?: w.type.title else w.type.title }
 
 private fun sourceIcon(w: Widget): DrawableResource = when {
     w.type in WidgetCatalog.basics.types -> Res.drawable.ic_dashboard

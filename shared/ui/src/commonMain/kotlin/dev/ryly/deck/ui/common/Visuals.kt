@@ -21,10 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -106,20 +104,6 @@ fun Modifier.ring(alpha: Float, brush: Brush, shape: Shape, gap: Dp = 5.dp, widt
 
 fun Modifier.ring(alpha: Float, color: Color, shape: Shape, gap: Dp = 5.dp, width: Dp = 3.dp) =
     ring(alpha, SolidColor(color), shape, gap, width)
-
-/**
- * Focus ring drawn just inside the bounds, for stacked rows where an outside ring would
- * overlap the neighbours or be clipped by the container.
- */
-fun Modifier.innerRing(alpha: Float, brush: Brush, shape: Shape, width: Dp = 3.dp) = drawWithContent {
-    drawContent()
-    if (alpha <= 0.01f) return@drawWithContent
-    val w = width.toPx()
-    val inner = Size(size.width - w, size.height - w)
-    val ringShape = if (shape is CornerBasedShape) RoundedCornerShape((shape.topStart.toPx(size, this) - w / 2).coerceAtLeast(0f)) else shape
-    val outline = ringShape.createOutline(inner, layoutDirection, this)
-    translate(w / 2, w / 2) { drawOutline(outline, brush, alpha = alpha, style = Stroke(w)) }
-}
 
 /** Focus highlight brush: primary into tertiary (used for static selection outlines). */
 @Composable
@@ -456,10 +440,12 @@ fun BigSlider(
                 (if (vertical) min(cross.toPx() * 0.34f, along.toPx() * 0.16f) else min(cross.toPx() * 0.46f, along.toPx() * 0.12f))
                     .toSp()
             }
+            // While dragging, the number follows the finger like the fill does.
+            val v = dragValue ?: value
             val text = buildAnnotatedString {
                 if (format != null) {
                     // A trailing unit ("-6.2 dB") is drawn small, like the percent sign.
-                    val f = format(value)
+                    val f = format(v)
                     val unit = f.lastIndexOf(' ')
                     if (unit > 0) {
                         append(f.substring(0, unit))
@@ -468,9 +454,9 @@ fun BigSlider(
                         append(f)
                     }
                 } else if (absolute != null) {
-                    append("${absolute(value)}")
+                    append("${absolute(v)}")
                 } else {
-                    append("${(value * 100).roundToInt()}")
+                    append("${(v * 100).roundToInt()}")
                     withStyle(SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Em))) { append("%") }
                 }
             }
@@ -595,7 +581,7 @@ fun DynamicBatteryIcon(level: Float, plugged: Boolean, tint: Color, size: Dp, mo
         val fillH = innerH * level.coerceIn(0.05f, 1f)
         drawRoundRect(
             tint,
-            Offset(pad, bodyTop + bodyH - pad - fillH + stroke * 0.5f - stroke * 0.5f),
+            Offset(pad, bodyTop + bodyH - pad + stroke * 0.5f - fillH),
             Size(innerW, fillH),
             CornerRadius(innerW * 0.18f),
         )

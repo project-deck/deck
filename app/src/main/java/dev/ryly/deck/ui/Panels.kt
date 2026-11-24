@@ -27,7 +27,6 @@ import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.*
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,7 +38,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -47,18 +45,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Switch
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -86,24 +79,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.data.WidgetType
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.runtime.key
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.platform.LocalHapticFeedback
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.LOCAL_SOURCE
 import dev.ryly.deck.protocol.CommandDto
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.ryly.deck.data.src
 import dev.ryly.deck.sys.SystemActions
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Keeps the last non-null value so a panel's content survives its exit animation. */
@@ -121,8 +101,16 @@ fun BoxScope.Panels(vm: MainViewModel) {
     Overlay(
         vm.panel != null,
         onDismiss = { vm.panel = null },
-        // Back from Add widget's list of every removed widget returns to the rest of the list.
-        onBack = { vm.panel = (vm.panel as? Panel.AddWidget)?.takeIf { it.allRemoved }?.copy(allRemoved = false) },
+        // Back goes up one level: from Add widget's list of every removed widget to the rest of the
+        // list, and from Edit or Hide to the app's options.
+        onBack = {
+            vm.panel = when (val p = vm.panel) {
+                is Panel.AddWidget -> p.takeIf { it.allRemoved }?.copy(allRemoved = false)
+                is Panel.EditApp -> Panel.AppOptions(vm.appList.find { it.key == p.app.key } ?: p.app)
+                is Panel.HideApp -> Panel.AppOptions(p.app)
+                else -> null
+            }
+        },
         hidden = vm.carry != null || (vm.panel == null && carried),
         bare = bare,
         blocked = openChoice != null,

@@ -77,7 +77,12 @@ class AiUsage(private val scope: CoroutineScope, private val config: () -> AiCon
         job = null
     }
 
-    fun restart() { stop(); start() }
+    /** The new loop waits for the old one to finish, so two never read or save history at once. */
+    fun restart() {
+        val old = job
+        old?.cancel()
+        job = scope.launch(Dispatchers.IO) { old?.join(); loop() }
+    }
 
     /** Reads the hub now. */
     fun refresh() { kick.trySend(Unit) }

@@ -59,8 +59,6 @@ import dev.ryly.deck.protocol.AiWindow
 import dev.ryly.deck.protocol.aiProviderName
 import kotlin.math.roundToInt
 
-/** Readable name for a glyph key: "power_settings_new" -> "Power settings new". */
-
 /** Extra search words for glyphs whose names don't say what people look for. */
 private val GLYPH_KEYWORDS = mapOf(
     "mode_off_on" to "power button shutdown",
@@ -105,7 +103,6 @@ internal fun matches(query: String, haystack: String): Boolean {
     val h = haystack.lowercase()
     return words.all { it in h }
 }
-
 
 /** The app an App widget launches, if it's still installed. */
 fun widgetApp(vm: MainViewModel, w: Widget): AppEntry? {

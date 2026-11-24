@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
+import dev.ryly.deck.protocol.AiState
+import dev.ryly.deck.protocol.ObsState
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.protocol.aiProviderName
 import dev.ryly.deck.res.*
@@ -60,15 +62,20 @@ private class Status(val text: String, val health: Health)
 fun IntegrationsScreen(hub: Hub, deck: DeckConn?, nav: AppNav) {
     // Without a deck, its integrations can't be shown: open on this desktop's.
     val selected = nav.integration.takeIf { deck != null || !it.onDeck } ?: Integration.OBS
+    // Collected here so the list's status lines follow OBS and the hub as they change.
+    val obs by hub.obs.state.collectAsState()
+    val obsProblem by hub.obs.problem.collectAsState()
+    val ai by hub.ai.state.collectAsState()
+    fun statusOf(i: Integration) = status(hub, deck, i, obs, obsProblem, ai)
     Row(Modifier.fillMaxSize().padding(start = 16.dp, top = 8.dp, end = 32.dp, bottom = 32.dp)) {
         Column(Modifier.width(340.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             ListLabel(deck?.let { "On ${it.name}" } ?: "On the deck")
             Integration.entries.filter { it.onDeck }.forEach { i ->
-                Item(i, if (deck == null) Status("No deck connected", Health.OFF) else status(hub, deck, i), i == selected, enabled = deck != null) { nav.integration = i }
+                Item(i, if (deck == null) Status("No deck connected", Health.OFF) else statusOf(i), i == selected, enabled = deck != null) { nav.integration = i }
             }
             Spacer(Modifier.height(16.dp))
             ListLabel("On this desktop")
-            Integration.entries.filter { !it.onDeck }.forEach { i -> Item(i, status(hub, deck, i), i == selected) { nav.integration = i } }
+            Integration.entries.filter { !it.onDeck }.forEach { i -> Item(i, statusOf(i), i == selected) { nav.integration = i } }
         }
         Spacer(Modifier.width(24.dp))
         Surface(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -124,7 +131,7 @@ private fun Item(i: Integration, s: Status, selected: Boolean, enabled: Boolean 
     }
 }
 
-private fun status(hub: Hub, deck: DeckConn?, i: Integration): Status = when (i) {
+private fun status(hub: Hub, deck: DeckConn?, i: Integration, obs: ObsState, obsProblem: String?, ai: AiState): Status = when (i) {
     Integration.HA -> {
         val all = deck!!.ha.allInstances
         val failed = all.filter { it.state == "error" }
@@ -149,13 +156,12 @@ private fun status(hub: Hub, deck: DeckConn?, i: Integration): Status = when (i)
         val cfg = hub.config.obs
         when {
             !cfg.enabled -> Status("Off", Health.OFF)
-            hub.obs.state.value.connected -> Status("Connected", Health.OK)
-            else -> hub.obs.problem.value?.let { Status(it, Health.ERROR) } ?: Status("Connecting", Health.OFF)
+            obs.connected -> Status("Connected", Health.OK)
+            else -> obsProblem?.let { Status(it, Health.ERROR) } ?: Status("Connecting", Health.OFF)
         }
     }
     Integration.AI -> {
         val cfg = hub.config.ai
-        val ai = hub.ai.state.value
         when {
             !cfg.enabled -> Status("Off", Health.OFF)
             ai.error != null -> Status(ai.error!!, Health.ERROR)
@@ -165,8 +171,6 @@ private fun status(hub: Hub, deck: DeckConn?, i: Integration): Status = when (i)
         }
     }
 }
-
-private fun pluginName(p: dev.ryly.deck.web.PluginDto) = p.manifest?.name?.ifBlank { null } ?: p.url.substringAfter("://").substringBefore('/')
 
 /** The right side's title, its one line of explanation, and actions beside the title. */
 @Composable
@@ -253,10 +257,7 @@ private fun SecretsSetup(hub: Hub, deck: DeckConn) {
         } else {
             DetailRow("{secret:$s}", null, mono = true) {
                 IconAction(Res.drawable.ic_g_edit, "Edit") { editing = s; editValue = "" }
-                IconAction(Res.drawable.ic_delete, "Delete") {
-                    if (editing == s) { editing = null; editValue = "" }
-                    hub.send(deck, PcMsg.SetSecret(s, null))
-                }
+                IconAction(Res.drawable.ic_delete, "Delete") { hub.send(deck, PcMsg.SetSecret(s, null)) }
             }
         }
     }

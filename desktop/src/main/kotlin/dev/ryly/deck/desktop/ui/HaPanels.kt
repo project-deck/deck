@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -420,16 +421,13 @@ private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: (
                         results.isEmpty() && loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         results.isEmpty() && list.error != null -> Text(list.error!!, color = c.error, modifier = Modifier.align(Alignment.Center))
                         results.isEmpty() -> Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center), tint = c.onSurfaceVariant, size = 48.dp)
+                        // One header per area, even if the deck's list isn't sorted by it (keys must be unique).
                         else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            var area: String? = "\u0000"
-                            results.forEach { e ->
-                                if (e.area != area) {
-                                    area = e.area
-                                    item(key = "area:${e.area}") {
-                                        Text(e.area ?: "No area", style = MaterialTheme.typography.labelLarge, color = c.primary, modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp))
-                                    }
+                            results.groupBy { it.area }.forEach { (area, entities) ->
+                                item(key = "area:$area") {
+                                    Text(area ?: "No area", style = MaterialTheme.typography.labelLarge, color = c.primary, modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp))
                                 }
-                                item(key = "${activeId}:${e.id}") {
+                                items(entities, key = { e -> "${activeId}:${e.id}" }) { e ->
                                     val sel = e.id == w.haEntity && (w.haInstance == null || w.haInstance == activeId)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)

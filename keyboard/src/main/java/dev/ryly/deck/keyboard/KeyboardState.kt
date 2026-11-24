@@ -315,9 +315,12 @@ class KeyboardState(private val sink: EditSink) {
     /** The word being typed: from the last non-letter before the cursor up to the cursor. */
     fun currentWord(): String {
         var i = cursor
-        while (i > 0 && (text[i - 1].isLetter() || text[i - 1] == '\'')) i--
+        while (i > 0 && isWordChar(text[i - 1])) i--
         return text.substring(i, cursor)
     }
+
+    /** Letters, apostrophes, and the marks that join letters (Devanagari vowel signs, Arabic vowels). */
+    private fun isWordChar(c: Char): Boolean = c.isLetter() || c == '\'' || Character.getType(c).toByte() in MARKS
 
     fun pickSuggestion(word: String) {
         val noSpace = activeLayout == KeyboardLayout.JAPANESE || activeLayout == KeyboardLayout.CHINESE
@@ -328,8 +331,13 @@ class KeyboardState(private val sink: EditSink) {
             sink.composed("")
             insert(if (noSpace) word else "$word ")
         } else {
-            val typed = currentWord()
-            repeat(typed.length) { backspace() }
+            // Delete the typed word by chars: one grapheme can span several of them.
+            val n = currentWord().length
+            if (n > 0) {
+                text = text.removeRange(cursor - n, cursor)
+                cursor -= n
+                sink.deleted(n)
+            }
             insert(if (noSpace) word else "$word ")
         }
         topFocus = -1
@@ -388,12 +396,6 @@ class KeyboardState(private val sink: EditSink) {
     }
 
     // ---- Gamepad focus ---------------------------------------------------------------------------
-
-    fun focus(key: Key) {
-        topFocus = -1
-        focusRow = key.row
-        focusCol = key.col
-    }
 
     /**
      * Moves focus one key in a direction, wrapping at the edges. The row of suggestions sits
@@ -577,5 +579,9 @@ class KeyboardState(private val sink: EditSink) {
                 }
             }
         }
+    }
+
+    private companion object {
+        val MARKS = setOf(Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK)
     }
 }

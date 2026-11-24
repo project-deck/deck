@@ -24,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.launch
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -73,9 +72,7 @@ fun App(vm: MainViewModel) = ScaledDensity(vm.settings.uiScale) {
 /** Home <-> Deck: critically damped, so the long slide reads as one smooth move. */
 private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.0005f)
 
-/** Ease for the cross-fade, so neither screen lingers half-transparent. */
-/** Which gesture a Home swipe turned into. */
-/** SYSTEM_RECENTS: swipe up opens Android's recents, when Deck can't show its own App switcher. */
+/** Which gesture a Home swipe turned into. SYSTEM_RECENTS: swipe up opens Android's recents, when Deck can't show its own App switcher. */
 private enum class Swipe { NONE, IGNORED, NOTIFICATIONS, QUICK_SETTINGS, SWITCHER, SYSTEM_RECENTS, DECK }
 
 private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }

@@ -16,14 +16,11 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -97,18 +94,17 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.SwitcherApp
 import dev.ryly.deck.data.SwitcherRepository
-import dev.ryly.deck.sys.Shell
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private const val SEPARATOR_KEY = "__bg_separator__"
 
-@Composable
 /**
  * [progress] (0 hidden, 1 open) is owned by App so the Home swipe-up can drive it 1:1.
  * Swiping down anywhere outside a card's own upward drag closes it 1:1; [onRelease] finishes the drag.
  */
+@Composable
 fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVector1D>, onRelease: (velocity: Float) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -129,8 +125,6 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
     BackHandler {
         if (armedPkg != null) armedPkg = null else vm.switcherOpen = false
     }
-
-    val motion = MaterialTheme.motionScheme
 
     val cardFocuses = remember { HashMap<String, FocusRequester>() }
     val rowFocus = remember { FocusRequester() }
@@ -244,16 +238,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         val ramBarWidth = (maxWidth * 0.48f).coerceIn(240.dp, 480.dp)
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx() }
-        val keepMargin = remember(density, side) {
-            val m = with(density) { side.toPx() }
-            object : BringIntoViewSpec {
-                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-                    val start = offset - m
-                    val end = offset + size + m - containerSize
-                    return when { start < 0 -> start; end > 0 -> end; else -> 0f }
-                }
-            }
-        }
+        val keepMargin = rememberShowAhead(side)
 
         // Top RAM bar layered beneath the apps and abduction glow.
         RamUsageBar(
@@ -290,7 +275,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                                 .focusRequester(rowFocus)
                                 .focusGroup(),
                         ) {
-                            items(windowed, key = { it.pkg }) { app ->
+                            fun cards(apps: List<SwitcherApp>) = items(apps, key = { it.pkg }) { app ->
                                 val req = cardFocuses.getOrPut(app.pkg) { FocusRequester() }
                                 SwitcherCard(
                                     app = app,
@@ -314,6 +299,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                                     modifier = Modifier.animateItem(),
                                 )
                             }
+                            cards(windowed)
                             if (windowed.isNotEmpty() && windowless.isNotEmpty()) {
                                 item(key = SEPARATOR_KEY) {
                                     Box(
@@ -326,30 +312,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                                     )
                                 }
                             }
-                            items(windowless, key = { it.pkg }) { app ->
-                                val req = cardFocuses.getOrPut(app.pkg) { FocusRequester() }
-                                SwitcherCard(
-                                    app = app,
-                                    width = cardWidth,
-                                    offscreenPx = screenHeightPx,
-                                    armed = armedPkg == app.pkg,
-                                    focusRequester = req,
-                                    onArm = { armedPkg = app.pkg },
-                                    onDisarm = { if (armedPkg == app.pkg) armedPkg = null },
-                                    onFocused = { f ->
-                                        if (f) focusedPkg = app.pkg
-                                        else if (focusedPkg == app.pkg) focusedPkg = null
-                                    },
-                                    onSwitch = {
-                                        armedPkg = null
-                                        vm.switcherOpen = false
-                                        scope.launch { SwitcherRepository.switchTo(context, app) }
-                                    },
-                                    onClose = { closeOne(app) },
-                                    onDown = { runCatching { bottomFocus.requestFocus() } },
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
+                            cards(windowless)
                         }
                     }
                 }

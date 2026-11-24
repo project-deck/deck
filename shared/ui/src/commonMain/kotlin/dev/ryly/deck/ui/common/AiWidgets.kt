@@ -79,14 +79,16 @@ fun formatLeft(ms: Long): String {
     }
 }
 
-/** The time, ticking each minute while there's a reset to count down to. */
+/**
+ * The time, ticking each minute: just after each whole minute left until [reset] when there is one,
+ * so the countdown is never a minute behind, and always, so stale usage dims on time.
+ */
 @Composable
-private fun rememberMinuteTicker(until: Long?): Long {
-    val now by produceState(nowMs(), until) {
-        value = nowMs()
-        while (until != null && value < until) {
-            delay(60_000L - value % 60_000L + 5)
+private fun rememberMinuteTicker(reset: Long?): Long {
+    val now by produceState(nowMs(), reset) {
+        while (true) {
             value = nowMs()
+            delay(60_000L - (value - (reset ?: 0L)).mod(60_000L) + 5)
         }
     }
     return now

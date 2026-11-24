@@ -183,6 +183,9 @@ class JapaneseEngine : ComposingEngine {
         if (mapped != null) {
             if (composing.isNotEmpty() && ch == '-') {
                 flushTrailingN()
+                // Unfinished romaji stays before the mark, as typed.
+                kana.append(romaji)
+                romaji.clear()
                 kana.append("ー")
                 return ""
             }

@@ -207,7 +207,11 @@ fun NotificationsPanel(vm: MainViewModel, progress: Animatable<Float, AnimationV
                         scope.launch { vm.device.setVibration(!vibrateOn) }
                     }
                     Spacer(Modifier.weight(1f))
-                    Pill(Res.drawable.ic_close, "Clear all", enabled = items.any { it.clearable }) { NotificationService.dismissAll() }
+                    Pill(Res.drawable.ic_close, "Clear all", enabled = items.any { it.clearable }) {
+                        NotificationService.dismissAll()
+                        // Clear all turns disabled and drops focus: move it to the first card, or Do not disturb.
+                        scope.launch { delay(32); runCatching { first.requestFocus() } }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (items.isEmpty()) {

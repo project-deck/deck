@@ -56,8 +56,15 @@ object ConfigStore {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
     private val file get() = File(Paths.dir, "config.json")
 
-    fun load(): DesktopConfig = runCatching { json.decodeFromString(DesktopConfig.serializer(), file.readText()) }
-        .getOrElse { DesktopConfig().also(::save) }
+    fun load(): DesktopConfig {
+        val f = file
+        if (!f.exists()) return DesktopConfig().also(::save)
+        return runCatching { json.decodeFromString(DesktopConfig.serializer(), f.readText()) }.getOrElse {
+            // Unreadable: keep a copy (paired decks, commands) before starting over.
+            runCatching { Files.copy(f.toPath(), File(Paths.dir, "config.json.broken").toPath(), StandardCopyOption.REPLACE_EXISTING) }
+            DesktopConfig().also(::save)
+        }
+    }
 
     /** Atomic: written next to the target, then moved over it. */
     @Synchronized

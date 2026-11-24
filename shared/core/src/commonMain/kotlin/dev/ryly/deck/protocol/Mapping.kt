@@ -35,8 +35,6 @@ fun DeckLayout.toDto() = LayoutDto(
     parked = parked.map { it.toDto() },
 )
 
-/** [uiScale] (Settings → Appearance) shrinks the deck's dp screen, so editors must know it. */
-
 /** The deck's layout from a snapshot. Widgets of types this side doesn't know are left out. */
 fun LayoutDto.toLayout() = DeckLayout(
     pageInfo = pages.map { PageInfo(it.id, it.look?.toLook()) },

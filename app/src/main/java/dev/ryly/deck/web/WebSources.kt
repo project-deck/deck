@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,8 +82,7 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
         widgets = mine.associateBy { it.id }
         // Forget widgets that are gone.
         (runners.keys - widgets.keys).forEach { stop(it) }
-        (views.keys - widgets.keys).forEach { forget(it) }
-        (pictures.keys - widgets.keys).forEach { forget(it) }
+        (views.keys + pictures.keys + offline.keys + failed.keys - widgets.keys).forEach(::forget)
         ha.sync(mine.filter { it.isHa })
         if (active) mine.forEach(::ensure)
     }
@@ -209,19 +209,26 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
      */
     private suspend fun fetch(w: Widget, url: String): Boolean = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).headers(configuredHeaders(w)).header("Accept", "application/json, text/event-stream").build()
-        streaming.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            val type = resp.body.contentType()
-            if (type?.type == "text" && type.subtype == "event-stream") {
-                readSse(w.id, resp)
-                true
-            } else {
-                // Any other content type is read as JSON (plenty of servers say text/plain).
-                val text = readLimited(resp, MAX_JSON_BYTES).decodeToString()
-                val obj = Json.parseToJsonElement(text) as? JsonObject ?: throw IOException("Not a JSON object")
-                withContext(Dispatchers.Main) { apply(w.id, obj, merge = false) }
-                false
+        val call = streaming.newCall(req)
+        // A stream blocks in a read that cancelling doesn't stop: close the call when the runner stops.
+        val watch = launch { try { awaitCancellation() } finally { call.cancel() } }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                val type = resp.body.contentType()
+                if (type?.type == "text" && type.subtype == "event-stream") {
+                    readSse(w.id, resp)
+                    true
+                } else {
+                    // Any other content type is read as JSON (plenty of servers say text/plain).
+                    val text = readLimited(resp, MAX_JSON_BYTES).decodeToString()
+                    val obj = Json.parseToJsonElement(text) as? JsonObject ?: throw IOException("Not a JSON object")
+                    withContext(Dispatchers.Main) { apply(w.id, obj, merge = false) }
+                    false
+                }
             }
+        } finally {
+            watch.cancel()
         }
     }
 

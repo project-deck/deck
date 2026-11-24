@@ -19,7 +19,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,11 +66,9 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -86,7 +83,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -200,21 +196,8 @@ fun LauncherScreen(vm: MainViewModel) {
             )
         }
 
-        val density = LocalDensity.current
-        val keepMargin = remember(density, side) {
-            // Keep the focused tile (and its ring) the side margin away from the edges.
-            val m = with(density) { side.toPx() }
-            object : BringIntoViewSpec {
-                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-                    val start = offset - m
-                    val end = offset + size + m - containerSize
-                    return when {
-                        start < 0 -> start; end > 0 -> end; else -> 0f
-                    }
-                }
-            }
-        }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides keepMargin) {
+        // Keep the focused tile (and its ring) the side margin away from the edges.
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(side)) {
             LazyRow(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = side, vertical = 16.dp),

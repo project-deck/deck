@@ -177,7 +177,8 @@ class DeckLink(
         send(c, DeckMsg.Invoke(id, action, params, event, value))
     }
 
-    private val pendingValues = mutableMapOf<Triple<String, String, String>, Float>()
+    /** (desktop, action, dev) -> (widget, value): the latest value for each target. */
+    private val pendingValues = mutableMapOf<Triple<String, String, String>, Pair<Long, Float>>()
     private var valueJob: Job? = null
 
     /** Slider values: at most one per ~30 ms per target, always the latest. */
@@ -195,19 +196,20 @@ class DeckLink(
     }
 
     private fun queueValue(pcId: String, widget: Long, action: String, dev: String, v: Float) {
-        pendingValues[Triple(pcId, action, dev)] = v
+        pendingValues[Triple(pcId, action, dev)] = widget to v
         if (valueJob?.isActive == true) return
         valueJob = scope.launch {
             while (pendingValues.isNotEmpty()) {
                 val batch = pendingValues.toMap()
                 pendingValues.clear()
-                batch.forEach { (k, value) ->
+                batch.forEach { (k, wv) ->
+                    val (wid, value) = wv
                     val params = when {
                         k.third.isEmpty() -> emptyMap()
                         k.second == Actions.OBS_VOLUME -> mapOf("input" to k.third)
                         else -> mapOf("dev" to k.third)
                     }
-                    invoke(k.first, widget, k.second, params, Event.VALUE, value)
+                    invoke(k.first, wid, k.second, params, Event.VALUE, value)
                 }
                 delay(33)
             }
@@ -256,7 +258,8 @@ class DeckLink(
             .pingInterval(10, TimeUnit.SECONDS)
             .build()
         val ws = client.newWebSocket(
-            Request.Builder().url("wss://$host:$port$WS_PATH").build(),
+            // mDNS can resolve to IPv6, which needs brackets (and can't carry a zone) in a URL.
+            Request.Builder().url("wss://${if (':' in host) "[${host.substringBefore('%')}]" else host}:$port$WS_PATH").build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { events.trySend(WsEvent.Open(webSocket, trust.seen)) }
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -301,7 +304,7 @@ class DeckLink(
 
     /** One connection attempt; returns true if it got online (and has now ended). */
     private suspend fun session(c: PcConn, host: String, port: Int, usb: Boolean): Boolean {
-        val (ws, events) = open(host, port, c.pc.fingerprint)
+        val (ws, events) = runCatching { open(host, port, c.pc.fingerprint) }.getOrElse { return false }
         var online = false
         try {
             while (true) {
@@ -364,7 +367,7 @@ class DeckLink(
         pairing = p
         scope.launch {
             val nonce = randomToken()
-            val (ws, events) = open(target.host, target.port, expect = null)
+            val (ws, events) = runCatching { open(target.host, target.port, expect = null) }.getOrElse { p.error = "Can't connect"; return@launch }
             p.socket = ws
             var fingerprint: String? = null
             try {
@@ -381,13 +384,13 @@ class DeckLink(
                                 p.code = fingerprint?.let { pairingCode(it, nonce, m.nonce) }
                             }
                             is PcMsg.Paired -> {
-                                val fp = fingerprint ?: break
+                                val fp = fingerprint ?: run { p.error = "Pairing failed"; null } ?: break
                                 // Welcome follows with the desktop's id.
                                 val w = withTimeoutOrNull(5000) {
                                     var r: PcMsg.Welcome? = null
                                     while (r == null) (events.receive() as? WsEvent.Message)?.msg?.let { if (it is PcMsg.Welcome) r = it }
                                     r
-                                } ?: break
+                                } ?: run { p.error = "Pairing failed"; null } ?: break
                                 val pc = PairedPc(w.pcId, w.name, fp, m.token, if (target.usb) null else target.host, target.port)
                                 pcs.filter { it.pc.id == pc.id }.forEach { old -> old.job?.cancel(); old.socket?.close(1000, null) }
                                 pcs = pcs.filter { it.pc.id != pc.id }

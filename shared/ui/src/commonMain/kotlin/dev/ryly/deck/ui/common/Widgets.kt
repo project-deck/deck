@@ -343,11 +343,16 @@ private fun KeysWidget(env: WidgetEnv, w: Widget, colors: AccentColors, enabled:
         val interaction = remember { MutableInteractionSource() }
         LaunchedEffect(interaction, keys, enabled) {
             var down = false
-            interaction.interactions.collect { i ->
-                when (i) {
-                    is PressInteraction.Press -> if (!down) { down = true; env.act(w, WidgetAction.Hold(true)) }
-                    is PressInteraction.Release, is PressInteraction.Cancel -> if (down) { down = false; env.act(w, WidgetAction.Hold(false)) }
+            try {
+                interaction.interactions.collect { i ->
+                    when (i) {
+                        is PressInteraction.Press -> if (!down) { down = true; env.act(w, WidgetAction.Hold(true)) }
+                        is PressInteraction.Release, is PressInteraction.Cancel -> if (down) { down = false; env.act(w, WidgetAction.Hold(false)) }
+                    }
                 }
+            } finally {
+                // Cancelled while held (keys edited, widget disabled or gone): don't leave the keys down.
+                if (down) env.act(w, WidgetAction.Hold(false))
             }
         }
         // A long hold is the point here, so it doesn't open edit mode (long-press the deck elsewhere).
@@ -641,14 +646,7 @@ private fun ToggleWidget(
 private fun PowerWidget(env: WidgetEnv, w: Widget, colors: AccentColors, enabled: Boolean, onLongClick: () -> Unit) {
     var armed by remember { mutableStateOf(false) }
     LaunchedEffect(armed) { if (armed) { delay(3000); armed = false } }
-    val action = w.opt("action") ?: "off"
-    val icon = w.iconOr(
-        when (action) {
-            "restart" -> Res.drawable.ic_restart_alt
-            "sleep" -> Res.drawable.ic_bedtime
-            else -> Res.drawable.ic_power_settings_new
-        },
-    )
+    val icon = w.iconOr(defaultGlyph(w))
     val c = MaterialTheme.colorScheme
     ShapedButton(w, if (armed) c.error else colors.container, enabled, onLongClick, {
         if (!armed) {
@@ -670,63 +668,52 @@ private fun AppWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors: Accen
     ShapedButton(w, colors.container, enabled, onLongClick, {
         env.act(w, WidgetAction.Press)
     }) { side, rot ->
-        if (app != null && w.glyph != null) {
-            val text = w.label.ifBlank { live.label.orEmpty() }
-            if (inline) {
-                Row(
-                    Modifier.graphicsLayer { rotationZ = -rot }.padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Ico(w.glyph!!, tint = colors.onContainer, size = (side * 0.36f).coerceIn(28.dp, 72.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text,
-                        style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                        color = colors.onContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
-                // A custom glyph replaces the app's own icon.
-                IconLabel(w.copy(label = text), w.glyph!!, colors.onContainer, side, rot)
-            }
-        } else if (app != null) {
-            val text = w.label.ifBlank { live.label.orEmpty() }
-            if (inline) {
-                val s = (side * 0.58f).coerceAtMost(160.dp)
-                Row(
-                    Modifier.graphicsLayer { rotationZ = -rot }.padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
+        val text = w.label.ifBlank { live.label.orEmpty() }
+        val glyph = w.glyph
+        when {
+            app == null -> IconLabel(w.withShowIcon(true), Res.drawable.ic_add, colors.onContainer, side, rot)
+            inline -> InlineIconLabel(text, colors.onContainer, side, rot) {
+                if (glyph != null) {
+                    Ico(glyph, tint = colors.onContainer, size = (side * 0.36f).coerceIn(28.dp, 72.dp))
+                } else {
+                    val s = (side * 0.58f).coerceAtMost(160.dp)
                     Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { app(Modifier.fillMaxSize()) }
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text,
-                        style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                        color = colors.onContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
-                Column(Modifier.graphicsLayer { rotationZ = -rot }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    val s = (side * if (w.showLabel) 0.5f else 0.62f).coerceAtMost(160.dp)
-                    if (w.showIcon) Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { app(Modifier.fillMaxSize()) }
-                    if (w.showLabel) {
-                        if (w.showIcon) Spacer(Modifier.height(8.dp))
-                        Text(
-                            text, style = MaterialTheme.typography.labelLarge, color = colors.onContainer,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
-                        )
-                    }
                 }
             }
-        } else {
-            IconLabel(w.withShowIcon(true), Res.drawable.ic_add, colors.onContainer, side, rot)
+            // A custom glyph replaces the app's own icon.
+            glyph != null -> IconLabel(w.copy(label = text), glyph, colors.onContainer, side, rot)
+            else -> Column(Modifier.graphicsLayer { rotationZ = -rot }, horizontalAlignment = Alignment.CenterHorizontally) {
+                val s = (side * if (w.showLabel) 0.5f else 0.62f).coerceAtMost(160.dp)
+                if (w.showIcon) Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.28f))) { app(Modifier.fillMaxSize()) }
+                if (w.showLabel) {
+                    if (w.showIcon) Spacer(Modifier.height(8.dp))
+                    Text(
+                        text, style = MaterialTheme.typography.labelLarge, color = colors.onContainer,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
+            }
         }
+    }
+}
+
+/** An app widget wider than tall: its icon, then its name, in one row. */
+@Composable
+private fun InlineIconLabel(text: String, tint: Color, side: Dp, rot: Float, icon: @Composable () -> Unit) {
+    Row(
+        Modifier.graphicsLayer { rotationZ = -rot }.padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        icon()
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text,
+            style = if (side > 160.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -837,7 +824,7 @@ private fun BatteryWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
     val showIcon = w.showIcon
     val fill = if (b.battery <= 15 && !b.plugged) c.error else colors.fill
     BoxWithConstraints(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(c.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) { drawBatteryFill(level, dir, wave, fill) }
@@ -873,7 +860,7 @@ private fun BatteryWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
     }
 }
 
-/** The wavy edge is static: the deck has no idle animation (see docs/launcher.md). */
+/** The wavy edge is static: Deck mode has no idle animation. */
 internal fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean, color: Color) {
     if (level <= 0f) return
     val vertical = dir == "up" || dir == "down"

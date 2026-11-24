@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -163,6 +164,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
     fun set(n: Widget) = op(EditOp.Update(n.toDto()))
     var picking by remember(w.id) { mutableStateOf(false) }
     var pickingBadge by remember(w.id) { mutableStateOf(false) }
+    val ai by hub.ai.state.collectAsState()
 
     PanelColumn(t.title, onClose = { st.selected = null }) {
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
@@ -221,7 +223,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                 if (w.showLabel) {
                     val fallback = when {
                         t == WidgetType.PC_COMMAND -> hub.config.commands.find { it.id == w.opt("cmd") }?.name
-                        t.ai -> hub.ai.state.value.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
+                        t.ai -> ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
                             ?: w.opt("title")
                             ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
                         else -> null
@@ -288,8 +290,8 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer),
         ) { Ico(Res.drawable.ic_delete, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Remove") }
     }
-    if (picking) GlyphPicker(onDismiss = { picking = false }) { set(w.withOpt("glyph", it)); picking = false }
-    if (pickingBadge) GlyphPicker(onDismiss = { pickingBadge = false }) { set(w.withOpt("badgeGlyph", it)); pickingBadge = false }
+    if (picking) GlyphPicker(w.opt("glyph"), onDismiss = { picking = false }) { set(w.withOpt("glyph", it)); picking = false }
+    if (pickingBadge) GlyphPicker(w.opt("badgeGlyph"), onDismiss = { pickingBadge = false }) { set(w.withOpt("badgeGlyph", it)); pickingBadge = false }
 }
 
 /** A text field that keeps its own value while typing (the deck's echo would otherwise move the cursor). */
@@ -305,14 +307,19 @@ internal fun LocalText(title: String?, key: Long, initial: String, max: Int, pla
     if (title != null) Field(title) { field() } else field()
 }
 
+/** The widget acts on another desktop paired with the deck: only that desktop (or the deck) can set it up. */
+private fun otherDesktop(hub: Hub, w: Widget) = w.src != null && w.src != hub.config.pcId
+
+@Composable
+private fun OtherDesktopNote(deck: DeckConn, w: Widget) {
+    val other = deck.info?.desktops?.find { it.id == w.src }?.name
+    Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
 /** What an OBS widget acts on, picked from this desktop's OBS. */
 @Composable
 private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
-    if (w.src != null && w.src != hub.config.pcId) {
-        val other = deck.info?.desktops?.find { it.id == w.src }?.name
-        Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
+    if (otherDesktop(hub, w)) { OtherDesktopNote(deck, w); return }
     val nav = LocalAppNav.current
     val obs by hub.obs.state.collectAsState()
     val problem by hub.obs.problem.collectAsState()
@@ -357,11 +364,7 @@ private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit
 /** Which limit an AI usage widget shows, picked from this desktop's hub in a popup. */
 @Composable
 private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
-    if (w.src != null && w.src != hub.config.pcId) {
-        val other = deck.info?.desktops?.find { it.id == w.src }?.name
-        Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
+    if (otherDesktop(hub, w)) { OtherDesktopNote(deck, w); return }
     val nav = LocalAppNav.current
     val ai by hub.ai.state.collectAsState()
     val c = MaterialTheme.colorScheme
@@ -518,11 +521,7 @@ private fun PickMenu(icon: DrawableResource, current: String?, options: List<Str
 
 @Composable
 private fun CommandField(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
-    if (w.src != null && w.src != hub.config.pcId) {
-        val other = deck.info?.desktops?.find { it.id == w.src }?.name
-        Field("Command") { Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        return
-    }
+    if (otherDesktop(hub, w)) { Field("Command") { OtherDesktopNote(deck, w) }; return }
     val commands = hub.config.commands
     val current = commands.find { it.id == w.opt("cmd") }
     var open by remember { mutableStateOf(false) }
@@ -823,9 +822,9 @@ private fun keyName(vk: Int): String? = when (vk) {
     else -> null
 }
 
-/** Searchable grid of the deck's glyphs (the same list the deck's picker shows). */
+/** Searchable grid of the deck's glyphs (the same list the deck's picker shows), opened at [current], which is marked. */
 @Composable
-fun GlyphPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+fun GlyphPicker(current: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var q by remember { mutableStateOf("") }
     val c = MaterialTheme.colorScheme
     AlertDialog(
@@ -835,12 +834,15 @@ fun GlyphPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
         },
         text = {
             val list = GLYPHS.entries.filter { q.isBlank() || glyphName(it.key).contains(q.trim(), ignoreCase = true) }
-            LazyVerticalGrid(GridCells.Adaptive(56.dp), Modifier.width(520.dp).height(380.dp)) {
+            val grid = rememberLazyGridState(initialFirstVisibleItemIndex = list.indexOfFirst { it.key == current }.coerceAtLeast(0))
+            LazyVerticalGrid(GridCells.Adaptive(56.dp), Modifier.width(520.dp).height(380.dp), state = grid) {
                 items(list, key = { it.key }) { (name, drawable) ->
+                    val sel = name == current
                     Box(
-                        Modifier.padding(4.dp).size(52.dp).clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh).clickable { onPick(name) },
+                        Modifier.padding(4.dp).size(52.dp).clip(RoundedCornerShape(16.dp))
+                            .background(if (sel) c.secondaryContainer else c.surfaceContainerHigh).clickable { onPick(name) },
                         contentAlignment = Alignment.Center,
-                    ) { Ico(drawable, tint = c.onSurface) }
+                    ) { Ico(drawable, tint = if (sel) c.onSecondaryContainer else c.onSurface) }
                 }
             }
         },

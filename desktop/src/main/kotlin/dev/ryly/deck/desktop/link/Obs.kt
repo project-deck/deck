@@ -77,6 +77,8 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
     private var job: Job? = null
     private val kick = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var ws: WebSocket? = null
+    /** The current session's messages. Closed to end it: [WebSocket.abort] never tells the listener. */
+    @Volatile private var incoming: Channel<JsonObject>? = null
     private val sendLock = Mutex()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject?>>()
     private val ids = AtomicLong(1)
@@ -90,12 +92,14 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
     /** Reconnects now (settings changed, or the tray's Reload). */
     fun restart() {
         ws?.abort()
+        incoming?.close()
         kick.trySend(Unit)
     }
 
     fun stop() {
         job?.cancel()
         ws?.abort()
+        incoming?.close()
     }
 
     /** Inputs whose levels some Mixer widget shows. Meters are only subscribed to while there are any. */
@@ -180,7 +184,7 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
 
     /** One connection; returns why it ended. */
     private suspend fun session(host: String, port: Int, password: String?): String? {
-        val incoming = Channel<JsonObject>(Channel.UNLIMITED)
+        val incoming = Channel<JsonObject>(Channel.UNLIMITED).also { this.incoming = it }
         var closeCode = 0
         val listener = object : WebSocket.Listener {
             private val buf = StringBuilder()

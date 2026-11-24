@@ -49,7 +49,8 @@ class AppRepository(private val context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val usage = context.getSystemService(UsageStatsManager::class.java)
     private val prefs = context.getSharedPreferences("launches", Context.MODE_PRIVATE)
-    private val iconCache = HashMap<String, Drawable>()
+    // Filled by load() on the IO dispatcher and cleared by package callbacks on the main thread.
+    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
     val custom = AppCustom(context)
 
     suspend fun load(): List<AppEntry> = withContext(Dispatchers.IO) {

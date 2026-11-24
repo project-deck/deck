@@ -241,6 +241,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     override fun onFinishInputView(finishingInput: Boolean) {
         endHold(tap = false)
+        // Typing live, the composing syllable is already in the app: keep it there as plain text.
+        if (live && state.composing.isNotEmpty()) currentInputConnection?.finishComposingText()
         KeyboardShown.shown = false
         currentInputConnection?.reportFullscreenMode(false)
         state.closeAccents()
@@ -691,7 +693,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             Action.CURSOR_LEFT -> holdKey(keyCode, Fn.LEFT) { feedback.press(settings, Fn.LEFT); state.moveCursor(-1) }
             Action.CURSOR_RIGHT -> holdKey(keyCode, Fn.RIGHT) { feedback.press(settings, Fn.RIGHT); state.moveCursor(1) }
             Action.TO_START -> state.placeCursor(0)
-            Action.TO_END -> state.placeCursor(state.text.length)
+            Action.TO_END -> state.placeCursor(Int.MAX_VALUE) // Clamped after any composing text commits.
             Action.SHIFT -> if (!emoji && state.layer != Layer.SYMBOLS && Languages.of(state.activeLayout).supportsShift) pressShift()
             Action.SYMBOLS -> if (!emoji) {
                 state.grid.key(Fn.SYMBOLS)?.let(state::flash)
@@ -708,7 +710,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (state.field.multiLine) state.insert("\n") else submit()
             KeyEvent.KEYCODE_ESCAPE -> cancel()
             KeyEvent.KEYCODE_MOVE_HOME -> state.placeCursor(0)
-            KeyEvent.KEYCODE_MOVE_END -> state.placeCursor(state.text.length)
+            KeyEvent.KEYCODE_MOVE_END -> state.placeCursor(Int.MAX_VALUE)
             else -> {
                 val c = event.getUnicodeChar(event.metaState)
                 if (c == 0 || c and android.view.KeyCharacterMap.COMBINING_ACCENT != 0) return false

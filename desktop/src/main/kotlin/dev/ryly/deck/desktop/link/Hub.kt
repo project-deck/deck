@@ -257,7 +257,9 @@ class Hub(private val scope: CoroutineScope) {
     private suspend fun session(ws: DefaultWebSocketServerSession, address: String) = with(ws) {
         val hello = withTimeoutOrNull(10.seconds) { receiveMsg() } as? DeckMsg.Hello ?: return@with close()
         val known = config.decks.find { it.id == hello.deviceId }
-        val trusted = known != null && hello.token != null && known.tokenHash == sha256Hex(hello.token!!)
+        val token = hello.token
+        val trusted = known != null && token != null &&
+            java.security.MessageDigest.isEqual(known.tokenHash.toByteArray(), sha256Hex(token).toByteArray())
         if (!trusted) {
             val deckNonce = hello.nonce
             if (deckNonce == null) {

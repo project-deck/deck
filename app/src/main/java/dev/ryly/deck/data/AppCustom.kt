@@ -12,7 +12,8 @@ import java.io.File
 class AppCustom(private val context: Context) {
     private val prefs = context.getSharedPreferences("app_custom", Context.MODE_PRIVATE)
     private val dir = File(context.filesDir, "app_icons").apply { mkdirs() }
-    private val icons = HashMap<String, Drawable>()
+    // Read while apps load (IO) and cleared from the main thread.
+    private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
 
     private fun file(key: String) = File(dir, key.hashCode().toUInt().toString(16) + ".png")
 

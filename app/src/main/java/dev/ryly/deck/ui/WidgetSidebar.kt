@@ -55,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
@@ -76,7 +75,6 @@ import dev.ryly.deck.data.src
 import dev.ryly.deck.protocol.KeyNames
 import dev.ryly.deck.protocol.ObsState
 import dev.ryly.deck.protocol.ObsTimer
-import dev.ryly.deck.ui.common.obsName
 import org.jetbrains.compose.resources.DrawableResource
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf

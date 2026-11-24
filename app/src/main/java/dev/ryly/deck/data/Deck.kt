@@ -43,14 +43,17 @@ class DeckStore(context: Context) {
             widgets = widgets(o.getJSONArray("widgets")),
             parked = parkedArr?.let { widgets(it) }.orEmpty(),
             parkedAt = parkedArr?.let { a ->
-                (0 until a.length()).associate { i -> a.getJSONObject(i).let { it.getLong("id") to it.optLong("removedAt", now) } }
+                (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { it.optLong("id") to it.optLong("removedAt", now) } }.toMap()
             }.orEmpty(),
         ).pruned(now)
     }.getOrDefault(DeckLayout.DEFAULT)
 
-    private fun widgets(arr: JSONArray) = (0 until arr.length()).mapNotNull { i ->
-        val w = arr.getJSONObject(i)
-        val type = runCatching { WidgetType.valueOf(w.getString("type")) }.getOrNull() ?: return@mapNotNull null
+    // One unreadable widget is dropped on its own, rather than failing the whole layout (which
+    // would load the default one, and the next save would replace the user's layout with it).
+    private fun widgets(arr: JSONArray) = (0 until arr.length()).mapNotNull { i -> runCatching { widget(arr.getJSONObject(i)) }.getOrNull() }
+
+    private fun widget(w: JSONObject): Widget? {
+        val type = runCatching { WidgetType.valueOf(w.getString("type")) }.getOrNull() ?: return null
         val opts = w.optJSONObject("opts")
         val widget = Widget(
             id = w.getLong("id"),
@@ -66,7 +69,7 @@ class DeckStore(context: Context) {
             opts = opts?.keys()?.asSequence()?.associateWith { opts.getString(it) }.orEmpty(),
         )
         // "clear" was a color; it's now the flat tone.
-        if (widget.color == "clear") {
+        return if (widget.color == "clear") {
             widget.copy(color = "white").let { if (type.toned) it.withOpt("tone", Tone.FLAT.key) else it }
         } else {
             widget

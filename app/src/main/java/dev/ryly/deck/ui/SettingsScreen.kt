@@ -44,8 +44,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -135,7 +133,7 @@ private val SECTIONS = listOf(
     Triple(SettingsSection.ABOUT, Res.drawable.ic_info, "About"),
 )
 
-/** Lets the first [SettingRow] in a section claim focus when moving Right from the sidebar. */
+/** Lets the first [SettingRow] in a section claim focus when moving Right from the settings tabs. */
 private class FirstSettingSlot(val requester: FocusRequester) {
     var claimed = false
 }
@@ -375,7 +373,7 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
     )
 }
 
-/** A section (or action, when [selectOnFocus] is false) in the rail. */
+/** A section (or action, when [selectOnFocus] is false) in the settings tabs. */
 @Composable
 internal fun NavItem(
     icon: DrawableResource,
@@ -443,7 +441,7 @@ private val ROW_SHAPE = RoundedCornerShape(20.dp)
  * One setting: label (and optional short [description]) on the left, its control on the right.
  *
  * Gamepad navigation: the whole row is a single focus stop. Left/Right never edits a setting
- * directly—Left returns to the sidebar. For adjustable settings ([onStep] != null), pressing A
+ * directly—Left returns to the settings tabs. For adjustable settings ([onStep] != null), pressing A
  * enters edit mode (passing `editing = true` to [trailing] so the active control/chip highlights
  * itself), after which Left/Right steps the value and A or B returns to row navigation.
  */

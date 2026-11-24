@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
             if (!vm.settings.wakeOnDock) return
             val pm = getSystemService(android.os.PowerManager::class.java)
             if (pm?.isInteractive == true) return
-            lifecycleScope.launch { dev.ryly.deck.sys.SystemActions.wake(this@MainActivity) }
+            lifecycleScope.launch { SystemActions.wake(this@MainActivity) }
         }
     }
 
@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
-        dev.ryly.deck.sys.Access.refresh(this)
+        Access.refresh(this)
         lastInput = SystemClock.uptimeMillis()
         vm.idle = Idle.AWAKE
         vm.refreshApps()
@@ -208,21 +208,25 @@ class MainActivity : ComponentActivity() {
                 if (blankSince == 0L) blankSince = now
                 // Lock after: only when Deck can lock; otherwise the screen stays blank.
                 if (method == ScreenOffMethod.BLANK && sleepMin > 0 && now - blankSince >= sleepMin * 60_000L && Access.now.canLock) {
-                    blankSince = 0L
-                    lastInput = now
-                    vm.idle = Idle.AWAKE
-                    SystemActions.lock()
+                    // A failed lock (the accessibility service isn't running) leaves the screen
+                    // blank and tries again later, rather than turning it back on.
+                    if (SystemActions.lock()) {
+                        lastInput = SystemClock.uptimeMillis()
+                        vm.idle = Idle.AWAKE
+                        blankSince = 0L
+                    } else {
+                        blankSince = SystemClock.uptimeMillis()
+                    }
                 }
                 continue
             }
             blankSince = 0L
             val idleMs = now - lastInput
             if (offMin > 0 && idleMs >= offMin * 60_000L) {
-                // Lock falls back to Blank when Deck can't lock.
-                if (method == ScreenOffMethod.LOCK && Access.now.canLock) {
-                    lastInput = now
+                // Lock falls back to Blank when Deck can't lock, or locking fails.
+                if (method == ScreenOffMethod.LOCK && Access.now.canLock && SystemActions.lock()) {
+                    lastInput = SystemClock.uptimeMillis()
                     vm.idle = Idle.AWAKE
-                    SystemActions.lock()
                 } else {
                     vm.idle = Idle.OFF
                     blankSince = now

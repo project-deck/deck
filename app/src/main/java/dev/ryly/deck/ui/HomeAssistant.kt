@@ -1,6 +1,5 @@
 package dev.ryly.deck.ui
 
-import dev.ryly.deck.ui.common.WizardSteps
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.*
 
@@ -56,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.ryly.deck.MainViewModel
@@ -103,7 +103,7 @@ private sealed interface Step {
 @Composable
 private fun HaSetup(
     vm: MainViewModel,
-    height: androidx.compose.ui.unit.Dp,
+    height: Dp,
     instanceId: String? = null,
     url: String? = null,
     onDone: () -> Unit,
@@ -194,7 +194,7 @@ private fun HaSetup(
             is Step.SignIn -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BackHandler { step = Step.Find }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ step = Step.Find }, IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_arrow_back) }
+                    IconButton({ step = Step.Find }, IconButtonDefaults.shapes(), modifier = Modifier.noFocus()) { Ico(Res.drawable.ic_arrow_back) }
                     Spacer(Modifier.width(8.dp))
                     Text(st.url.substringAfter("://"), style = MaterialTheme.typography.titleMedium)
                 }
