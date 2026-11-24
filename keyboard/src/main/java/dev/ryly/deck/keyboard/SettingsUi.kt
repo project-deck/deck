@@ -253,8 +253,8 @@ fun LinkRow(title: String, icon: Int, done: Boolean, onClick: () -> Unit) =
 
 /** On or off: a switch; A or a tap toggles it. */
 @Composable
-fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) =
-    SettingRow(title, onClick = { onChange(!checked) }) { Switch(checked, null) }
+fun SwitchRow(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
+    SettingRow(title, enabled = enabled, onClick = { onChange(!checked) }) { Switch(checked, null, enabled = enabled) }
 
 /** One of several options: the row shows the current one; A or a tap opens the [Popup]. */
 @Composable

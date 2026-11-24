@@ -189,8 +189,8 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         if (w.attributes.blurBehindRadius != r) w.attributes = w.attributes.apply { blurBehindRadius = r }
     }
 
-    /** Blur works on this device right now (it turns off in battery saver, for example). */
-    fun blurs(): Boolean = getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+    /** Blur is on in Settings and works on this device right now (it turns off in battery saver, for example). */
+    fun blurs(): Boolean = settings.blur && getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
 
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)

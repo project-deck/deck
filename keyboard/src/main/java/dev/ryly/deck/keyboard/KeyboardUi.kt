@@ -52,6 +52,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -110,6 +112,19 @@ private const val CLOSE_MS = 140
 /** How long a key's tap tint flash fades out. */
 private const val FLASH_MS = 130
 
+/** How see-through each layer is (Settings, Transparent keyboard). */
+private val LocalGlass = compositionLocalOf { Glass.OPAQUE }
+
+/** A key's, suggestion's or the text field's fill, at the keys' opacity. */
+@Composable
+@ReadOnlyComposable
+private fun Color.keyFill(): Color = copy(alpha = alpha * LocalGlass.current.keys)
+
+/** The panel behind the keys, at the frame's opacity. */
+@Composable
+@ReadOnlyComposable
+private fun frameColor(): Color = MaterialTheme.colorScheme.surfaceContainerLow.let { it.copy(alpha = it.alpha * LocalGlass.current.frame) }
+
 /** The full-screen keyboard: the app dimmed behind, its own text field, then the keys. */
 @Composable
 fun KeyboardUi(svc: KeyboardService) {
@@ -157,62 +172,65 @@ fun KeyboardUi(svc: KeyboardService) {
         val slide = with(LocalDensity.current) { 32.dp.toPx() }
         // Button hints show whenever a gamepad is connected, even while typing by touch.
         val hints = rememberGamepadConnected()
+        val glass = svc.settings.glass
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            // The dimmed app behind. Tapping it cancels, like a popup's backdrop.
-            Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { alpha = progress }
-                    .background(scheme.scrim.copy(alpha = if (blur) 0.6f else 0.85f))
-                    .pointerInput(Unit) { detectTapGestures { svc.cancel() } },
-            )
-
-            // Keys fill the width; their height is what fits, never taller than wide.
-            val cw = (maxWidth - SIDE * 2 - GAP * (Grid.COLS - 1)) / Grid.COLS
-            // The window covers the system bars too.
-            val bars = with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) + WindowInsets.navigationBars.getBottom(this)).toDp() }
-            val byHeight = (maxHeight - bars - PANEL_TOP - TOP_ROW - GAP - PANEL_BOTTOM - FIELD_MIN - FIELD_PAD * 2 - GAP * (Grid.ROWS - 1)) / Grid.ROWS
-            val ch = min(min(byHeight, MAX_CELL), cw)
-            val gridW = cw * Grid.COLS + GAP * (Grid.COLS - 1)
-            val gridH = ch * Grid.ROWS + GAP * (Grid.ROWS - 1)
-
-            // The text field comes in from the top and the keys from the bottom, both fading.
-            Column(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalGlass provides glass) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // The dimmed app behind. Tapping it cancels, like a popup's backdrop.
                 Box(
-                    Modifier.weight(1f).fillMaxWidth()
-                        .graphicsLayer { alpha = progress; translationY = -(1f - progress) * slide }
-                        .windowInsetsPadding(WindowInsets.statusBars).padding(vertical = FIELD_PAD),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    TextBox(svc, Modifier.width(gridW).heightIn(max = FIELD_MAX).fillMaxHeight())
-                }
-                Column(
-                    Modifier.fillMaxWidth()
-                        .graphicsLayer { alpha = progress; translationY = (1f - progress) * slide }
-                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                        .background(scheme.surfaceContainerLow)
-                        .pointerInput(Unit) { detectTapGestures { } }
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(top = PANEL_TOP, bottom = PANEL_BOTTOM),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    TopRow(svc, hints, Modifier.width(gridW).height(TOP_ROW))
-                    Box(Modifier.padding(top = GAP).size(gridW, gridH)) {
-                        if (svc.state.activeLayout == KeyboardLayout.EMOJI) {
-                            EmojiPanel(svc, hints, cw, ch, gridH)
-                        } else {
-                            for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { alpha = progress }
+                        .background(scheme.scrim.copy(alpha = glass.backdrop ?: if (blur) 0.6f else 0.85f))
+                        .pointerInput(Unit) { detectTapGestures { svc.cancel() } },
+                )
+
+                // Keys fill the width; their height is what fits, never taller than wide.
+                val cw = (maxWidth - SIDE * 2 - GAP * (Grid.COLS - 1)) / Grid.COLS
+                // The window covers the system bars too.
+                val bars = with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) + WindowInsets.navigationBars.getBottom(this)).toDp() }
+                val byHeight = (maxHeight - bars - PANEL_TOP - TOP_ROW - GAP - PANEL_BOTTOM - FIELD_MIN - FIELD_PAD * 2 - GAP * (Grid.ROWS - 1)) / Grid.ROWS
+                val ch = min(min(byHeight, MAX_CELL), cw)
+                val gridW = cw * Grid.COLS + GAP * (Grid.COLS - 1)
+                val gridH = ch * Grid.ROWS + GAP * (Grid.ROWS - 1)
+
+                // The text field comes in from the top and the keys from the bottom, both fading.
+                Column(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth()
+                            .graphicsLayer { alpha = progress * glass.keyboard; translationY = -(1f - progress) * slide }
+                            .windowInsetsPadding(WindowInsets.statusBars).padding(vertical = FIELD_PAD),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        TextBox(svc, Modifier.width(gridW).heightIn(max = FIELD_MAX).fillMaxHeight())
+                    }
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .graphicsLayer { alpha = progress * glass.keyboard; translationY = (1f - progress) * slide }
+                            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                            .background(frameColor())
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(top = PANEL_TOP, bottom = PANEL_BOTTOM),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        TopRow(svc, hints, Modifier.width(gridW).height(TOP_ROW))
+                        Box(Modifier.padding(top = GAP).size(gridW, gridH)) {
+                            if (svc.state.activeLayout == KeyboardLayout.EMOJI) {
+                                EmojiPanel(svc, hints, cw, ch, gridH)
+                            } else {
+                                for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
+                            }
                         }
                     }
                 }
+                svc.state.accents?.let { a ->
+                    val navBottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
+                    val gridLeft = (maxWidth - gridW) / 2
+                    val gridTop = maxHeight - navBottom - PANEL_BOTTOM - gridH
+                    AccentsPopup(svc, a, cw, ch, gridW, gridLeft, gridTop)
+                }
+                svc.state.layoutPickerIndex?.let { LayoutPickerPopup(svc, it) }
             }
-            svc.state.accents?.let { a ->
-                val navBottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
-                val gridLeft = (maxWidth - gridW) / 2
-                val gridTop = maxHeight - navBottom - PANEL_BOTTOM - gridH
-                AccentsPopup(svc, a, cw, ch, gridW, gridLeft, gridTop)
-            }
-            svc.state.layoutPickerIndex?.let { LayoutPickerPopup(svc, it) }
         }
     }
 }
@@ -287,7 +305,7 @@ private fun TextBox(svc: KeyboardService, modifier: Modifier) {
     }
 
     Box(
-        modifier.clip(RoundedCornerShape(24.dp)).background(scheme.surfaceContainer)
+        modifier.clip(RoundedCornerShape(24.dp)).background(scheme.surfaceContainer.keyFill())
             .padding(horizontal = 20.dp, vertical = 14.dp),
     ) {
         Column(Modifier.verticalScroll(scroll)) {
@@ -401,7 +419,7 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
 private fun Chip(focused: Boolean, container: Color, content: Color, hint: String? = null, onClick: () -> Unit, body: @Composable () -> Unit) {
     val shape = CircleShape
     Row(
-        Modifier.height(40.dp).clip(shape).background(container)
+        Modifier.height(40.dp).clip(shape).background(container.keyFill())
             .pointerInput(onClick) { detectTapGestures { onClick() } }
             .innerFocusRing(focused, shape)
             .padding(start = 18.dp, end = if (hint != null) 8.dp else 18.dp),
@@ -454,7 +472,7 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
             .size(cw * key.w + GAP * (key.w - 1), ch * key.h + GAP * (key.h - 1))
             .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
             .clip(shape)
-            .background(container)
+            .background(container.keyFill())
             .drawWithContent {
                 val f = flash.value
                 if (f > 0f) drawRect(flashColor.copy(alpha = 0.25f * f))
@@ -513,7 +531,7 @@ private fun KeyView(svc: KeyboardService, key: Key, hints: Boolean, cw: Dp, ch: 
             }
             .innerFocusRing(focused, shape)
             // OK and active keys (Shift, symbols, accents) are filled with the ring's own colors.
-            .ringGap(focused && (key.fn == Fn.OK || active), cell * 0.28f, scheme.surfaceContainerLow),
+            .ringGap(focused && (key.fn == Fn.OK || active), cell * 0.28f, frameColor()),
         contentAlignment = Alignment.Center,
     ) {
         CompositionLocalProvider(LocalContentColor provides content) {
@@ -720,7 +738,7 @@ private fun EmojiPanel(svc: KeyboardService, hints: Boolean, cw: Dp, ch: Dp, gri
         val bookmarkH = ((gridH - sidebarPad * 2 - bookmarkGap * (EMOJI_CATEGORIES.size - 1)) / EMOJI_CATEGORIES.size).coerceAtLeast(32.dp)
         val bookmarkShape = RoundedCornerShape(cell * 0.2f)
         Column(
-            Modifier.width(cw).fillMaxHeight().clip(panelShape).background(scheme.surfaceContainer)
+            Modifier.width(cw).fillMaxHeight().clip(panelShape).background(scheme.surfaceContainer.keyFill())
                 .verticalScroll(rememberScrollState()).padding(sidebarPad),
             verticalArrangement = Arrangement.spacedBy(bookmarkGap),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -756,7 +774,7 @@ private fun EmojiPanel(svc: KeyboardService, hints: Boolean, cw: Dp, ch: Dp, gri
         LazyVerticalGrid(
             columns = GridCells.Fixed(EMOJI_COLS),
             state = gridState,
-            modifier = Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(scheme.surfaceContainer),
+            modifier = Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(scheme.surfaceContainer.keyFill()),
             contentPadding = PaddingValues(6.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -820,7 +838,7 @@ private fun EmojiTile(
     }
     Box(
         Modifier.aspectRatio(1f).clip(shape)
-            .background(if (focused) scheme.surfaceContainerHighest else Color.Transparent)
+            .background(if (focused) scheme.surfaceContainerHighest.keyFill() else Color.Transparent)
             .drawWithContent {
                 val f = flash.value
                 if (f > 0f) drawRect(scheme.primary.copy(alpha = 0.25f * f))
@@ -861,7 +879,7 @@ private fun EmojiActionButton(
     val shape = keyShape(cell)
     val repeats = fn == Fn.BACKSPACE || fn == Fn.SPACE
     Box(
-        Modifier.fillMaxWidth().height(height).clip(shape).background(container)
+        Modifier.fillMaxWidth().height(height).clip(shape).background(container.keyFill())
             .drawWithContent {
                 val f = flash.value
                 if (f > 0f) drawRect(flashColor.copy(alpha = 0.25f * f))
@@ -885,7 +903,7 @@ private fun EmojiActionButton(
                 }
             }
             .innerFocusRing(focused, shape)
-            .ringGap(focused && fn == Fn.OK, cell * 0.28f, scheme.surfaceContainerLow),
+            .ringGap(focused && fn == Fn.OK, cell * 0.28f, frameColor()),
         contentAlignment = Alignment.Center,
     ) {
         CompositionLocalProvider(LocalContentColor provides content) {

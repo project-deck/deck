@@ -97,7 +97,27 @@ data class KbSettings(
     val hideOffensiveWords: Boolean = true,
     /** Enabled keyboard layouts, in the order shown by the layout picker. */
     val layouts: List<KeyboardLayout> = listOf(KeyboardLayout.ENGLISH, KeyboardLayout.EMOJI),
+    /** Blur the app behind the keyboard, where the device can. */
+    val blur: Boolean = true,
+    /** See-through keyboard, with the opacities below (0 to 10, in tenths). */
+    val transparent: Boolean = false,
+    /** The dimmed layer over the app. */
+    val backdropOpacity: Int = 6,
+    /** Everything the keyboard draws: the text field and the panel, with their keys and text. */
+    val keyboardOpacity: Int = 10,
+    /** The panel behind the keys. */
+    val frameOpacity: Int = 4,
+    /** Each key, suggestion and the text field's box. */
+    val keysOpacity: Int = 7,
 ) {
+    /** The keyboard's look as opacities from 0 to 1, with transparency on or off. */
+    val glass: Glass get() = if (!transparent) Glass.OPAQUE else Glass(
+        backdrop = backdropOpacity / 10f,
+        keyboard = keyboardOpacity / 10f,
+        frame = frameOpacity / 10f,
+        keys = keysOpacity / 10f,
+    )
+
     fun actionFor(pad: Pad): Action? = bindings.entries.firstOrNull { it.value == pad }?.key
     fun padFor(action: Action): Pad? = bindings[action]
     fun availableLayouts(): List<KeyboardLayout> = KeyboardLayout.entries.filter { it !in layouts }
@@ -120,6 +140,13 @@ data class KbSettings(
         next[action] = pad
         if (other != null) next[other] = old
         return copy(bindings = next)
+    }
+}
+
+/** Opacities of the keyboard's layers, 0 to 1. [backdrop] is null for the default dim. */
+data class Glass(val backdrop: Float?, val keyboard: Float, val frame: Float, val keys: Float) {
+    companion object {
+        val OPAQUE = Glass(backdrop = null, keyboard = 1f, frame = 1f, keys = 1f)
     }
 }
 
@@ -166,6 +193,12 @@ object Store {
                     .distinct()
                     .ifEmpty { listOf(KeyboardLayout.ENGLISH) }
             },
+            blur = sp.getBoolean("blur", d.blur),
+            transparent = sp.getBoolean("transparent", d.transparent),
+            backdropOpacity = sp.getInt("backdrop_opacity", d.backdropOpacity).coerceIn(0, 10),
+            keyboardOpacity = sp.getInt("keyboard_opacity", d.keyboardOpacity).coerceIn(1, 10),
+            frameOpacity = sp.getInt("frame_opacity", d.frameOpacity).coerceIn(0, 10),
+            keysOpacity = sp.getInt("keys_opacity", d.keysOpacity).coerceIn(0, 10),
         )
         loaded = true
         return settings
@@ -187,6 +220,12 @@ object Store {
             putBoolean("animations", s.animations)
             putBoolean("hide_offensive_words", s.hideOffensiveWords)
             putString("layouts", s.layouts.joinToString(",") { it.name })
+            putBoolean("blur", s.blur)
+            putBoolean("transparent", s.transparent)
+            putInt("backdrop_opacity", s.backdropOpacity)
+            putInt("keyboard_opacity", s.keyboardOpacity)
+            putInt("frame_opacity", s.frameOpacity)
+            putInt("keys_opacity", s.keysOpacity)
             Action.entries.forEach { putString("bind_${it.name}", s.bindings[it]?.name ?: "") }
         }.apply()
     }

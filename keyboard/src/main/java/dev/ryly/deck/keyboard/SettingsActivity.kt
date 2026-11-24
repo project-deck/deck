@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
 private enum class SettingsSection(val icon: Int, val label: String) {
     SETUP(R.drawable.ic_settings, "Setup"),
     TYPING(R.drawable.ic_keyboard, "Typing"),
+    LOOK(R.drawable.ic_palette, "Look"),
     LAYOUTS(R.drawable.ic_globe, "Layouts"),
 }
 
@@ -355,6 +356,7 @@ class SettingsActivity : ComponentActivity() {
                                     when (sec) {
                                         SettingsSection.SETUP -> SetupSection(enabled, selected)
                                         SettingsSection.TYPING -> TypingSection(popups, ::update)
+                                        SettingsSection.LOOK -> LookSection(::update)
                                         SettingsSection.LAYOUTS -> LayoutsSection(popups, ::update) {
                                             if (keyboardMode) scope.launch { delay(50); focusSectionTop() }
                                         }
@@ -423,6 +425,25 @@ class SettingsActivity : ComponentActivity() {
             SettingRow("Buttons", onClick = { popups.open(Popup("Buttons", content = { ButtonsPopup(popups, update) }), last?.row) }) {
                 ValueText(if (custom) "Custom" else "Default")
             }
+        }
+    }
+
+    /** Blur and transparency. Changes show on the next opening, so X tries them right here. */
+    @Composable
+    private fun LookSection(update: ((KbSettings) -> KbSettings) -> Unit) {
+        val s = Store.settings
+        val canBlur = remember { getSystemService(android.view.WindowManager::class.java)?.isCrossWindowBlurEnabled == true }
+        fun percent(v: Int) = "${v * 10}%"
+        Group("Look") {
+            SwitchRow("Blur behind", s.blur && canBlur, enabled = canBlur) { v -> update { it.copy(blur = v) } }
+            SwitchRow("Transparent keyboard", s.transparent) { v -> update { it.copy(transparent = v) } }
+        }
+        if (s.transparent) Group("Opacity") {
+            StepRow("Backdrop", 11, s.backdropOpacity, percent(s.backdropOpacity)) { i -> update { it.copy(backdropOpacity = i) } }
+            // Never fully invisible: at least 10%.
+            StepRow("Keyboard", 10, s.keyboardOpacity - 1, percent(s.keyboardOpacity)) { i -> update { it.copy(keyboardOpacity = i + 1) } }
+            StepRow("Frame", 11, s.frameOpacity, percent(s.frameOpacity)) { i -> update { it.copy(frameOpacity = i) } }
+            StepRow("Keys and input", 11, s.keysOpacity, percent(s.keysOpacity)) { i -> update { it.copy(keysOpacity = i) } }
         }
     }
 
