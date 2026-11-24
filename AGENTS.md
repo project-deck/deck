@@ -57,7 +57,7 @@ Rules live in two skills, as small files. Read `SKILL.md` first; it says which g
 
 Step-by-step recipes for common tasks. Follow the matching one from start to finish:
 
-- [add-widget](.agents/skills/add-widget/SKILL.md), [add-setting](.agents/skills/add-setting/SKILL.md), [add-integration](.agents/skills/add-integration/SKILL.md), [screenshots](.agents/skills/screenshots/SKILL.md)
+- [add-widget](.agents/skills/add-widget/SKILL.md), [add-setting](.agents/skills/add-setting/SKILL.md), [add-integration](.agents/skills/add-integration/SKILL.md), [add-keyboard-language](.agents/skills/add-keyboard-language/SKILL.md), [screenshots](.agents/skills/screenshots/SKILL.md)
 - [deck-review](.agents/skills/deck-review/SKILL.md): review a change against the guides
 - [unslop](.agents/skills/unslop/SKILL.md): edit prose (docs, README) to remove AI patterns. Only when the user asks
 

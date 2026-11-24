@@ -53,24 +53,18 @@ class Grid(symbols: Boolean = true, accents: Boolean = false, arrows: Boolean = 
 
         fun of(s: KbSettings) = Grid(s.showSymbols, s.showAccents, s.showArrows, globe = s.layouts.size > 1)
 
-        private val LETTERS = listOf("1234567890-", "qwertyuiop/", "asdfghjkl:'", "zxcvbnm,.?!")
-        private val EMAIL = listOf("1234567890-", "qwertyuiop/", "asdfghjkl@'", "zxcvbnm,._!")
-        private val SYMBOLS = listOf("1234567890-", "!@#$%^&*()_", "~`=+[]{}\\|;", "<>\"',.?/:€£")
-        private val ACCENTS = listOf("àáâäãåāæçćč", "èéêëēėęìíîï", "òóôöõøōœùúû", "üūñńßśšýÿžź")
+        internal val SYMBOLS = listOf("1234567890-", "!@#$%^&*()_", "~`=+[]{}\\|;", "<>\"',.?/:€£")
+        internal val ACCENTS = listOf("àáâäãåāæçćč", "èéêëēėęìíîï", "òóôöõøōœùúû", "üūñńßśšýÿžź")
 
-        /** The character a key types, before shift. */
-        fun char(layer: Layer, email: Boolean, r: Int, c: Int): Char = when (layer) {
-            Layer.LETTERS -> if (email) EMAIL[r][c] else LETTERS[r][c]
-            Layer.SYMBOLS -> SYMBOLS[r][c]
-            Layer.ACCENTS -> ACCENTS[r][c]
-        }
+        /** The character a key types for [layout], taking [layer], [email], and [shifted] into account. */
+        fun char(layout: KeyboardLayout, layer: Layer, email: Boolean, shifted: Boolean, r: Int, c: Int): Char =
+            Languages.of(layout).charAt(layer, email, shifted, r, c)
 
-        /** What holding A (or a long press) on [c] offers, or empty. */
-        fun variants(c: Char): List<Char> {
-            val lower = c.lowercaseChar()
-            val list = VARIANTS[lower] ?: return emptyList()
-            return if (c.isUpperCase()) list.map { it.uppercaseChar() } else list
-        }
+        /** What holding A (or a long press) on [c] offers in [layout], or empty. */
+        fun variants(layout: KeyboardLayout, c: Char): List<Char> =
+            Languages.of(layout).variantsFor(c)
+
+        internal fun defaultVariants(lower: Char): List<Char> = VARIANTS[lower].orEmpty()
 
         private val VARIANTS: Map<Char, List<Char>> = mapOf(
             'a' to "àáâäãåāæ", 'c' to "çćč", 'e' to "èéêëēėę", 'i' to "ìíîïī", 'l' to "ł",

@@ -69,6 +69,7 @@ interface EditSink {
     fun inserted(text: String)
     fun deleted(before: Int)
     fun moved(cursor: Int, delta: Int)
+    fun composed(text: String) {}
 }
 
 /** The accent options shown while holding A on a key, or after a long press. */
@@ -97,8 +98,13 @@ class KeyboardState(private val sink: EditSink) {
     var showPassword by mutableStateOf(false)
         private set
     var suggestions by mutableStateOf<List<String>>(emptyList())
+    var localCandidates by mutableStateOf<List<String>>(emptyList())
+        private set
+    var composing by mutableStateOf("")
+        private set
     var recentEmojis by mutableStateOf<List<String>>(emptyList())
     var offerShowOffensive by mutableStateOf(false)
+    private var engine: ComposingEngine? = null
 
     /** The focused cell. For keys spanning several cells, which one the focus entered by. */
     var focusRow by mutableIntStateOf(1)
@@ -149,12 +155,16 @@ class KeyboardState(private val sink: EditSink) {
 
     val focusedKey: Key? get() = if (topFocus >= 0) null else grid.at(focusRow, focusCol)
 
+    /** Combined suggestions shown in the top bar (OS dictionary + local kana candidates). */
+    val allSuggestions: List<String>
+        get() = if (localCandidates.isEmpty()) suggestions else (suggestions + localCandidates).distinct()
+
     /** Suggestions (or recent emojis, or the show-password toggle) on the left of the top row. */
     val leftTopCount: Int get() = when {
         this.field.password && !this.field.visiblePassword -> 1
         activeLayout == KeyboardLayout.EMOJI -> recentEmojis.size
         offerShowOffensive -> 1
-        else -> suggestions.size
+        else -> allSuggestions.size
     }
 
     /** Items in the row above the keys: suggestions (or show-password), plus the close button. */
@@ -166,6 +176,9 @@ class KeyboardState(private val sink: EditSink) {
         this.text = text
         cursor = text.length
         activeLayout = initialLayout
+        engine = engineFor(initialLayout)
+        composing = ""
+        localCandidates = emptyList()
         layer = Layer.LETTERS
         shift = Shift.OFF
         showPassword = field.visiblePassword
@@ -184,20 +197,66 @@ class KeyboardState(private val sink: EditSink) {
 
     // ---- What keys type and whether they work -------------------------------------------------
 
-    fun charOf(key: Key): Char {
-        val c = Grid.char(layer, field.email, key.row, key.col)
-        return if (shift != Shift.OFF && layer != Layer.SYMBOLS) c.uppercaseChar() else c
-    }
+    fun charOf(key: Key): Char =
+        Grid.char(activeLayout, layer, field.email, shift != Shift.OFF && layer != Layer.SYMBOLS, key.row, key.col)
 
     fun enabled(key: Key): Boolean = when (key.fn) {
         Fn.RETURN -> field.multiLine
-        Fn.SHIFT -> layer != Layer.SYMBOLS
+        Fn.SHIFT -> layer != Layer.SYMBOLS && Languages.of(activeLayout).supportsShift
         else -> true
     }
 
     // ---- Editing --------------------------------------------------------------------------------
 
+    private fun engineFor(layout: KeyboardLayout): ComposingEngine? = when (layout) {
+        KeyboardLayout.KOREAN -> HangulEngine()
+        KeyboardLayout.JAPANESE -> JapaneseEngine()
+        KeyboardLayout.CHINESE -> PinyinEngine()
+        else -> null
+    }
+
+    private fun syncEngine() {
+        val e = engine
+        val comp = e?.composing.orEmpty()
+        composing = comp
+        localCandidates = e?.localCandidates.orEmpty()
+        sink.composed(comp)
+    }
+
+    fun commitComposing() {
+        val e = engine ?: return
+        val committed = e.commit()
+        composing = ""
+        localCandidates = emptyList()
+        if (committed.isNotEmpty()) {
+            text = text.substring(0, cursor) + committed + text.substring(cursor)
+            cursor += committed.length
+            sink.inserted(committed)
+        } else {
+            sink.composed("")
+        }
+    }
+
+    fun typeChar(ch: Char) {
+        val e = engine
+        if (e != null && layer == Layer.LETTERS) {
+            val committed = e.input(ch, shifted = shift != Shift.OFF)
+            if (committed.isNotEmpty()) {
+                text = text.substring(0, cursor) + committed + text.substring(cursor)
+                cursor += committed.length
+                sink.inserted(committed)
+            }
+            syncEngine()
+            if (shift == Shift.ONCE) shift = Shift.OFF
+            autoShift()
+        } else {
+            commitComposing()
+            insert(ch.toString())
+        }
+    }
+
     fun insert(s: String) {
+        if (composing.isNotEmpty()) commitComposing()
         text = text.substring(0, cursor) + s + text.substring(cursor)
         cursor += s.length
         sink.inserted(s)
@@ -206,6 +265,10 @@ class KeyboardState(private val sink: EditSink) {
     }
 
     fun backspace() {
+        if (engine?.backspace() == true) {
+            syncEngine()
+            return
+        }
         if (cursor == 0) return
         val start = prevGrapheme(text, cursor)
         val n = cursor - start
@@ -217,6 +280,7 @@ class KeyboardState(private val sink: EditSink) {
 
     fun moveCursor(delta: Int) {
         if (delta == 0) return
+        if (composing.isNotEmpty()) commitComposing()
         var to = cursor
         if (delta < 0) repeat(-delta) { to = prevGrapheme(text, to) }
         else repeat(delta) { to = nextGrapheme(text, to) }
@@ -240,6 +304,7 @@ class KeyboardState(private val sink: EditSink) {
     }
 
     fun placeCursor(to: Int) {
+        if (composing.isNotEmpty()) commitComposing()
         val c = to.coerceIn(0, text.length)
         if (c == cursor) return
         val delta = text.codePointCount(minOf(c, cursor), maxOf(c, cursor)).let { if (c < cursor) -it else it }
@@ -255,15 +320,25 @@ class KeyboardState(private val sink: EditSink) {
     }
 
     fun pickSuggestion(word: String) {
-        val typed = currentWord()
-        repeat(typed.length) { backspace() }
-        insert("$word ")
+        val noSpace = activeLayout == KeyboardLayout.JAPANESE || activeLayout == KeyboardLayout.CHINESE
+        if (composing.isNotEmpty()) {
+            engine?.reset()
+            composing = ""
+            localCandidates = emptyList()
+            sink.composed("")
+            insert(if (noSpace) word else "$word ")
+        } else {
+            val typed = currentWord()
+            repeat(typed.length) { backspace() }
+            insert(if (noSpace) word else "$word ")
+        }
         topFocus = -1
     }
 
     // ---- Layers and shift ----------------------------------------------------------------------
 
     fun toggleLayer(target: Layer) {
+        commitComposing()
         layer = if (layer == target) Layer.LETTERS else target
     }
 
@@ -282,7 +357,7 @@ class KeyboardState(private val sink: EditSink) {
 
     /** Capitalize where the field asks for it (start of a sentence or word). */
     private fun autoShift() {
-        if (shift == Shift.LOCK || field.capsMode == 0) return
+        if (!Languages.of(activeLayout).autoCaps || shift == Shift.LOCK || field.capsMode == 0) return
         shift = if (TextUtils.getCapsMode(text, cursor, field.capsMode) != 0) Shift.ONCE else Shift.OFF
     }
 
@@ -291,7 +366,7 @@ class KeyboardState(private val sink: EditSink) {
     fun openAccents(key: Key): Boolean {
         if (key.fn != Fn.CHAR) return false
         val base = charOf(key)
-        val chars = Grid.variants(base)
+        val chars = Grid.variants(activeLayout, base)
         if (chars.isEmpty()) return false
         accents = Accents(key, chars, 0)
         return true
@@ -389,16 +464,24 @@ class KeyboardState(private val sink: EditSink) {
     }
 
     fun switchLayout(layout: KeyboardLayout) {
+        commitComposing()
         accents = null
         layoutPickerIndex = null
         topFocus = -1
         if (activeLayout == layout) return
         activeLayout = layout
+        layer = Layer.LETTERS
+        shift = Shift.OFF
+        engine = engineFor(layout)
+        syncEngine()
         if (layout == KeyboardLayout.EMOJI) {
             emojiZone = EmojiZone.GRID
-        } else if (!enabled(grid.at(focusRow, focusCol))) {
-            focusRow = 1
-            focusCol = 0
+        } else {
+            if (!enabled(grid.at(focusRow, focusCol))) {
+                focusRow = 1
+                focusCol = 0
+            }
+            autoShift()
         }
     }
 

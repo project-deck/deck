@@ -5,17 +5,32 @@ import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.Locale
 
 /** What holding a letter key does. */
 enum class HoldFor(val label: String) { NONE("None"), ACCENTS("Accents"), REPEAT("Repeat") }
 
 /**
  * Keyboard layouts that can be turned on in Settings and switched with the globe key.
- * Prepared for additional languages and symbol sets alongside English and Emojis.
  */
-enum class KeyboardLayout(val label: String) {
-    ENGLISH("English"),
-    EMOJI("Emojis"),
+enum class KeyboardLayout(val label: String, val locale: Locale? = null) {
+    ENGLISH("English", Locale.US),
+    SPANISH("Español", Locale.forLanguageTag("es")),
+    FRENCH("Français", Locale.FRENCH),
+    GERMAN("Deutsch", Locale.GERMAN),
+    PORTUGUESE("Português", Locale.forLanguageTag("pt")),
+    ITALIAN("Italiano", Locale.ITALIAN),
+    POLISH("Polski", Locale.forLanguageTag("pl")),
+    TURKISH("Türkçe", Locale.forLanguageTag("tr")),
+    VIETNAMESE("Tiếng Việt", Locale.forLanguageTag("vi")),
+    RUSSIAN("Русский", Locale.forLanguageTag("ru")),
+    UKRAINIAN("Українська", Locale.forLanguageTag("uk")),
+    ARABIC("العربية", Locale.forLanguageTag("ar")),
+    HINDI("हिन्दी", Locale.forLanguageTag("hi")),
+    KOREAN("한국어", Locale.KOREAN),
+    JAPANESE("日本語", Locale.JAPANESE),
+    CHINESE("中文", Locale.SIMPLIFIED_CHINESE),
+    EMOJI("Emojis", null),
 }
 
 /** Gamepad buttons that can be bound to a shortcut. A and the d-pad are fixed. */

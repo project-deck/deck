@@ -10,16 +10,17 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Word suggestions for the word being typed. Uses the system spell checker when there is one,
- * and fills the rest from the bundled list of common English words (assets/words.txt, most
- * common first).
+ * Word suggestions for the word being typed. Uses the OS spell checker for the active layout's
+ * locale, and fills in English completions from the bundled list (assets/words.txt).
  */
 class Suggest(private val context: Context, private val onResult: (List<String>, Boolean) -> Unit) {
     @Volatile private var words: List<String> = emptyList()
     @Volatile private var offensive: Set<String> = emptySet()
     private var session: SpellCheckerSession? = null
+    private var sessionLocale: Locale? = null
     private var seq = 0
     private var pending = ""
+    private var pendingLocale: Locale = Locale.US
 
     init {
         thread(name = "deck-keyboard-words", isDaemon = true) {
@@ -30,11 +31,15 @@ class Suggest(private val context: Context, private val onResult: (List<String>,
         }
     }
 
-    private fun session(): SpellCheckerSession? {
-        session?.let { return it }
+    private fun session(locale: Locale): SpellCheckerSession? {
+        if (session != null && sessionLocale == locale) return session
+        session?.close()
+        session = null
+        sessionLocale = null
         val tsm = context.getSystemService(TextServicesManager::class.java) ?: return null
         if (!tsm.isSpellCheckerEnabled) return null
-        session = runCatching { tsm.newSpellCheckerSession(null, Locale.US, listener, false) }.getOrNull()
+        session = runCatching { tsm.newSpellCheckerSession(null, locale, listener, false) }.getOrNull()
+        if (session != null) sessionLocale = locale
         return session
     }
 
@@ -43,37 +48,49 @@ class Suggest(private val context: Context, private val onResult: (List<String>,
 
         override fun onGetSentenceSuggestions(results: Array<out SentenceSuggestionsInfo>?) {
             val info = results?.firstOrNull()?.takeIf { it.suggestionsCount > 0 }?.getSuggestionsInfoAt(0)
-                ?: return deliver(pending, emptyList(), false)
+                ?: return deliver(pending, pendingLocale, emptyList())
             if (info.sequence != seq) return
-            val typo = info.suggestionsAttributes and SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO != 0
-            deliver(pending, (0 until info.suggestionsCount).map { info.getSuggestionAt(it) }, typo)
+            deliver(pending, pendingLocale, (0 until info.suggestionsCount).map { info.getSuggestionAt(it) })
         }
     }
 
-    /** Asks for suggestions for [word]. Results arrive on the main thread through onResult. */
-    fun request(word: String) {
+    /** Asks for suggestions for [word] in [locale]. Results arrive on the main thread through onResult. */
+    fun request(word: String, locale: Locale = Locale.US) {
         pending = word
+        pendingLocale = locale
         seq++
         if (word.isEmpty()) return onResult(emptyList(), false)
-        val s = session()
-        if (s == null) return deliver(word, emptyList(), false)
+        val s = session(locale)
+        if (s == null) return deliver(word, locale, emptyList())
         s.getSentenceSuggestions(arrayOf(TextInfo(word, 0, word.length, 0, seq)), MAX)
     }
 
-    private fun deliver(word: String, spelled: List<String>, typo: Boolean) {
-        if (word != pending) return
+    private fun deliver(word: String, locale: Locale, spelled: List<String>) {
+        if (word != pending || locale != pendingLocale) return
+        val english = locale.language == Locale.ENGLISH.language
+        if (!english) {
+            val cleaned = spelled.filter { it.isNotBlank() && it != word }.distinct().take(MAX)
+            onResult(cleaned, false)
+            return
+        }
         val key = word.lowercase()
         val hideOffensive = Store.settings.hideOffensiveWords
-        val completions = words.asSequence()
-            .filter { it.length > word.length && it.lowercase().startsWith(key) && (!hideOffensive || !isOffensive(it)) }
-            .take(MAX)
-            .toList()
-        val merged = (if (typo) spelled + completions else completions + spelled)
+        val osSuggestions = spelled
             .filter { !hideOffensive || !isOffensive(it) }
             .map { matchCase(word, it) }
             .distinctBy { it.lowercase() }
             .filter { it.lowercase() != key && it.isNotBlank() }
-            .take(MAX)
+        val merged = if (osSuggestions.isNotEmpty()) {
+            osSuggestions.take(MAX)
+        } else {
+            words.asSequence()
+                .filter { it.length > word.length && it.lowercase().startsWith(key) && (!hideOffensive || !isOffensive(it)) }
+                .map { matchCase(word, it) }
+                .distinctBy { it.lowercase() }
+                .filter { it.lowercase() != key && it.isNotBlank() }
+                .take(MAX)
+                .toList()
+        }
         val offerShowOffensive = hideOffensive && merged.isEmpty() && key in offensive
         onResult(merged, offerShowOffensive)
     }

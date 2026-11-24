@@ -79,9 +79,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -193,12 +197,11 @@ fun KeyboardUi(svc: KeyboardService) {
                 ) {
                     TopRow(svc, hints, Modifier.width(gridW).height(TOP_ROW))
                     Box(Modifier.padding(top = GAP).size(gridW, gridH)) {
-                        when (svc.state.activeLayout) {
-                            KeyboardLayout.ENGLISH -> {
-                                for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
-                                svc.state.accents?.let { AccentsPopup(svc, it, cw, ch, gridW) }
-                            }
-                            KeyboardLayout.EMOJI -> EmojiPanel(svc, hints, cw, ch, gridH)
+                        if (svc.state.activeLayout == KeyboardLayout.EMOJI) {
+                            EmojiPanel(svc, hints, cw, ch, gridH)
+                        } else {
+                            for (key in svc.state.grid.keys) KeyView(svc, key, hints, cw, ch, gridW)
+                            svc.state.accents?.let { AccentsPopup(svc, it, cw, ch, gridW) }
                         }
                     }
                 }
@@ -216,16 +219,25 @@ private fun TextBox(svc: KeyboardService, modifier: Modifier) {
     val s = svc.state
     val scheme = MaterialTheme.colorScheme
     val hidden = s.field.password && !s.showPassword
-    val empty = s.text.isEmpty()
-    val shown = when {
-        empty -> s.field.hint
-        hidden -> "•".repeat(s.text.length)
-        else -> s.text
+    val empty = s.text.isEmpty() && s.composing.isEmpty()
+    val shown = buildAnnotatedString {
+        when {
+            empty -> append(s.field.hint)
+            hidden -> append("•".repeat(s.text.length + s.composing.length))
+            s.composing.isEmpty() -> append(s.text)
+            else -> {
+                append(s.text.substring(0, s.cursor))
+                withStyle(SpanStyle(textDecoration = TextDecoration.Underline, color = scheme.primary)) {
+                    append(s.composing)
+                }
+                append(s.text.substring(s.cursor))
+            }
+        }
     }
     val style = MaterialTheme.typography.headlineSmall.copy(
         color = if (empty) scheme.onSurfaceVariant.copy(alpha = 0.6f) else scheme.onSurface,
     )
-    val cursorIdx = if (empty) 0 else s.cursor
+    val cursorIdx = if (empty) 0 else s.cursor + s.composing.length
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val scroll = rememberScrollState()
     val animate = svc.settings.animations
@@ -358,7 +370,7 @@ private fun TopRow(svc: KeyboardService, hints: Boolean, modifier: Modifier) {
                     onClick = { s.usingPad = false; svc.showOffensiveWords() },
                 ) { Text("Suggest offensive words", style = MaterialTheme.typography.titleMedium) }
             } else {
-                s.suggestions.forEachIndexed { i, word ->
+                s.allSuggestions.forEachIndexed { i, word ->
                     Chip(
                         focused = s.usingPad && noPopup && s.topFocus == i,
                         container = if (i == 0 && pickTopPad != null) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,

@@ -224,14 +224,21 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         refreshSuggestions()
     }
 
+    override fun composed(text: String) {
+        if (live) currentInputConnection?.setComposingText(text, 1)
+        refreshSuggestions()
+    }
+
     private fun refreshSuggestions() {
-        if (!state.field.suggestions) {
+        val locale = state.activeLayout.locale
+        if (!state.field.suggestions || locale == null) {
             state.suggestions = emptyList()
             state.offerShowOffensive = false
             state.clampTopFocus()
             return
         }
-        suggest.request(state.currentWord())
+        val query = state.composing.ifEmpty { state.currentWord() }
+        suggest.request(query, locale)
     }
 
     // ---- Closing -----------------------------------------------------------------------------
@@ -239,6 +246,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     /** OK: hand the text to the app, run its action (Search, Go...), and close. */
     fun submit() {
         if (closing) return
+        state.commitComposing()
         val ic = currentInputConnection
         if (ic != null && !live) {
             ic.beginBatchEdit()
@@ -298,7 +306,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
         state.flash(key)
         feedback.press(settings, key.fn)
         when (key.fn) {
-            Fn.CHAR -> state.insert(state.charOf(key).toString())
+            Fn.CHAR -> state.typeChar(state.charOf(key))
             Fn.BACKSPACE -> state.backspace()
             Fn.RETURN -> state.insert("\n")
             Fn.OK -> submit()
@@ -308,7 +316,16 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             Fn.GLOBE -> openLayoutPicker()
             Fn.LEFT -> state.moveCursor(-1)
             Fn.RIGHT -> state.moveCursor(1)
-            Fn.SPACE -> state.insert(" ")
+            Fn.SPACE -> pressSpace()
+        }
+    }
+
+    private fun pressSpace() {
+        if (state.composing.isNotEmpty() && (state.activeLayout == KeyboardLayout.JAPANESE || state.activeLayout == KeyboardLayout.CHINESE)) {
+            val top = state.allSuggestions.firstOrNull()
+            if (top != null) state.pickSuggestion(top) else state.commitComposing()
+        } else {
+            state.insert(" ")
         }
     }
 
@@ -319,6 +336,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
     fun pickLayout(layout: KeyboardLayout) {
         feedback.press(settings, Fn.SYMBOLS)
         state.switchLayout(layout)
+        refreshSuggestions()
     }
 
     fun pickEmoji(emoji: String) {
@@ -351,7 +369,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
 
     /** Whether holding [key] shows its accents. */
     fun holdsAccents(key: Key): Boolean =
-        settings.holdFor == HoldFor.ACCENTS && key.fn == Fn.CHAR && Grid.variants(state.charOf(key)).isNotEmpty()
+        settings.holdFor == HoldFor.ACCENTS && key.fn == Fn.CHAR && Grid.variants(state.activeLayout, state.charOf(key)).isNotEmpty()
 
     fun openAccents(key: Key) {
         if (state.openAccents(key)) feedback.vibrate(settings.vibration)
@@ -387,7 +405,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             }
             state.activeLayout == KeyboardLayout.EMOJI -> state.recentEmojis.getOrNull(index)?.let(::pickEmoji)
             state.offerShowOffensive && index == 0 -> showOffensiveWords()
-            else -> state.suggestions.getOrNull(index)?.let(::pickSuggestion)
+            else -> state.allSuggestions.getOrNull(index)?.let(::pickSuggestion)
         }
     }
 
@@ -585,7 +603,7 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
             Action.BACKSPACE -> when {
                 state.layoutPickerIndex != null -> state.closeLayoutPicker()
                 state.accents != null -> state.closeAccents()
-                state.cursor == 0 -> cancel()
+                state.cursor == 0 && state.composing.isEmpty() -> cancel()
                 emoji -> startHold(keyCode, onDown = { pressEmojiAction(Fn.BACKSPACE) }, onRepeat = { pressEmojiAction(Fn.BACKSPACE) })
                 else -> holdKey(keyCode, Fn.BACKSPACE)
             }
@@ -612,14 +630,14 @@ class KeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistry
                 when {
                     emoji -> state.recentEmojis.firstOrNull()?.let(::pickEmoji)
                     state.offerShowOffensive -> showOffensiveWords()
-                    else -> state.suggestions.firstOrNull()?.let(::pickSuggestion)
+                    else -> state.allSuggestions.firstOrNull()?.let(::pickSuggestion)
                 }
             }
             Action.CURSOR_LEFT -> holdKey(keyCode, Fn.LEFT) { feedback.press(settings, Fn.LEFT); state.moveCursor(-1) }
             Action.CURSOR_RIGHT -> holdKey(keyCode, Fn.RIGHT) { feedback.press(settings, Fn.RIGHT); state.moveCursor(1) }
             Action.TO_START -> state.placeCursor(0)
             Action.TO_END -> state.placeCursor(state.text.length)
-            Action.SHIFT -> if (!emoji && state.layer != Layer.SYMBOLS) pressShift()
+            Action.SHIFT -> if (!emoji && state.layer != Layer.SYMBOLS && Languages.of(state.activeLayout).supportsShift) pressShift()
             Action.SYMBOLS -> if (!emoji) {
                 state.grid.key(Fn.SYMBOLS)?.let(state::flash)
                 feedback.press(settings, Fn.SYMBOLS)
