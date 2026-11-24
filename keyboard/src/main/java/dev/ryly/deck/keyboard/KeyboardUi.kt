@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -946,7 +947,8 @@ private fun LayoutPickerPopup(svc: KeyboardService, focusedIndex: Int) {
     Box(
         Modifier.fillMaxSize().zIndex(10f)
             .background(scheme.scrim.copy(alpha = 0.6f))
-            .pointerInput(Unit) { detectTapGestures { s.closeLayoutPicker() } },
+            .pointerInput(Unit) { detectTapGestures { s.closeLayoutPicker() } }
+            .windowInsetsPadding(WindowInsets.systemBars).padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -963,35 +965,47 @@ private fun LayoutPickerPopup(svc: KeyboardService, focusedIndex: Int) {
                 color = scheme.onSurface,
                 modifier = Modifier.padding(start = 18.dp, bottom = 14.dp),
             )
-            layouts.forEachIndexed { idx, layout ->
-                val focused = s.usingPad && focusedIndex == idx
-                val selected = s.activeLayout == layout
-                val shape = RoundedCornerShape(18.dp)
-                Row(
-                    Modifier.fillMaxWidth().height(56.dp).clip(shape)
-                        .background(if (focused) scheme.secondaryContainer else Color.Transparent)
-                        .innerFocusRing(focused, shape)
-                        .pointerInput(layout) {
-                            detectTapGestures {
-                                s.usingPad = false
-                                svc.pickLayout(layout)
+            // Many layouts can be taller than the screen: the rows scroll, keeping focus in view.
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                layouts.forEachIndexed { idx, layout ->
+                    val focused = s.usingPad && focusedIndex == idx
+                    val selected = s.activeLayout == layout
+                    val shape = RoundedCornerShape(18.dp)
+                    val bring = remember { BringIntoViewRequester() }
+                    // With half a row around it, so the next one shows.
+                    val (ahead, rowH) = with(LocalDensity.current) { 28.dp.toPx() to 56.dp.toPx() }
+                    LaunchedEffect(focused) {
+                        if (focused) bring.bringIntoView(Rect(0f, -ahead, 1f, rowH + ahead))
+                    }
+                    Row(
+                        Modifier.bringIntoViewRequester(bring).fillMaxWidth().height(56.dp).clip(shape)
+                            .background(if (focused) scheme.secondaryContainer else Color.Transparent)
+                            .innerFocusRing(focused, shape)
+                            .pointerInput(layout) {
+                                detectTapGestures {
+                                    s.usingPad = false
+                                    svc.pickLayout(layout)
+                                }
                             }
-                        }
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        layout.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (focused) scheme.onSecondaryContainer else scheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        Modifier.size(22.dp)
-                            .border(2.dp, if (selected) scheme.primary else scheme.outline, CircleShape)
-                            .padding(5.dp).clip(CircleShape)
-                            .background(if (selected) scheme.primary else Color.Transparent),
-                    )
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            layout.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (focused) scheme.onSecondaryContainer else scheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            Modifier.size(22.dp)
+                                .border(2.dp, if (selected) scheme.primary else scheme.outline, CircleShape)
+                                .padding(5.dp).clip(CircleShape)
+                                .background(if (selected) scheme.primary else Color.Transparent),
+                        )
+                    }
                 }
             }
         }
