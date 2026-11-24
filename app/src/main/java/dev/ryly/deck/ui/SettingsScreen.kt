@@ -117,7 +117,9 @@ import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
 import dev.ryly.deck.data.ScreenOffMethod
 import dev.ryly.deck.data.ThemeMode
-import dev.ryly.deck.data.UI_SCALES
+import dev.ryly.deck.data.UI_SCALE_MAX
+import dev.ryly.deck.data.UI_SCALE_MIN
+import dev.ryly.deck.data.UI_SCALE_STEP
 import dev.ryly.deck.link.FoundPc
 import dev.ryly.deck.link.LinkStatus
 import dev.ryly.deck.protocol.DEFAULT_PORT
@@ -654,6 +656,27 @@ private fun StepperRow(title: String, value: Int, min: Int, max: Int, onChange: 
     }
 }
 
+/** UI scale, in [UI_SCALE_STEP] steps. Each step applies at once, so the screen itself is the preview. */
+@Composable
+internal fun ScaleRow(scale: Float, onChange: (Float) -> Unit) {
+    fun step(d: Int) = UiScale.snap(scale + d * UI_SCALE_STEP).coerceIn(UI_SCALE_MIN, UI_SCALE_MAX).let { if (it != scale) onChange(it) }
+    SettingRow("UI scale", onStep = ::step) { editing ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalIconButton({ step(-1) }, IconButtonDefaults.shapes(), enabled = scale > UI_SCALE_MIN) { Ico(Res.drawable.ic_remove) }
+            Box(
+                Modifier
+                    .width(80.dp)
+                    .height(36.dp)
+                    .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(UiScale.label(scale), style = MaterialTheme.typography.titleLarge)
+            }
+            FilledTonalIconButton({ step(1) }, IconButtonDefaults.shapes(), enabled = scale < UI_SCALE_MAX) { Ico(Res.drawable.ic_add) }
+        }
+    }
+}
+
 @Composable
 private fun ActionRow(
     icon: DrawableResource?,
@@ -719,9 +742,7 @@ private val THEME_OPTIONS = listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to 
 private fun AppearanceSection(vm: MainViewModel) {
     val s = vm.settings
     Group("Display") {
-        ChoiceRow("UI scale", UI_SCALES.map { it to "${(it * 100).roundToInt()}%" }, s.uiScale) {
-            vm.updateSettings(s.copy(uiScale = it))
-        }
+        ScaleRow(s.uiScale) { vm.updateSettings(vm.settings.copy(uiScale = it)) }
         SwitchRow("Rounded text", s.roundedText) { vm.updateSettings(s.copy(roundedText = it)) }
     }
     // Home's colors are also the default for every deck page.
@@ -876,8 +897,13 @@ internal val QUICK_BUTTONS = listOf(
 @Composable
 private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) -> Unit) {
     val s = vm.settings
-    val context = LocalContext.current
     Group("Home") {
+        SwitchRow(
+            "Home screen", s.useHome,
+            description = if (s.useHome) null else "Deck opens straight to Deck mode.",
+        ) { vm.setUseHome(it) }
+        // The rest is about Home, which is off.
+        if (!s.useHome) return@Group
         ChoiceRow("Recent apps", listOf(8, 12, 16, 24).map { it to "$it" }, s.recentCount) {
             vm.updateSettings(s.copy(recentCount = it))
         }
@@ -913,6 +939,7 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             s.swipeDown,
         ) { vm.updateSettings(s.copy(swipeDown = it)) }
     }
+    if (!s.useHome) return
     Group("Quick bar") {
         SwitchRow("Colorful Quick bar", s.colorfulButtons) { vm.updateSettings(s.copy(colorfulButtons = it)) }
         // Counts only the buttons that can be hidden; Settings and Power always show.
@@ -979,11 +1006,6 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             s.startScreen,
             description = "The screen Deck opens to when the device starts.",
         ) { vm.updateSettings(s.copy(startScreen = it)) }
-        ActionRow(
-            Res.drawable.ic_home_app_logo,
-            "Set Deck as home app",
-            description = "Opens Android settings, where you pick the app the home button opens.",
-        ) { runCatching { context.startActivity(AppRepository.HOME_SETTINGS) } }
     }
 }
 
@@ -1013,7 +1035,7 @@ private fun DeckSection(vm: MainViewModel) {
     }
     Group("Docking") {
         SwitchRow("Open Deck mode when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }
-        SwitchRow("Go Home when undocked", s.autoHome) { vm.updateSettings(s.copy(autoHome = it)) }
+        if (s.useHome) SwitchRow("Go Home when undocked", s.autoHome) { vm.updateSettings(s.copy(autoHome = it)) }
         SwitchRow(
             "Wake when docked",
             s.wakeOnDock,
@@ -1479,6 +1501,7 @@ private fun AboutSection(vm: MainViewModel) {
                 .setPrimaryClip(android.content.ClipData.newPlainText("Deck info", env.asText()))
             copied = true
         }) { Ico(if (copied) Res.drawable.ic_check else Res.drawable.ic_g_content_copy, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        ActionRow(null, "Run setup again") { vm.startOnboarding() }
     }
     Group("Device") {
         env.device.forEach { InfoRow(it.label, it.value) }

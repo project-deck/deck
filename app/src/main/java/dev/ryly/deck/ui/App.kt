@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.launch
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,21 +47,15 @@ import dev.ryly.deck.data.SwipeUp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Screen
 
-/** Short side of the screen in dp at 100% UI scale (the RP5's 1080px at its stock 238dpi). */
-private const val REFERENCE_SHORT_DP = 726f
-
 /**
- * The app sizes itself from the screen's pixels and its own UI scale setting, ignoring the
- * system display size and font size, so system DPI tweaks don't reflow the launcher.
+ * The app sizes itself from the screen's pixels and its own UI scale setting ([UiScale]),
+ * ignoring the system display size and font size, so system DPI tweaks don't reflow the launcher.
  */
 @Composable
 fun ScaledDensity(scale: Float, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val shortPx = remember(context) {
-        val b = context.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
-        minOf(b.width(), b.height()).toFloat()
-    }
-    val density = remember(shortPx, scale) { Density(shortPx / REFERENCE_SHORT_DP * scale, 1f) }
+    val px = remember(context) { UiScale.screenPx(context) }
+    val density = remember(px, scale) { Density(UiScale.density(px.first, px.second, scale), 1f) }
     CompositionLocalProvider(LocalDensity provides density, content = content)
 }
 
@@ -82,7 +77,7 @@ private fun AppContent(vm: MainViewModel) {
     val s = vm.settings
     val motion = MotionScheme.expressive()
     val panelOpen = vm.panel != null || openChoice != null
-    val overlay = vm.allApps || vm.galleryOpen || vm.switcherOpen || vm.notificationsOpen || vm.settingsOpen || panelOpen
+    val overlay = vm.allApps || vm.galleryOpen || vm.switcherOpen || vm.notificationsOpen || vm.settingsOpen || vm.onboarding || panelOpen
 
     @Composable
     fun Themed(deck: Boolean, content: @Composable () -> Unit) =
@@ -255,7 +250,9 @@ private fun AppContent(vm: MainViewModel) {
                 },
             ) {
                 Themed(false) {
-                    FocusLayer(blocked = overlay || vm.screen != Screen.LAUNCHER, Modifier.fillMaxSize()) { LauncherScreen(vm) }
+                    FocusLayer(blocked = overlay || vm.screen != Screen.LAUNCHER, Modifier.fillMaxSize()) {
+                        Letterbox(MaterialTheme.colorScheme.background) { LauncherScreen(vm) }
+                    }
                 }
             }
         }
@@ -283,7 +280,9 @@ private fun AppContent(vm: MainViewModel) {
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
-                    FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { AllAppsScreen(vm) }
+                    FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
+                        Letterbox(MaterialTheme.colorScheme.background) { AllAppsScreen(vm) }
+                    }
                 }
 
                 AnimatedVisibility(
@@ -291,7 +290,9 @@ private fun AppContent(vm: MainViewModel) {
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
-                    FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { GalleryScreen(vm) }
+                    FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
+                        Letterbox(MaterialTheme.colorScheme.background) { GalleryScreen(vm) }
+                    }
                 }
 
                 if (sw.value > 0f || vm.switcherOpen) {
@@ -308,13 +309,20 @@ private fun AppContent(vm: MainViewModel) {
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
                     exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
                 ) {
-                    FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) { SettingsScreen(vm) }
+                    FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
+                        Letterbox(MaterialTheme.colorScheme.background) { SettingsScreen(vm) }
+                    }
                 }
 
                 if (notif.value > 0f || vm.notificationsOpen) {
                     FocusLayer(blocked = !vm.notificationsOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
                         NotificationsPanel(vm, notif, ::releaseNotif)
                     }
+                }
+
+                // Over everything but popups, which its steps open (Add desktop, Home Assistant).
+                if (vm.onboarding) Themed(false) {
+                    FocusLayer(blocked = panelOpen, Modifier.fillMaxSize()) { OnboardingScreen(vm) }
                 }
 
                 Panels(vm)

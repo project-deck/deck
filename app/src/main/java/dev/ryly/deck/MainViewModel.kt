@@ -130,9 +130,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var appPrefs by mutableStateOf(appPrefsStore.load()); private set
     var settings by mutableStateOf(settingsStore.load()); private set
 
-    var screen by mutableStateOf(
-        if (settings.startScreen == dev.ryly.deck.data.StartScreen.DECK) Screen.DECK else Screen.LAUNCHER,
-    )
+    var screen by mutableStateOf(startScreen())
+
+    /** The screen Deck opens to: Deck mode when Home is off or Start on says so. */
+    private fun startScreen() =
+        if (!settings.useHome || settings.startScreen == dev.ryly.deck.data.StartScreen.DECK) Screen.DECK else Screen.LAUNCHER
+
+    /** The onboarding wizard is showing: on a fresh install, or from Settings → About → Run setup again. */
+    var onboarding by mutableStateOf(!settings.onboarded); private set
+
+    /**
+     * Layout on show of the wizard. A fresh install's grid step lays out [DeckLayout.starter];
+     * otherwise it spreads this onto the new grid, each time from the same start.
+     */
+    private var onboardingBase: DeckLayout? = null
+    /** The wizard is showing on a fresh install: its grid step lays out the starter layout. */
+    var onboardingFresh = false; private set
+
+    fun startOnboarding() {
+        goHome()
+        onboardingBase = layout
+        onboardingFresh = !deckStore.hasLayout()
+        onboarding = true
+    }
+
+    /** The wizard's Done: Deck opens to its start screen. */
+    fun finishOnboarding() {
+        updateSettings(settings.copy(onboarded = true))
+        onboarding = false
+        onboardingBase = null
+        goHome()
+        screen = startScreen()
+    }
+
+    /**
+     * The grid the wizard suggests for the screen at [scale]: as many cells as fit while they stay
+     * about as big as the RP5's (6 × 3, 149 dp). Bigger screens get more, smaller ones fewer.
+     */
+    fun suggestedGrid(scale: Float): Pair<Int, Int> {
+        val (w, h) = dev.ryly.deck.ui.UiScale.screenDp(getApplication(), scale)
+        val sp = dev.ryly.deck.ui.common.DeckSpacing
+        val gap = sp.GAP.value
+        fun count(avail: Float, range: IntRange) =
+            range.lastOrNull { n -> (avail - gap * (n - 1)) / n >= MIN_CELL_DP } ?: range.first
+        val cols = count(w - 2 * sp.SIDE_PAD.value, 3..8)
+        val rows = count(h - sp.TOP_PAD.value - sp.BOTTOM_PAD.value, 2..5)
+        return cols to rows
+    }
+
+    /** The wizard's grid step: lays the layout onto [cols] × [rows], without an undo step. */
+    fun setOnboardingGrid(cols: Int, rows: Int) {
+        val c = cols.coerceIn(3, 8)
+        val r = rows.coerceIn(2, 5)
+        val next = if (onboardingFresh) DeckLayout.starter(c, r, "Hold to edit", home = settings.useHome)
+        else (onboardingBase ?: layout).let { if (it.cols == c && it.rows == r) it else it.withGrid(c, r) }
+        commit(next, record = false)
+        deckPage = 0
+    }
     var allApps by mutableStateOf(false)
     var switcherOpen by mutableStateOf(false)
     var switcherItems by mutableStateOf<List<SwitcherApp>>(emptyList())
@@ -258,6 +312,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        if (onboarding) {
+            onboardingBase = layout
+            onboardingFresh = !deckStore.hasLayout()
+            // A fresh install starts at the size that suits this screen.
+            if (settingsStore.isFresh()) settings = settings.copy(uiScale = dev.ryly.deck.ui.UiScale.suggested(app))
+        }
         dev.ryly.deck.sys.Access.init(app)
         dev.ryly.deck.sys.ShizukuShell.start(app)
         viewModelScope.launch { dev.ryly.deck.sys.Access.state.collect { access = it } }
@@ -376,7 +436,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** True when the plain Home screen is visible with no overlay or panel on top. */
     val onPlainHome: Boolean
-        get() = screen == Screen.LAUNCHER && !allApps && !galleryOpen && !switcherOpen && !notificationsOpen && !settingsOpen && panel == null
+        get() = screen == Screen.LAUNCHER && !allApps && !galleryOpen && !switcherOpen && !notificationsOpen && !settingsOpen && !onboarding && panel == null
 
     /** Back on the plain launcher (e.g. returning from an app): put focus on the most recent app. */
     fun refocusHome() {
@@ -395,7 +455,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         editingWidget = null
         pending = null
         carry = null
-        screen = Screen.LAUNCHER
+        screen = if (settings.useHome) Screen.LAUNCHER else Screen.DECK
         resetTick++
     }
 
@@ -843,6 +903,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         commit(layout.park(listOf(w)).pruned())
     }
 
+    /** Home on or off. Off: Deck mode is the only screen, so it goes there. */
+    fun setUseHome(on: Boolean) {
+        updateSettings(settings.copy(useHome = on, startScreen = if (on) settings.startScreen else dev.ryly.deck.data.StartScreen.DECK))
+        if (!on) screen = Screen.DECK
+    }
+
     fun setTapSounds(on: Boolean) = updateSettings(settings.copy(tapSounds = on))
 
     fun setShowResourceUsage(on: Boolean) = updateSettings(settings.copy(showResourceUsage = on))
@@ -990,6 +1056,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_UNDO = 50
+        /** Smallest cell the wizard's suggested grid allows, in dp: a little under the RP5's 149. */
+        const val MIN_CELL_DP = 142f
         /** How long Deck mode's widgets stay live after it leaves the screen. */
         const val LIVE_AFTER_MS = 60_000L
     }

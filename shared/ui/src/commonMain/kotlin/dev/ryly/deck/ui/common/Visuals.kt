@@ -211,7 +211,11 @@ fun Modifier.focusRing(focused: Boolean, shape: Shape, gap: Dp = 5.dp, width: Dp
         if (a <= 0.01f) return@drawBehind
         val g = gap.toPx() + width.toPx() / 2
         val outer = Size(size.width + 2 * g, size.height + 2 * g)
-        val ringShape = if (shape is CornerBasedShape) RoundedCornerShape(shape.topStart.toPx(size, this) + g) else shape
+        // Each corner grows by the gap, so mixed corners (connected buttons) keep their shape.
+        val ringShape = if (shape is CornerBasedShape) RoundedCornerShape(
+            shape.topStart.toPx(size, this) + g, shape.topEnd.toPx(size, this) + g,
+            shape.bottomEnd.toPx(size, this) + g, shape.bottomStart.toPx(size, this) + g,
+        ) else shape
         val outline = ringShape.createOutline(outer, layoutDirection, this)
         val brush = focusSweepBrush(scheme, anim.angle, anim.shine, outer)
         translate(-g, -g) { drawOutline(outline, brush, alpha = a, style = Stroke(width.toPx())) }

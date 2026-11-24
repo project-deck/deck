@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.AppRepository
+import dev.ryly.deck.data.RunMode
 import dev.ryly.deck.res.*
 import dev.ryly.deck.sys.Access
 import dev.ryly.deck.sys.AccessLevel
@@ -40,6 +42,9 @@ import dev.ryly.deck.ui.common.*
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 
+/** A permission Setup lists. Onboarding shows only the ones that matter for what Deck is used for. */
+enum class Grant { NOTIFICATIONS, ACCESSIBILITY, WRITE_SETTINGS, USAGE, PHOTOS, MANAGE_MEDIA, BLUETOOTH, LOCATION }
+
 /**
  * Settings → Setup: each kind of access Deck can use, what it turns on, and whether this device
  * has it. Each row opens the Android screen that grants it; [Access] re-reads everything when
@@ -47,25 +52,17 @@ import org.jetbrains.compose.resources.DrawableResource
  */
 @Composable
 fun SetupSection(vm: MainViewModel) {
+    AccessLevelGroup(vm)
+    Group("Mode") { RunModeRows(vm) }
+    PermissionsGroup(vm)
+}
+
+/** The access level, and the rows that raise it (Shizuku, root). */
+@Composable
+fun AccessLevelGroup(vm: MainViewModel) {
     val context = LocalContext.current
     val a = vm.access
     val scope = rememberCoroutineScope()
-    fun refresh() = Access.refresh(context)
-    fun open(intent: Intent, fallback: Intent? = null) {
-        val ok = runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        if (!ok && fallback != null) runCatching { context.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
-    val appInfo = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri(context))
-
-    // Runtime permissions: Android's own prompt. Once it has been refused for good, the prompt no
-    // longer shows, so the row opens App info instead.
-    fun refusedForGood(p: String) = (context as? Activity)?.shouldShowRequestPermissionRationale(p) == false
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        refresh()
-        if (result.values.any { !it } && result.keys.all(::refusedForGood)) open(appInfo)
-    }
-    val askHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh() }
-
     Group("Access level") {
         LevelRow(a.level)
         // Root already covers everything Shizuku would.
@@ -81,17 +78,73 @@ fun SetupSection(vm: MainViewModel) {
             scope.launch { Access.probeRoot(context) }
         }
     }
+}
 
-    Group("Home") {
-        SetupRow(
-            Res.drawable.ic_home_app_logo, "Default home app", a.isHome,
-            "The home button opens Deck.",
-        ) {
+/**
+ * Asks Android to make Deck the home app (Kiosk), or opens Android's home app settings when it
+ * can't ask, or to pick another home app (App mode while Deck is still the home app).
+ */
+@Composable
+fun rememberHomeRole(vm: MainViewModel): (RunMode) -> Unit {
+    val context = LocalContext.current
+    val askHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { Access.refresh(context) }
+    return remember(vm) {
+        { mode ->
             val roles = context.getSystemService(RoleManager::class.java)
-            if (roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) {
-                askHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
-            } else open(AppRepository.HOME_SETTINGS)
+            val held = roles.isRoleHeld(RoleManager.ROLE_HOME)
+            when {
+                mode == RunMode.KIOSK && !held && roles.isRoleAvailable(RoleManager.ROLE_HOME) ->
+                    runCatching { askHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME)) }
+                mode == RunMode.KIOSK && !held || mode == RunMode.APP && held ->
+                    runCatching { context.startActivity(AppRepository.HOME_SETTINGS.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
         }
+    }
+}
+
+/** App or Kiosk, and in Kiosk whether Deck is the home app yet. */
+@Composable
+fun ColumnScope.RunModeRows(vm: MainViewModel) {
+    val s = vm.settings
+    val homeRole = rememberHomeRole(vm)
+    ChoiceRow(
+        "Run as",
+        listOf(RunMode.APP to "App", RunMode.KIOSK to "Kiosk"),
+        s.runMode,
+        description = when (s.runMode) {
+            RunMode.APP -> "Deck opens like any other app."
+            RunMode.KIOSK -> "Deck replaces your home screen, so the home button and restarts open it."
+        },
+    ) {
+        vm.updateSettings(vm.settings.copy(runMode = it))
+        homeRole(it)
+    }
+    if (s.runMode == RunMode.KIOSK) SetupRow(
+        Res.drawable.ic_home_app_logo, "Default home app", vm.access.isHome,
+        "The home button opens Deck.",
+    ) { homeRole(RunMode.KIOSK) }
+}
+
+/** Android permissions: all of them, or just [only]. */
+@Composable
+fun PermissionsGroup(vm: MainViewModel, only: Set<Grant>? = null) {
+    val context = LocalContext.current
+    val a = vm.access
+    val scope = rememberCoroutineScope()
+    fun refresh() = Access.refresh(context)
+    fun open(intent: Intent, fallback: Intent? = null) {
+        val ok = runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        if (!ok && fallback != null) runCatching { context.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    val appInfo = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri(context))
+    fun shows(g: Grant) = only == null || g in only
+
+    // Runtime permissions: Android's own prompt. Once it has been refused for good, the prompt no
+    // longer shows, so the row opens App info instead.
+    fun refusedForGood(p: String) = (context as? Activity)?.shouldShowRequestPermissionRationale(p) == false
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        refresh()
+        if (result.values.any { !it } && result.keys.all(::refusedForGood)) open(appInfo)
     }
 
     Group("Permissions") {
@@ -99,7 +152,7 @@ fun SetupSection(vm: MainViewModel) {
         if (a.shell && a.missingGrants) SetupRow(null, "All permissions", false, missing = "Allow") {
             scope.launch { Shell.grantMissing(context) }
         }
-        SetupRow(
+        if (shows(Grant.NOTIFICATIONS)) SetupRow(
             Res.drawable.ic_g_notifications, "Notification access", a.notifications,
             "Notifications panel, song details in Media widgets, and Do not disturb.",
         ) {
@@ -109,37 +162,38 @@ fun SetupSection(vm: MainViewModel) {
                 fallback = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
             )
         }
-        SetupRow(
+        if (shows(Grant.ACCESSIBILITY)) SetupRow(
             Res.drawable.ic_g_lock, "Accessibility", a.accessibility,
             "Lock the screen, power menu and recent apps. Never reads the screen.",
         ) { open(accessibilitySettings(context)) }
         // Android 13+ blocks the two above for apps installed from a file, until this is allowed.
-        if (a.sideloaded && (!a.notifications || !a.accessibility)) SetupRow(
+        val blocked = (shows(Grant.NOTIFICATIONS) && !a.notifications) || (shows(Grant.ACCESSIBILITY) && !a.accessibility)
+        if (a.sideloaded && blocked) SetupRow(
             Res.drawable.ic_info, "Allow restricted settings", null,
             "If Android says a setting is restricted, open App info, then ⋮, and allow restricted settings.",
         ) { open(appInfo) }
-        SetupRow(
+        if (shows(Grant.WRITE_SETTINGS)) SetupRow(
             Res.drawable.ic_brightness_6, "Modify system settings", a.writeSettings,
             "Change the brightness.",
         ) { open(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, packageUri(context))) }
-        SetupRow(
+        if (shows(Grant.USAGE)) SetupRow(
             Res.drawable.ic_sort, "Usage access", a.usage,
             "Sort apps by most used.",
         ) { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, packageUri(context)), fallback = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-        SetupRow(
+        if (shows(Grant.PHOTOS)) SetupRow(
             Res.drawable.ic_g_image, "Photos", a.photos,
             "Show screenshots in Gallery.",
         ) { ask.launch(arrayOf(Manifest.permission.READ_MEDIA_IMAGES)) }
-        if (a.photos) SetupRow(
+        if (shows(Grant.MANAGE_MEDIA) && a.photos) SetupRow(
             Res.drawable.ic_delete, "Media management", a.manageMedia,
             "Easily delete photos in Gallery.",
         ) { open(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, packageUri(context))) }
-        SetupRow(
+        if (shows(Grant.BLUETOOTH)) SetupRow(
             Res.drawable.ic_bluetooth, "Bluetooth", a.bluetooth,
             "Show connected Bluetooth devices.",
         ) { ask.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) }
         // A shell reads the Wi-Fi name without location access.
-        if (!a.shell) SetupRow(
+        if (shows(Grant.LOCATION) && !a.shell) SetupRow(
             Res.drawable.ic_wifi, "Location", a.location,
             "Show the Wi-Fi network's name. Android only shares it with apps that have location access.",
         ) { ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
@@ -182,7 +236,7 @@ private const val SHIZUKU_URL = "https://shizuku.rikka.app/"
  * Android settings (links); Root has none, since a tap asks su in Deck.
  */
 @Composable
-private fun SetupRow(
+internal fun SetupRow(
     icon: DrawableResource?,
     title: String,
     on: Boolean?,

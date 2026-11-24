@@ -39,6 +39,8 @@
     <queries>
         <!-- Setup: whether Shizuku is installed. -->
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- Onboarding: whether Deck Keyboard is installed. -->
+        <package android:name="dev.ryly.deck.keyboard" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

@@ -4,6 +4,16 @@ Reference screenshots of every major page across the **Deck** (Android launcher/
 
 ## Deck App (`app/`)
 
+- **Onboarding** (first start, or Settings → About → Run setup again)
+  - [Welcome](deck/onboarding/welcome.png)
+  - [Size](deck/onboarding/size.png)
+  - [What's Deck for?](deck/onboarding/uses.png)
+  - [How should Deck open?](deck/onboarding/mode.png)
+  - [Access](deck/onboarding/access.png)
+  - [Deck grid](deck/onboarding/grid.png)
+  - [Connect](deck/onboarding/connect.png)
+  - [All set](deck/onboarding/done.png)
+  - [Starter layout](deck/onboarding/starter-layout.png)
 - **Home**
   - [Home screen](deck/home/home.png)
   - [Notifications panel](deck/home/notifications.png)

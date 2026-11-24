@@ -119,6 +119,14 @@ fun GalleryScreen(vm: MainViewModel) {
         }
     }
     LaunchedEffect(album) { viewing = null; selected = null }
+    // The first time Gallery has images to show, it asks which albums to show them from.
+    val access = vm.photos.hasAccess()
+    LaunchedEffect(access, vm.photoList.isEmpty()) {
+        if (access && vm.photoList.isNotEmpty() && !vm.settings.galleryAsked) {
+            vm.updateSettings(vm.settings.copy(galleryAsked = true))
+            vm.panel = dev.ryly.deck.Panel.GalleryAlbums
+        }
+    }
     LaunchedEffect(vm.photosDeleted) { selected = null }
     LaunchedEffect(photos.isEmpty()) { if (photos.isEmpty()) viewing = null }
     fun confirmDelete(ids: Collection<Long>) {
@@ -207,7 +215,7 @@ fun GalleryScreen(vm: MainViewModel) {
                 }
 
                 when {
-                    !vm.photos.hasAccess() -> AccessPrompt(vm)
+                    !access -> AccessPrompt(vm)
                     photos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Ico(Res.drawable.ic_g_image, Modifier.alpha(0.3f), size = 56.dp)
                     }

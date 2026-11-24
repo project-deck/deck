@@ -29,6 +29,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -185,7 +186,8 @@ fun DeckScreen(vm: MainViewModel) {
     }
     LaunchedEffect(dropFrom) { if (dropFrom != null) { delay(1000); dropFrom = null } }
 
-    BackHandler {
+    // Without Home, Deck mode is the first screen, so Back from it goes to the activity.
+    BackHandler(enabled = vm.editingWidget != null || vm.pending != null || vm.editing || vm.settings.useHome) {
         when {
             vm.editingWidget != null -> vm.editingWidget = null
             vm.pending != null -> vm.cancelPending()
@@ -252,8 +254,12 @@ fun DeckScreen(vm: MainViewModel) {
                 }
             },
     ) {
+        // A camera hole on a phone's short edge: keep the grid clear of it, the same on both sides so it stays centered.
+        val cutout = androidx.compose.foundation.layout.WindowInsets.displayCutout
+        val cut = maxOf(cutout.getLeft(d, androidx.compose.ui.unit.LayoutDirection.Ltr), cutout.getRight(d, androidx.compose.ui.unit.LayoutDirection.Ltr)).toFloat()
         fun gridFor(pad: Dp) = with(d) {
-            DeckGrid.compute(d, maxWidth.toPx(), maxHeight.toPx(), layout.cols, layout.rows, pad, Offset(shift.x.toFloat(), shift.y.toFloat()))
+            DeckGrid.compute(d, maxWidth.toPx() - 2 * cut, maxHeight.toPx(), layout.cols, layout.rows, pad, Offset(shift.x.toFloat(), shift.y.toFloat()))
+                .let { if (cut > 0f) it.copy(origin = it.origin + Offset(cut, 0f)) else it }
         }
         val gridNormal = gridFor(BOTTOM_PAD)
         val gridEdit = gridFor(BOTTOM_PAD_EDIT)

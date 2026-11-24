@@ -10,12 +10,13 @@ import kotlin.math.roundToInt
 
 /** [uiScale] (Settings → Appearance) shrinks the deck's dp screen, so editors must know it. */
 fun deckInfo(context: Context, uiScale: Float, clock: ClockFormat, roundedText: Boolean, desktops: List<PairedDesktop> = emptyList()): DeckInfo {
-    val m = context.resources.displayMetrics
+    // The same dp screen Deck draws (see ui/Scale.kt), so the editor's grid matches the deck's.
+    val (w, h) = dev.ryly.deck.ui.UiScale.screenDp(context, uiScale)
     return DeckInfo(
         systemSeed = runCatching { dynamicDarkColorScheme(context).primary.toArgb() }.getOrDefault(0xFF6750A4.toInt()),
         // Landscape size in dp (the deck is always landscape).
-        screenW = (maxOf(m.widthPixels, m.heightPixels) / (m.density * uiScale)).roundToInt(),
-        screenH = (minOf(m.widthPixels, m.heightPixels) / (m.density * uiScale)).roundToInt(),
+        screenW = w.roundToInt(),
+        screenH = h.roundToInt(),
         clock24 = when (clock) {
             ClockFormat.AUTO -> android.text.format.DateFormat.is24HourFormat(context)
             ClockFormat.H12 -> false

@@ -21,6 +21,9 @@ class DeckStore(context: Context) {
     private val prefs = context.getSharedPreferences("deck", Context.MODE_PRIVATE)
 
     /** False for layouts saved before pages had their own settings (or no saved layout). */
+    /** A layout was ever saved (false on a fresh install, which shows [DeckLayout.DEFAULT]). */
+    fun hasLayout(): Boolean = prefs.contains("layout")
+
     fun hasPageInfo(): Boolean = runCatching { JSONObject(prefs.getString("layout", null)!!).has("pageInfo") }.getOrDefault(false)
 
     fun loadLayout(): DeckLayout = runCatching {

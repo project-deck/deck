@@ -619,6 +619,24 @@ data class DeckLayout(
                 Widget(8, WidgetType.POWER, 0, 5, 2, 1, 1, color = "error", shape = 1),
             ),
         )
+
+        /**
+         * A fresh install's layout on a [cols] × [rows] grid: [DEFAULT] spread onto it, plus a
+         * centered [hint] Text widget in the free cell nearest the bottom right. A grid with no
+         * free cell on the first page gives up the Battery widget for it. Without [home] (Deck
+         * used without its Home screen), the Home widget is left out.
+         */
+        fun starter(cols: Int, rows: Int, hint: String, home: Boolean = true): DeckLayout {
+            val base = if (home) DEFAULT else DEFAULT.copy(widgets = DEFAULT.widgets.filter { it.type != WidgetType.LAUNCHER })
+            val l = base.withGrid(cols, rows)
+            val probe = Widget(9, WidgetType.TEXT, 0, 0, 0, 1, 1, label = hint, color = "neutral", opts = mapOf("align" to "center"))
+            val free = (rows - 1 downTo 0).firstNotNullOfOrNull { y ->
+                (cols - 1 downTo 0).firstOrNull { x -> l.fits(probe.copy(x = x, y = y)) }?.let { it to y }
+            }
+            if (free != null) return l.copy(widgets = l.widgets + probe.copy(x = free.first, y = free.second))
+            val battery = l.widgets.firstOrNull { it.type == WidgetType.BATTERY && it.page == 0 } ?: return l
+            return l.copy(widgets = l.widgets.map { if (it.id == battery.id) probe.copy(x = it.x, y = it.y) else it })
+        }
     }
 }
 

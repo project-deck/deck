@@ -62,8 +62,11 @@ class MainActivity : ComponentActivity() {
         overrideAnimatorDurationScale()
         ValueAnimator.registerDurationScaleChangeListener(durationScaleListener)
 
-        // A home screen never finishes on back; Compose BackHandlers take priority over this.
-        onBackPressedDispatcher.addCallback(this) {}
+        // Back from the first screen: in App mode Deck goes to the background like any app; a
+        // home screen (Kiosk) stays. Compose BackHandlers take priority over this.
+        onBackPressedDispatcher.addCallback(this) {
+            if (vm.settings.runMode == dev.ryly.deck.data.RunMode.APP) moveTaskToBack(true)
+        }
 
         // Pin Compose's MotionDurationScale to 1x so the system animator duration scale doesn't
         // speed up or disable in-app motion.
@@ -238,7 +241,7 @@ class MainActivity : ComponentActivity() {
             delay(1000)
             val s = vm.settings
             val deck = vm.screen == Screen.DECK
-            if (deck && (vm.editing || vm.panel != null || vm.settingsOpen)) {
+            if (vm.onboarding || deck && (vm.editing || vm.panel != null || vm.settingsOpen)) {
                 blankSince = 0L
                 continue
             }
@@ -379,7 +382,7 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // The bare deck ignores the gamepad except B (back) and Home; the buttons are reserved
         // for shortcuts. Menus opened over it (settings, panels) still take the gamepad.
-        if (vm.screen == Screen.DECK && vm.panel == null && !vm.settingsOpen && isPadKey(event.keyCode)) return true
+        if (vm.screen == Screen.DECK && vm.panel == null && !vm.settingsOpen && !vm.onboarding && isPadKey(event.keyCode)) return true
         lastInput = SystemClock.uptimeMillis()
         if (event.action == KeyEvent.ACTION_DOWN && vm.idle != Idle.AWAKE) {
             wake(); swallowKey = event.keyCode; return true
@@ -440,7 +443,7 @@ class MainActivity : ComponentActivity() {
             // The deck is touch-only; Start does nothing there.
             KeyEvent.KEYCODE_BUTTON_START -> return true
             KeyEvent.KEYCODE_BUTTON_SELECT -> {
-                if (down) { if (vm.screen == Screen.DECK) vm.goHome() else vm.openDeck() }
+                if (down && !vm.onboarding) { if (vm.screen == Screen.DECK) vm.goHome() else vm.openDeck() }
                 return true
             }
         }
@@ -449,7 +452,7 @@ class MainActivity : ComponentActivity() {
 
     /** Deck pages sit to the right of the launcher: R1 moves right, L1 moves left. */
     private fun shoulder(dir: Int) {
-        if (vm.panel != null || vm.switcherOpen || vm.notificationsOpen) return
+        if (vm.onboarding || vm.panel != null || vm.switcherOpen || vm.notificationsOpen) return
         if (vm.galleryOpen && !vm.settingsOpen) return
         if (vm.hiddenAppsOpen) { vm.allAppsTab = if (dir > 0) 1 else 0; return }
         if (vm.settingsOpen) {

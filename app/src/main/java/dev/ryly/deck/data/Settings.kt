@@ -13,19 +13,35 @@ enum class PageDotsMode { SHOW, SWIPING, HIDE }
 /** How long a press in Deck mode must be held to enter edit mode; LOCKED never enters it. */
 enum class HoldToEdit(val ms: Long) { SHORT(400), LONG(1500), LOCKED(0) }
 enum class StartScreen { HOME, DECK }
+/** APP: Deck is a normal app, and Back from its first screen leaves it. KIOSK: Deck is the home app. */
+enum class RunMode { APP, KIOSK }
 enum class SwipeUp { NONE, DECK, SWITCHER }
 enum class SwipeDown { NONE, NOTIFICATIONS, QUICK_SETTINGS }
 
 /** Quick bar buttons that can be hidden. Settings and Power always show. */
 enum class QuickButton { DECK, SWITCHER, GALLERY, FILES, WIFI, BLUETOOTH, BRIGHTNESS, VOLUME }
 
-val UI_SCALES = listOf(0.8f, 0.9f, 1f, 1.1f, 1.25f)
+/** UI scale range and step (Settings → Appearance). 100% is the RP5's look; see [dev.ryly.deck.ui.ScaledDensity]. */
+const val UI_SCALE_MIN = 0.5f
+const val UI_SCALE_MAX = 2f
+const val UI_SCALE_STEP = 0.05f
+
+/**
+ * Before scale version 2, 100% was a box 1.25 times as big (726 dp short side), so a stored
+ * scale is multiplied by this once to look the same.
+ */
+private const val SCALE_V1_TO_V2 = 0.8f
 
 data class Settings(
     // Appearance
     val uiScale: Float = 1f,
     val roundedText: Boolean = false,
+    /** False until onboarding finishes (or for installs from before it, true). */
+    val onboarded: Boolean = false,
+    val runMode: RunMode = RunMode.APP,
     // Home
+    /** Home (the launcher screen) is used at all. Off: Deck opens straight to Deck mode, with no way to Home. */
+    val useHome: Boolean = true,
     val home: Look = Look(),
     val recentCount: Int = 12,
     val recentNames: RecentNames = RecentNames.FOCUSED,
@@ -48,6 +64,8 @@ data class Settings(
     val switcherCachedRam: Boolean = false,
     /** Albums (MediaStore relative paths) Gallery shows; null = the default, see [PhotoRepository.isDefaultAlbum]. */
     val galleryAlbums: Set<String>? = null,
+    /** Gallery has asked which albums to show, the first time it opened. */
+    val galleryAsked: Boolean = false,
     /** Launcher screen timeout in minutes (0 = follow Android's system timeout). */
     val homeOffAfterMin: Int = 5,
     val homeScreenOffMethod: ScreenOffMethod = ScreenOffMethod.BLANK,
@@ -110,6 +128,9 @@ class SettingsStore(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /** Nothing was ever saved: a fresh install. */
+    fun isFresh(): Boolean = !prefs.contains("v1")
+
     fun load(): Settings {
         val o = runCatching { JSONObject(prefs.getString("v1", null) ?: "{}") }.getOrDefault(JSONObject())
         val d = Settings()
@@ -128,8 +149,16 @@ class SettingsStore(context: Context) {
             )
         }
 
+        // An install from before onboarding has settings saved already.
+        val existing = o.length() > 0
+        val scale = o.optDouble("uiScale", d.uiScale.toDouble()).toFloat() *
+            (if (o.has("uiScale") && o.optInt("scaleVersion", 1) < 2) SCALE_V1_TO_V2 else 1f)
         return Settings(
-            uiScale = o.optDouble("uiScale", d.uiScale.toDouble()).toFloat().coerceIn(0.5f, 2f),
+            uiScale = scale.coerceIn(UI_SCALE_MIN, UI_SCALE_MAX),
+            onboarded = o.optBoolean("onboarded", existing),
+            // Installs from before run modes were home apps.
+            runMode = e("runMode", if (existing) RunMode.KIOSK else d.runMode, RunMode.entries.toTypedArray()),
+            useHome = o.optBoolean("useHome", d.useHome),
             roundedText = o.optBoolean("roundedText", d.roundedText),
             home = o.optJSONObject("home")?.let { lookFromJson(it) } ?: legacy("launcherTheme"),
             recentCount = o.optInt("recentCount", d.recentCount),
@@ -150,6 +179,7 @@ class SettingsStore(context: Context) {
             switcherCachedRam = o.optBoolean("switcherCachedRam", d.switcherCachedRam),
             galleryAlbums = o.optJSONArray("galleryAlbums")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
                 ?: d.galleryAlbums,
+            galleryAsked = o.optBoolean("galleryAsked", existing),
             homeOffAfterMin = o.optInt("homeOffAfterMin", d.homeOffAfterMin),
             homeScreenOffMethod = e("homeScreenOffMethod", d.homeScreenOffMethod, ScreenOffMethod.entries.toTypedArray()),
             homeSleepAfterMin = o.optInt("homeSleepAfterMin", d.homeSleepAfterMin),
@@ -196,7 +226,8 @@ class SettingsStore(context: Context) {
 
     fun save(s: Settings) {
         val o = JSONObject()
-            .put("uiScale", s.uiScale.toDouble()).put("roundedText", s.roundedText)
+            .put("uiScale", s.uiScale.toDouble()).put("scaleVersion", 2).put("roundedText", s.roundedText)
+            .put("onboarded", s.onboarded).put("runMode", s.runMode.name).put("useHome", s.useHome)
             .put("home", s.home.toJson())
             .put("recentCount", s.recentCount).put("recentNames", s.recentNames.name).put("startScreen", s.startScreen.name).put("colorfulButtons", s.colorfulButtons)
             .put("hiddenQuickButtons", org.json.JSONArray(s.hiddenQuickButtons.map { it.name }))
@@ -205,6 +236,7 @@ class SettingsStore(context: Context) {
             .put("sort", s.sort.name).put("filter", s.filter.name)
             .put("closeAllBackground", s.closeAllBackground).put("switcherSystemRam", s.switcherSystemRam).put("switcherCachedRam", s.switcherCachedRam)
             .apply { s.galleryAlbums?.let { put("galleryAlbums", org.json.JSONArray(it.sorted())) } }
+            .put("galleryAsked", s.galleryAsked)
             .put("homeOffAfterMin", s.homeOffAfterMin)
             .put("homeScreenOffMethod", s.homeScreenOffMethod.name)
             .put("homeSleepAfterMin", s.homeSleepAfterMin)
