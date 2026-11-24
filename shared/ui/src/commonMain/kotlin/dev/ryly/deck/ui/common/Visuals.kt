@@ -121,6 +121,20 @@ private const val FOCUS_BOOST_DEG_PER_SEC = 280f
 /** Decay time constant (seconds) for the initial speed boost and bright shine crest. */
 private const val FOCUS_SHINE_TAU_SEC = 0.42f
 internal val FOCUS_STOPS = floatArrayOf(0f, 0.14f, 0.32f, 0.56f, 0.80f, 0.90f, 1f)
+/** After this long on one item, the rotation eases to a stop, so a still screen stops redrawing. */
+private const val FOCUS_REST_AFTER_SEC = 60f
+/** The slowdown covers at least this many degrees, so it's gentle (about 3 to 7 s). */
+private const val FOCUS_SETTLE_MIN_DEG = 60f
+
+/**
+ * Where the rotation comes to rest: the gradient's start on a corner. The sweep is drawn in a
+ * unit circle scaled to the ring's bounds, so 45° plus a multiple of 90° points at a corner, and
+ * the colors then sit around the corners.
+ */
+private fun focusRestAngle(from: Float): Float {
+    val min = from + FOCUS_SETTLE_MIN_DEG
+    return 45f + 90f * kotlin.math.ceil((min - 45f) / 90f)
+}
 
 private class FocusRingAnim {
     var angle by mutableFloatStateOf(FOCUS_START_ANGLE)
@@ -143,15 +157,38 @@ private fun rememberFocusRingAnim(focused: Boolean): Pair<State<Float>, FocusRin
             anim.shine = 1f
         }
     }
-    LaunchedEffect(active) {
+    // Restarts on every focus change, so the rotation (and its time to rest) starts over.
+    LaunchedEffect(focused, active) {
         if (!active) return@LaunchedEffect
         var prev = 0L
-        while (true) {
+        var elapsed = 0f
+        // The slowdown: from angle [settleFrom], [settleBy] degrees over [settleSec], easing out.
+        var settleFrom = 0f
+        var settleBy = 0f
+        var settleSec = 0f
+        var settleT = -1f
+        var rested = false
+        while (!rested) {
             withFrameNanos { now ->
                 if (prev != 0L) {
                     val dt = ((now - prev) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val boost = anim.shine * FOCUS_BOOST_DEG_PER_SEC
-                    anim.angle = (anim.angle + (FOCUS_BASE_DEG_PER_SEC + boost) * dt) % 360f
+                    elapsed += dt
+                    val speed = FOCUS_BASE_DEG_PER_SEC + anim.shine * FOCUS_BOOST_DEG_PER_SEC
+                    if (focused && elapsed >= FOCUS_REST_AFTER_SEC) {
+                        if (settleT < 0f) {
+                            settleFrom = anim.angle
+                            settleBy = focusRestAngle(settleFrom) - settleFrom
+                            // A cubic ease-out starts at 3 × distance / duration: match the current speed.
+                            settleSec = 3f * settleBy / speed
+                            settleT = 0f
+                        }
+                        settleT = (settleT + dt).coerceAtMost(settleSec)
+                        val f = 1f - settleT / settleSec
+                        anim.angle = (settleFrom + settleBy * (1f - f * f * f)) % 360f
+                        rested = settleT >= settleSec
+                    } else {
+                        anim.angle = (anim.angle + speed * dt) % 360f
+                    }
                     if (anim.shine > 0.001f) {
                         anim.shine *= exp(-dt / FOCUS_SHINE_TAU_SEC)
                         if (anim.shine < 0.001f) anim.shine = 0f
