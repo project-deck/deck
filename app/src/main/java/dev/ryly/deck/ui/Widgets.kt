@@ -111,6 +111,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             val now by produceState(System.currentTimeMillis(), time) { value = System.currentTimeMillis() }
             WidgetLive(time = time, ampm = ampm, date = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now)))
         }
+        WidgetType.LAUNCHER -> WidgetLive(disabled = !vm.settings.useHome)
         WidgetType.APP -> WidgetLive(label = app(w)?.label)
         WidgetType.PC_VOLUME, WidgetType.PC_MIC, WidgetType.PC_MUTE, WidgetType.PC_MIC_MUTE, WidgetType.PC_COMMAND, WidgetType.PC_KEYS,
         WidgetType.PC_MEDIA, WidgetType.PC_PLAY_PAUSE, WidgetType.PC_NEXT, WidgetType.PC_PREV, WidgetType.PC_SCRUBBER -> {
@@ -163,6 +164,10 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
     }
 
     override fun act(w: Widget, a: WidgetAction) {
+        if (w.type == WidgetType.LAUNCHER && !vm.settings.useHome && a == WidgetAction.Press) {
+            vm.notifyHomeDisabled()
+            return
+        }
         sound(w, a)
         if (vm.settings.haptics && !vm.editing && (a == WidgetAction.Press || a == WidgetAction.Toggle || a == WidgetAction.IconTap || a is WidgetAction.Media)) {
             vm.haptic()
@@ -228,7 +233,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             WidgetType.SCREEN_OFF ->
                 if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK && Access.now.canLock) scope.launch { if (!SystemActions.lock()) vm.idle = Idle.OFF }
                 else vm.idle = Idle.OFF
-            WidgetType.LAUNCHER -> vm.goHome()
+            WidgetType.LAUNCHER -> if (vm.settings.useHome) vm.goHome() else vm.notifyHomeDisabled()
             WidgetType.POWER -> scope.launch {
                 when (w.opt("action")) {
                     "sleep" -> if (!SystemActions.lock()) vm.idle = Idle.OFF

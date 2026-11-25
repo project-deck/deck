@@ -90,7 +90,13 @@ import kotlinx.coroutines.launch
 
 /** Top-left of Home: bell (or DND) with the notification count. Opens the notifications panel. */
 @Composable
-fun NotificationsButton(vm: MainViewModel, still: Boolean = false, onDown: (() -> Unit)? = null) {
+fun NotificationsButton(
+    vm: MainViewModel,
+    still: Boolean = false,
+    onDown: (() -> Unit)? = null,
+    onFocusChange: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val live by NotificationService.items.collectAsState()
     val liveDnd by vm.device.dnd.collectAsState()
     // Still: as on a device with no notifications (the wizard's preview of Home).
@@ -105,8 +111,9 @@ fun NotificationsButton(vm: MainViewModel, still: Boolean = false, onDown: (() -
     val count = items.size
     val fg = if (count > 0 || dnd) c.onSurface else c.onSurfaceVariant
     Row(
-        Modifier
+        modifier
             .height(40.dp)
+            .onFocusChanged { onFocusChange?.invoke(it.isFocused) }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
             .clip(CircleShape)

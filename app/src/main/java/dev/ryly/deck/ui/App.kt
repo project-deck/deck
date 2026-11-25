@@ -77,9 +77,9 @@ fun App(vm: MainViewModel) = ScaledDensity(vm.settings.uiScale) {
 /** Home <-> Deck: critically damped, so the long slide reads as one smooth move. */
 private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.0005f)
 /** Launcher exit when opening an app: scale down, fade out and blur in parallel with the incoming window. */
-private const val LAUNCH_EXIT_MS = 240
-private const val LAUNCH_EXIT_SCALE = 0.90f
-private val LAUNCH_BLUR = 18.dp
+private const val LAUNCH_EXIT_MS = 300
+private const val LAUNCH_EXIT_SCALE = 0.9f
+private val LAUNCH_BLUR = 40.dp
 private val LAUNCH_EASING = CubicBezierEasing(0.10f, 0.70f, 0.15f, 1.0f)
 
 /** Which gesture a Home swipe turned into. SYSTEM_RECENTS: swipe up opens Android's recents, when Deck can't show its own App switcher. */

@@ -460,7 +460,7 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    /** Deck pages sit to the right of the launcher: R1 moves right, L1 moves left. */
+    /** L1 and R1 switch tabs in All apps, Hidden apps and Settings, and pages in Deck mode. */
     private fun shoulder(dir: Int) {
         if (vm.onboarding || vm.panel != null || vm.switcherOpen || vm.notificationsOpen) return
         if (vm.galleryOpen && !vm.settingsOpen) return
@@ -471,14 +471,11 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (vm.allApps) { vm.allAppsTab = if (dir > 0) 1 else 0; return }
-        when (vm.screen) {
-            Screen.LAUNCHER -> if (dir > 0) vm.openDeck()
-            Screen.DECK -> {
-                val next = vm.deckPage + dir
-                when {
-                    next < 0 -> vm.goHome()
-                    next < vm.layout.pages -> vm.deckPage = next
-                }
+        if (vm.screen == Screen.DECK) {
+            val next = vm.deckPage + dir
+            when {
+                next < 0 -> vm.goHome()
+                next < vm.layout.pages -> vm.deckPage = next
             }
         }
     }

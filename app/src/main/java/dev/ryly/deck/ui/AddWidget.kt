@@ -25,11 +25,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
@@ -193,11 +191,14 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     // A source picked in the rail stays the current one until the list is dragged. Near the end,
     // the list can't scroll its top up to the top, and the rail would show the last source instead.
     var picked by remember { mutableStateOf<String?>(null) }
+    // The group picked with it, if one was.
+    var pickedGroup by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(scroll) {
-        scroll.interactionSource.interactions.collect { if (it is DragInteraction.Start) picked = null }
+        scroll.interactionSource.interactions.collect { if (it is DragInteraction.Start) { picked = null; pickedGroup = null } }
     }
     fun jump(key: String) {
         picked = key.substringBefore(SEP)
+        pickedGroup = key.takeIf { SEP in it }
         yOf(key)?.let { y -> scope.launch { scroll.animateScrollTo(y.toInt()) } }
     }
     val railKeys = (if (removed.isNotEmpty()) listOf(REMOVED) else emptyList()) + shown.map { it.first.key }
@@ -213,16 +214,30 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         }
     }
 
+    // The group being read in that source, the same way.
+    val groupKeys by rememberUpdatedState(shown.associate { (s, groups) -> s.key to groups.map { "${s.key}$SEP${it.name}" } })
+    val currentGroup by remember {
+        derivedStateOf {
+            val src = current ?: return@derivedStateOf null
+            val gs = groupKeys[src].orEmpty()
+            pickedGroup?.takeIf { picked == src && it in gs }?.let { return@derivedStateOf it }
+            val top = scroll.value + threshold
+            if (scroll.value >= scroll.maxValue && scroll.maxValue > 0) gs.lastOrNull()
+            else gs.lastOrNull { (yOf(it) ?: Float.MAX_VALUE) <= top } ?: gs.firstOrNull()
+        }
+    }
+
     // The rail keeps the source being read, and its groups, in view.
     val railShown = remember { BringIntoViewRequester() }
     LaunchedEffect(current, p.allRemoved) { railShown.bringIntoView() }
 
     // A sheet; its close button floats at the top right, over the cards.
     val edge = LocalEdge.current
+    val railState = rememberRailState(edge.v(28.dp))
     Row(Modifier.fillMaxSize()) {
         // Rail: search, then a link to each source; the one being read lists its groups.
         Column(
-            Modifier.width(240.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = edge.v(28.dp)),
+            Modifier.width(240.dp).fillMaxHeight().rail(railState).padding(vertical = edge.v(28.dp)),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SearchField(query, { query = it; picked = null }, Modifier.fillMaxWidth().padding(bottom = 12.dp))
@@ -235,15 +250,18 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
             }
             shown.forEach { (s, groups) ->
                 val here = current == s.key && !p.allRemoved
-                Column(
-                    if (here) Modifier.bringIntoViewRequester(railShown) else Modifier,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                // The source being read opens to list its groups, as a settings tab does.
+                RailEntry(
+                    railState, s.icon, s.title, here,
+                    open = here,
+                    links = groups.map { it.name },
+                    current = currentGroup?.substringAfter(SEP),
+                    modifier = if (here) Modifier.bringIntoViewRequester(railShown) else Modifier,
+                    selectOnFocus = false,
+                    onLink = { jump("${s.key}$SEP$it") },
                 ) {
-                    NavItem(s.icon, s.title, here, Modifier, selectOnFocus = false) {
-                        if (p.allRemoved) vm.panel = p.copy(allRemoved = false)
-                        jump(s.key)
-                    }
-                    if (here && groups.size > 1) groups.forEach { g -> RailLink(g.name) { jump("${s.key}$SEP${g.name}") } }
+                    if (p.allRemoved) vm.panel = p.copy(allRemoved = false)
+                    jump(s.key)
                 }
             }
         }
@@ -306,18 +324,6 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         }
     }
 }
-
-@Composable
-private fun RailLink(text: String, onClick: () -> Unit) = Text(
-    text,
-    style = MaterialTheme.typography.labelLarge,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-    // Lines up with the source names above (NavItem: 20 + 24 icon + 16).
-    modifier = Modifier.fillMaxWidth().height(36.dp).clip(CircleShape).clickable(onClick = onClick)
-        .padding(start = 60.dp, end = 16.dp).wrapContentHeight(Alignment.CenterVertically),
-)
 
 @Composable
 private fun SourceHeader(icon: DrawableResource, title: String, modifier: Modifier) = Row(

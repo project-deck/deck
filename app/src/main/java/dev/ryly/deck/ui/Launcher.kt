@@ -11,7 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -20,6 +22,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -59,6 +62,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -104,6 +108,7 @@ import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.QuickButton
 import dev.ryly.deck.data.ClockFormat
 import dev.ryly.deck.sys.NetType
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -119,6 +124,14 @@ private const val SIDE = 0.083f
 
 private data class FocusedTile(val key: String, val label: String, val icon: IconRef?)
 
+private sealed interface HomeFocus {
+    data object Notifications : HomeFocus
+    data class Recent(val key: String) : HomeFocus
+    data class Dock(val key: String) : HomeFocus
+}
+
+private val WRAP_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherScreen(vm: MainViewModel) {
@@ -129,16 +142,23 @@ fun LauncherScreen(vm: MainViewModel) {
     var focusedKey by remember { mutableStateOf<String?>(null) }
     /** Last focused tile in Recents, so Down from the Notifications icon returns to it. */
     var lastRecentKey by remember { mutableStateOf<String?>(null) }
+    /** Last focused element on Home, so opening and closing an overlay (e.g. All apps via X/Y) keeps focus put. */
+    var lastHomeFocus by remember { mutableStateOf<HomeFocus?>(null) }
+    val notifFocus = remember { FocusRequester() }
     /** Per-tile center X in root coordinates, so outgoing/incoming titles each stay over their own tile. */
     val tileCenters = remember { mutableStateMapOf<String, Float>() }
     val tileFocuses = remember { HashMap<String, FocusRequester>() }
     var focusedButton by remember { mutableStateOf<Pair<String, String>?>(null) }
     val buttonCenters = remember { mutableStateMapOf<String, Float>() }
     var touchedKey by remember { mutableStateOf<String?>(null) }
+    var wrapping by remember { mutableStateOf(false) }
+    var wrapJob by remember { mutableStateOf<Job?>(null) }
+    var ignoreRepeatKey by remember { mutableStateOf<Key?>(null) }
     val inputModes = LocalInputModeManager.current
     val inputMode = inputModes.inputMode
     LaunchedEffect(inputMode, vm.allApps, vm.settingsOpen, vm.panel) {
         if (inputMode != InputMode.Touch || vm.allApps || vm.settingsOpen || vm.panel != null) touchedKey = null
+        if (inputMode == InputMode.Touch && vm.onPlainHome) lastHomeFocus = null
     }
 
     // The most recent app is focused by default: on start, on Home, on returning from an app, and
@@ -161,12 +181,54 @@ fun LauncherScreen(vm: MainViewModel) {
         val existing = tileFocuses[key]
         if (existing != null && listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex } &&
             runCatching { existing.requestFocus() }.getOrDefault(false)) return
-        scope.launch {
+        wrapJob?.cancel()
+        wrapJob = scope.launch {
             listState.scrollToItem(targetIndex)
             repeat(4) {
                 withFrameNanos { }
                 val r = tileFocuses[key]
                 if (r != null && runCatching { r.requestFocus() }.getOrDefault(false)) return@launch
+            }
+        }
+    }
+    fun wrapToRecent(targetIndex: Int, direction: Key) {
+        val total = recents.size + 1
+        if (targetIndex !in 0 until total) return
+        val key = if (targetIndex < recents.size) recents[targetIndex].key else "all"
+        ignoreRepeatKey = direction
+        val info = listState.layoutInfo
+        val itemPx = info.visibleItemsInfo.firstOrNull()?.size ?: 0
+        val viewport = info.viewportSize.width
+        val stride = itemPx + info.mainAxisItemSpacing
+        val contentExtent = if (itemPx > 0) total * itemPx + (total - 1) * info.mainAxisItemSpacing else 0
+        val maxScroll = (contentExtent + info.beforeContentPadding + info.afterContentPadding - viewport).coerceAtLeast(0)
+        val currentScroll = listState.firstVisibleItemIndex * stride + listState.firstVisibleItemScrollOffset
+        val delta = if (targetIndex == 0) -currentScroll.toFloat() else (maxScroll - currentScroll).toFloat()
+        if (itemPx > 0 && abs(delta) < 1f) {
+            tileFocuses[key]?.let { if (runCatching { it.requestFocus() }.getOrDefault(false)) return }
+        }
+        wrapJob?.cancel()
+        wrapJob = scope.launch {
+            wrapping = true
+            try {
+                if (itemPx > 0 && abs(delta) >= 1f) {
+                    val durationMs = (160 + (abs(delta) / viewport.coerceAtLeast(1)) * 45f).roundToInt().coerceIn(180, 260)
+                    listState.animateScrollBy(delta, tween(durationMs, easing = WRAP_EASING))
+                }
+                if (targetIndex == 0 && (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0)) {
+                    listState.scrollToItem(0)
+                } else if (targetIndex == total - 1 && listState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+                    listState.scrollToItem(targetIndex)
+                }
+                val direct = tileFocuses[key]
+                if (direct != null && runCatching { direct.requestFocus() }.getOrDefault(false)) return@launch
+                repeat(4) {
+                    withFrameNanos { }
+                    val r = tileFocuses[key]
+                    if (r != null && runCatching { r.requestFocus() }.getOrDefault(false)) return@launch
+                }
+            } finally {
+                wrapping = false
             }
         }
     }
@@ -186,9 +248,33 @@ fun LauncherScreen(vm: MainViewModel) {
         if (bestReq != null && runCatching { bestReq.requestFocus() }.getOrDefault(false)) return
         focusRecentAt(0)
     }
+    fun restoreHomeFocus(): Boolean {
+        if (focusButton()) return true
+        return when (val target = lastHomeFocus) {
+            HomeFocus.Notifications -> runCatching { notifFocus.requestFocus() }.getOrDefault(false)
+            is HomeFocus.Dock -> buttons[target.key]?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+            is HomeFocus.Recent -> {
+                val idx = if (target.key == "all") recents.size
+                else recents.indexOfFirst { it.key == target.key }.takeIf { it >= 0 } ?: 0
+                val key = if (idx < recents.size) recents[idx].key else "all"
+                val req = tileFocuses[key]
+                if (req != null && listState.layoutInfo.visibleItemsInfo.any { it.index == idx } &&
+                    runCatching { req.requestFocus() }.getOrDefault(false)) {
+                    true
+                } else {
+                    focusRecentAt(idx)
+                    true
+                }
+            }
+            null -> false
+        }
+    }
     LaunchedEffect(vm.resetTick, recents.firstOrNull()?.key) {
+        wrapJob?.cancel()
         touchedKey = null
-        lastRecentKey = recents.firstOrNull()?.key
+        val firstKey = recents.firstOrNull()?.key
+        lastRecentKey = firstKey
+        if (vm.homeButton == null) lastHomeFocus = firstKey?.let(HomeFocus::Recent)
         listState.scrollToItem(0)
         if (vm.homeButton == null && vm.onPlainHome && inputMode == InputMode.Keyboard && recents.isNotEmpty()) {
             withFrameNanos { }
@@ -197,7 +283,7 @@ fun LauncherScreen(vm: MainViewModel) {
         // Land after FocusLayer's own restore (80 ms) when an overlay just closed.
         delay(120)
         if (focusButton()) return@LaunchedEffect
-        if (recents.isEmpty()) return@LaunchedEffect
+        if (!vm.onPlainHome || recents.isEmpty()) return@LaunchedEffect
         // Android starts the window in touch mode, where tiles can't take focus. Leave it once,
         // on start, so the first recent app shows as focused.
         if (!vm.startFocused) { vm.startFocused = true; inputModes.requestInputMode(InputMode.Keyboard) }
@@ -211,10 +297,19 @@ fun LauncherScreen(vm: MainViewModel) {
     }
     // A d-pad press with nothing focused (MainActivity) lands on the first recent app.
     val layer = LocalFocusLayer.current
+    val currentRestore by rememberUpdatedState(::restoreHomeFocus)
+    DisposableEffect(layer) {
+        val cb = { currentRestore() }
+        layer?.restoreFocus = cb
+        onDispose { if (layer?.restoreFocus === cb) layer.restoreFocus = null }
+    }
     LaunchedEffect(layer?.hasFocus) { vm.homeHasFocus = layer?.hasFocus == true }
     LaunchedEffect(vm.focusFirstTick) {
         if (vm.focusFirstTick == 0 || recents.isEmpty()) return@LaunchedEffect
-        lastRecentKey = recents.firstOrNull()?.key
+        wrapJob?.cancel()
+        val firstKey = recents.firstOrNull()?.key
+        lastRecentKey = firstKey
+        lastHomeFocus = firstKey?.let(HomeFocus::Recent)
         listState.scrollToItem(0)
         withFrameNanos { }
         runCatching { firstTile.requestFocus() }
@@ -244,13 +339,15 @@ fun LauncherScreen(vm: MainViewModel) {
                 .fillMaxWidth()
                 .padding(top = edge.y + h * 0.107f - 18.dp)
                 .padding(horizontal = edge.x + w * 0.045f),
+            notifFocus = notifFocus,
             onNotificationsDown = { focusLastRecent() },
+            onNotificationsFocus = { if (it) lastHomeFocus = HomeFocus.Notifications },
         )
 
         // Name of the focused tile, centered over it (unless every tile shows its own).
         val allNames = vm.settings.recentNames == dev.ryly.deck.data.RecentNames.ALWAYS
         val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-        val activeTile = when (val k = focusedKey ?: touchedKey) {
+        val activeTile = if (wrapping) null else when (val k = focusedKey ?: touchedKey) {
             null -> null
             "all" -> FocusedTile("all", "All apps", null)
             else -> recents.find { it.key == k }?.let { FocusedTile(it.key, it.label, it.hostIcon) }
@@ -289,11 +386,34 @@ fun LauncherScreen(vm: MainViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     // Names sit above the tiles; lift the row so the tiles stay where they were.
-                    .offset(y = edge.y + h * ROW_TOP - 16.dp - if (allNames) NAME_SPACE else 0.dp),
+                    .offset(y = edge.y + h * ROW_TOP - 16.dp - if (allNames) NAME_SPACE else 0.dp)
+                    .onPreviewKeyEvent {
+                        if (it.type == KeyEventType.KeyUp && it.key == ignoreRepeatKey) {
+                            ignoreRepeatKey = null
+                            return@onPreviewKeyEvent false
+                        }
+                        if (it.type == KeyEventType.KeyDown) {
+                            if (wrapping) {
+                                when (it.key) {
+                                    Key.DirectionLeft, Key.DirectionRight -> return@onPreviewKeyEvent true
+                                    Key.DirectionUp, Key.DirectionDown -> wrapJob?.cancel()
+                                    else -> {}
+                                }
+                            }
+                            if (it.key == ignoreRepeatKey) {
+                                if (it.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+                                ignoreRepeatKey = null
+                            }
+                        }
+                        false
+                    },
             ) {
                 itemsIndexed(recents, key = { _, a -> a.key }) { index, app ->
-                    val req = if (index == 0) firstTile else tileFocuses.getOrPut(app.key) { FocusRequester() }
-                    tileFocuses[app.key] = req
+                    val req = remember(app.key) { FocusRequester() }
+                    DisposableEffect(app.key, req) {
+                        tileFocuses[app.key] = req
+                        onDispose { if (tileFocuses[app.key] === req) tileFocuses.remove(app.key) }
+                    }
                     TileName(if (allNames) app.label else null, tile, focusedKey == app.key, app.hostIcon, Modifier.animateItem()) {
                         AppTile(
                             size = tile,
@@ -306,6 +426,7 @@ fun LauncherScreen(vm: MainViewModel) {
                                 if (isFocused) {
                                     focusedKey = app.key
                                     lastRecentKey = app.key
+                                    lastHomeFocus = HomeFocus.Recent(app.key)
                                 } else if (focusedKey == app.key) {
                                     focusedKey = null
                                 }
@@ -315,13 +436,14 @@ fun LauncherScreen(vm: MainViewModel) {
                             },
                             modifier = Modifier
                                 .focusRequester(req)
+                                .then(if (index == 0) Modifier.focusRequester(firstTile) else Modifier)
                                 .then(
                                     if (index == 0) Modifier
                                         .focusProperties { left = FocusRequester.Cancel }
                                         .onPreviewKeyEvent {
                                             if (it.key == Key.DirectionLeft && it.type == KeyEventType.KeyDown) {
                                                 // Fresh press wraps to the end; holding Left stops at the start.
-                                                if (it.nativeKeyEvent.repeatCount == 0 && totalCount > 1) focusRecentAt(totalCount - 1)
+                                                if (it.nativeKeyEvent.repeatCount == 0 && totalCount > 1) wrapToRecent(totalCount - 1, Key.DirectionLeft)
                                                 true
                                             } else false
                                         } else Modifier,
@@ -330,8 +452,11 @@ fun LauncherScreen(vm: MainViewModel) {
                     }
                 }
                 item(key = "all") {
-                    val req = if (recents.isEmpty()) firstTile else tileFocuses.getOrPut("all") { FocusRequester() }
-                    tileFocuses["all"] = req
+                    val req = remember { FocusRequester() }
+                    DisposableEffect(req) {
+                        tileFocuses["all"] = req
+                        onDispose { if (tileFocuses["all"] === req) tileFocuses.remove("all") }
+                    }
                     TileName(if (allNames) "All apps" else null, tile, focusedKey == "all") {
                         AppTile(
                             size = tile,
@@ -342,6 +467,7 @@ fun LauncherScreen(vm: MainViewModel) {
                                 if (isFocused) {
                                     focusedKey = "all"
                                     lastRecentKey = "all"
+                                    lastHomeFocus = HomeFocus.Recent("all")
                                 } else if (focusedKey == "all") {
                                     focusedKey = null
                                 }
@@ -351,6 +477,7 @@ fun LauncherScreen(vm: MainViewModel) {
                             },
                             modifier = Modifier
                                 .focusRequester(req)
+                                .then(if (recents.isEmpty()) Modifier.focusRequester(firstTile) else Modifier)
                                 .focusProperties {
                                     right = FocusRequester.Cancel
                                     if (recents.isEmpty()) left = FocusRequester.Cancel
@@ -358,7 +485,7 @@ fun LauncherScreen(vm: MainViewModel) {
                                 .onPreviewKeyEvent {
                                     if (it.key == Key.DirectionRight && it.type == KeyEventType.KeyDown) {
                                         // Fresh press wraps to the start; holding Right stops at the end.
-                                        if (it.nativeKeyEvent.repeatCount == 0 && totalCount > 1) focusRecentAt(0)
+                                        if (it.nativeKeyEvent.repeatCount == 0 && totalCount > 1) wrapToRecent(0, Key.DirectionRight)
                                         true
                                     } else false
                                 },
@@ -373,7 +500,10 @@ fun LauncherScreen(vm: MainViewModel) {
             vm, context,
             buttons = buttons,
             onCenterX = { key, x -> buttonCenters[key] = x },
-            onFocus = { key, label -> focusedButton = key to label },
+            onFocus = { key, label ->
+                focusedButton = key to label
+                lastHomeFocus = HomeFocus.Dock(key)
+            },
             onBlur = { key -> if (focusedButton?.first == key) focusedButton = null },
             onUp = { x -> focusNearestRecent(x) },
             modifier = Modifier
@@ -801,14 +931,27 @@ fun clockText(format: ClockFormat): Pair<String, String> {
 }
 
 @Composable
-private fun StatusBar(vm: MainViewModel, modifier: Modifier, still: Boolean = false, onNotificationsDown: (() -> Unit)? = null) {
+private fun StatusBar(
+    vm: MainViewModel,
+    modifier: Modifier,
+    still: Boolean = false,
+    notifFocus: FocusRequester? = null,
+    onNotificationsDown: (() -> Unit)? = null,
+    onNotificationsFocus: ((Boolean) -> Unit)? = null,
+) {
     val (time, ampm) = clockText(vm.settings.clock)
     val battery by vm.device.battery.collectAsState()
     val c = MaterialTheme.colorScheme
     val big = 24.sp
     val small = 15.sp
     Row(modifier.height(36.dp), verticalAlignment = Alignment.CenterVertically) {
-        NotificationsButton(vm, still, onDown = onNotificationsDown)
+        NotificationsButton(
+            vm,
+            still,
+            onDown = onNotificationsDown,
+            onFocusChange = onNotificationsFocus,
+            modifier = if (notifFocus != null) Modifier.focusRequester(notifFocus) else Modifier,
+        )
         Spacer(Modifier.weight(1f))
         Text(
             buildAnnotatedString {

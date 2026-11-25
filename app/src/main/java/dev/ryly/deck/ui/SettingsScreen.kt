@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +73,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +84,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
@@ -129,14 +143,67 @@ import dev.ryly.deck.protocol.DEFAULT_PORT
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/** The settings tabs, in [SettingsSection] order: everyday ones first, Setup and About last. */
 private val SECTIONS = listOf(
-    Triple(SettingsSection.SETUP, Res.drawable.ic_g_check_circle, "Setup"),
     Triple(SettingsSection.APPEARANCE, Res.drawable.ic_palette, "Appearance"),
     Triple(SettingsSection.HOME, Res.drawable.ic_home, "Home"),
     Triple(SettingsSection.DECK, Res.drawable.ic_dashboard, "Deck"),
     Triple(SettingsSection.INTEGRATIONS, Res.drawable.ic_g_extension, "Integrations"),
+    Triple(SettingsSection.SETUP, Res.drawable.ic_g_check_circle, "Setup"),
     Triple(SettingsSection.ABOUT, Res.drawable.ic_info, "About"),
 )
+
+/**
+ * A settings page's table of contents: the groups its [Group]s register, listed under the
+ * selected tab like Add widget's rail lists a source's groups.
+ */
+private class SettingsToc(val scroll: androidx.compose.foundation.ScrollState) {
+    /** Each group's top in the page's content, by title. */
+    val tops = mutableStateMapOf<String, Float>()
+    /** Each group's first row, for Right from its link. */
+    val first = mutableMapOf<String, FocusRequester>()
+    /** Each group's first row, to scroll it into view as focus would. */
+    val firstBring = mutableMapOf<String, BringIntoViewRequester>()
+    private val links = mutableMapOf<String, FocusRequester>()
+    fun link(title: String) = links.getOrPut(title) { FocusRequester() }
+    /** The page's content, which [tops] are measured in. */
+    var content: LayoutCoordinates? = null
+    /** A link picked in the rail stays current until the page is dragged or a row is focused. */
+    var picked by mutableStateOf<String?>(null)
+    /** The group of the focused row, while the page has focus. */
+    var focused by mutableStateOf<String?>(null)
+    val titles: List<String> get() = tops.entries.sortedBy { it.value }.map { it.key }
+    /** How far below the page's top a group's top counts as being read. */
+    var threshold = 0f
+
+    /**
+     * The group being read: a picked link, the focused row's group, or the last group whose top
+     * has scrolled past the top of the page (the last one at the bottom, which can't reach it).
+     */
+    fun current(): String? {
+        val all = titles
+        return picked?.takeIf { it in tops } ?: focused?.takeIf { it in tops } ?: when {
+            scroll.maxValue > 0 && scroll.value >= scroll.maxValue -> all.lastOrNull()
+            else -> all.lastOrNull { (tops[it] ?: Float.MAX_VALUE) <= scroll.value + threshold } ?: all.firstOrNull()
+        }
+    }
+
+    fun place(title: String, coords: LayoutCoordinates) {
+        val c = content?.takeIf { it.isAttached } ?: return
+        if (!coords.isAttached) return
+        val y = c.localPositionOf(coords, Offset.Zero).y
+        if (tops[title]?.let { kotlin.math.abs(it - y) < 0.5f } != true) tops[title] = y
+    }
+}
+
+/** A [Group] in a settings page: its title, and its first row's focus. */
+private class GroupSlot(val title: String, val requester: FocusRequester, val bring: BringIntoViewRequester) {
+    var claimed = false
+}
+
+private val LocalToc = compositionLocalOf<SettingsToc?> { null }
+
+private val LocalGroup = compositionLocalOf<GroupSlot?> { null }
 
 /** Lets the first [SettingRow] in a section claim focus when moving Right from the settings tabs. */
 private class FirstSettingSlot(val requester: FocusRequester) {
@@ -147,10 +214,16 @@ private class FirstSettingSlot(val requester: FocusRequester) {
 private class LastSetting {
     var section: SettingsSection? = null
     var row: FocusRequester? = null
-    fun forSection(sec: SettingsSection): (FocusRequester) -> Unit = { section = sec; row = it }
+    var group: String? = null
+    var bring: BringIntoViewRequester? = null
+    fun forSection(sec: SettingsSection, toc: SettingsToc): (FocusRequester, BringIntoViewRequester, String?) -> Unit = { r, b, g ->
+        section = sec; row = r; bring = b; group = g
+        toc.focused = g
+        toc.picked = null
+    }
 }
 
-private val LocalLastSetting = compositionLocalOf<((FocusRequester) -> Unit)?> { null }
+private val LocalLastSetting = compositionLocalOf<((FocusRequester, BringIntoViewRequester, String?) -> Unit)?> { null }
 
 private val LocalFirstSetting = compositionLocalOf<FirstSettingSlot?> { null }
 
@@ -159,6 +232,7 @@ fun SettingsScreen(vm: MainViewModel) {
     val context = LocalContext.current
     val inputMode = LocalInputModeManager.current.inputMode
     val scope = rememberCoroutineScope()
+    val edge = LocalEdge.current
 
     BackHandler {
         if (vm.hiddenAppsOpen) vm.hiddenAppsOpen = false else vm.settingsOpen = false
@@ -176,12 +250,20 @@ fun SettingsScreen(vm: MainViewModel) {
     BackHandler(enabled = panes.showingPage && !vm.hiddenAppsOpen) { leavePage() }
     val sectionFirst = remember { SettingsSection.entries.associateWith { FocusRequester() } }
     val sectionScrolls = remember { SettingsSection.entries.associateWith { androidx.compose.foundation.ScrollState(0) } }
+    val tocs = remember { SettingsSection.entries.associateWith { SettingsToc(sectionScrolls.getValue(it)) } }
+    val readAt = with(LocalDensity.current) { 120.dp.toPx() }
+    tocs.values.forEach { it.threshold = readAt }
+    // The tab whose group links are open. Tapping a tab opens them, and so does going into its
+    // page with A or Right. Moving between tabs with the d-pad keeps them closed.
+    var openFor by remember { mutableStateOf(if (inputMode == InputMode.Keyboard) null else vm.settingsSection) }
+    val railState = rememberRailState(edge.v(28.dp))
 
     /** The setting last focused in the current section; Right from the tabs returns to it. */
     val lastSetting = remember { LastSetting() }
 
     // Changing tabs starts the new section at the top.
     LaunchedEffect(vm.settingsSection) {
+        tocs.forEach { (sec, toc) -> if (sec != vm.settingsSection) toc.picked = null }
         if (lastSetting.section != vm.settingsSection) {
             lastSetting.section = null
             lastSetting.row = null
@@ -207,13 +289,73 @@ fun SettingsScreen(vm: MainViewModel) {
 
     /** Right from the settings tabs: back to the last focused setting, or the top after a tab change. */
     fun focusSection() {
+        openFor = vm.settingsSection
         val row = lastSetting.row.takeIf { lastSetting.section == vm.settingsSection }
         if (row != null && runCatching { row.requestFocus() }.getOrDefault(false)) return
         focusSectionTop()
     }
 
-    val edge = LocalEdge.current
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    /**
+     * A group's link was picked. A tap scrolls its group to the top of the page. Focus scrolls the
+     * row that Right would focus into view the way focus itself would, so going in doesn't scroll
+     * again; it skips this when the link is already picked (coming back with Left).
+     */
+    fun pick(sec: SettingsSection, title: String, tapped: Boolean) {
+        val toc = tocs.getValue(sec)
+        if (toc.picked == title && !tapped) return
+        toc.picked = title
+        if (tapped) {
+            val y = toc.tops[title] ?: return
+            scope.launch { sectionScrolls.getValue(sec).animateScrollTo(y.roundToInt()) }
+        } else {
+            val bring = lastSetting.bring.takeIf { lastSetting.section == sec && lastSetting.group == title } ?: toc.firstBring[title]
+            scope.launch { runCatching { bring?.bringIntoView() } }
+        }
+    }
+
+    /** Left from a page: the link of the group being read, opening the links if they're closed. */
+    fun focusCurrentLink(sec: SettingsSection): Boolean {
+        val toc = tocs.getValue(sec)
+        val g = (toc.focused ?: toc.current())?.takeIf { toc.titles.size > 1 } ?: return false
+        openFor = sec
+        toc.picked = g
+        if (runCatching { toc.link(g).requestFocus() }.getOrDefault(false)) return true
+        scope.launch {
+            repeat(20) {
+                kotlinx.coroutines.delay(16)
+                if (runCatching { toc.link(g).requestFocus() }.getOrDefault(false)) return@launch
+            }
+            runCatching { selectedTab.requestFocus() }
+        }
+        return true
+    }
+
+    /** Right from a group's link: the setting last focused in that group, or its first one. */
+    fun focusGroup(sec: SettingsSection, title: String) {
+        val row = lastSetting.row.takeIf { lastSetting.section == sec && lastSetting.group == title }
+        if (row != null && runCatching { row.requestFocus() }.getOrDefault(false)) return
+        val first = tocs.getValue(sec).first[title]
+        if (first != null && runCatching { first.requestFocus() }.getOrDefault(false)) return
+        focusSection()
+    }
+
+    // Opening Settings focuses the selected tab. After a tab change (L1/R1, a tap) focus goes to
+    // the selected tab too, since the page it was in may be gone.
+    val openFocus = autoFocus()
+    LaunchedEffect(vm.settingsSection) {
+        kotlinx.coroutines.delay(50)
+        runCatching { selectedTab.requestFocus() }
+    }
+
+    // Never lose focus (gamepad rule 4): if the d-pad is in use and nothing in Settings has focus
+    // while nothing covers it, the selected tab takes it back.
+    var anyFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(anyFocus, covered, inputMode) {
+        if (anyFocus || covered || inputMode != InputMode.Keyboard) return@LaunchedEffect
+        kotlinx.coroutines.delay(150)
+        runCatching { selectedTab.requestFocus() }
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).onFocusChanged { anyFocus = it.hasFocus }) {
         FocusLayer(blocked = vm.hiddenAppsOpen, Modifier.fillMaxSize()) {
             SettingsPanes(panes, tabsWidth = 272.dp + edge.h(28.dp), Modifier.fillMaxSize(), tabs = { narrow ->
                 // Scrolls when the tabs don't fit (a high UI scale).
@@ -221,7 +363,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     Modifier
                         .padding(start = edge.h(if (narrow) 16.dp else 28.dp))
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .rail(railState)
                         .padding(top = edge.v(28.dp), end = if (narrow) edge.h(16.dp) else 12.dp, bottom = edge.v(28.dp)),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -234,23 +376,29 @@ fun SettingsScreen(vm: MainViewModel) {
                         Spacer(Modifier.width(8.dp))
                         Text("Settings", style = MaterialTheme.typography.headlineSmall)
                     }
-                    // Left from the content lands back on the selected section, not the nearest one.
+                    // Left from the content lands on the highlighted group link, or the selected tab (the page handles it).
                     // Right from the tabs returns to the setting last focused in this section (reversible).
                     Column(
                         Modifier
                             .focusRequester(railFocus)
-                            .focusRestorer()
                             .focusGroup(),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         SECTIONS.forEach { (sec, icon, label) ->
-                            NavItem(
+                            val toc = tocs.getValue(sec)
+                            val selected = vm.settingsSection == sec
+                            val current by remember(toc) { derivedStateOf { toc.current() } }
+                            RailEntry(
+                                railState,
                                 icon = icon,
                                 label = label,
                                 // One level at a time: no tab looks picked, and focus never opens one (gamepad rule 1).
-                                selected = !narrow && vm.settingsSection == sec,
+                                selected = !narrow && selected,
+                                open = !narrow && selected && openFor == sec,
+                                links = if (!narrow && selected) toc.titles else emptyList(),
+                                current = current,
                                 selectOnFocus = !narrow,
-                                modifier = (if (sec == vm.settingsSection) Modifier.focusRequester(autoFocus()).focusRequester(selectedTab) else Modifier)
+                                modifier = (if (selected) Modifier.focusRequester(openFocus).focusRequester(selectedTab) else Modifier)
                                     .onKeyEvent {
                                         if (!narrow && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
                                             focusSection()
@@ -258,8 +406,20 @@ fun SettingsScreen(vm: MainViewModel) {
                                         } else false
                                     },
                                 trailing = if (narrow) { { Ico(Res.drawable.ic_chevron_right, tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp) } } else null,
+                                // Moving onto a tab shows its page, with its links closed.
+                                onFocusSelect = { vm.settingsSection = sec; openFor = null },
+                                linkModifier = { title ->
+                                    Modifier.focusRequester(toc.link(title)).onKeyEvent {
+                                        if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) { focusGroup(sec, title); true } else false
+                                    }
+                                },
+                                // Like the tabs, focusing a link shows its group; A or Right goes into it.
+                                onLinkFocus = { pick(sec, it, tapped = false) },
+                                onLink = { if (inputMode == InputMode.Keyboard) focusGroup(sec, it) else pick(sec, it, tapped = true) },
                             ) {
+                                // A tap opens the tab's links; A also goes into its page.
                                 vm.settingsSection = sec
+                                openFor = sec
                                 if (narrow) panes.pageOpen = true
                                 if (inputMode != InputMode.Touch) {
                                     if (narrow) scope.launch { kotlinx.coroutines.delay(60); focusSectionTop() } else focusSectionTop()
@@ -291,10 +451,16 @@ fun SettingsScreen(vm: MainViewModel) {
                 ) { sec ->
                     val slot = remember(sec) { FirstSettingSlot(sectionFirst.getValue(sec)) }
                     val scroll = sectionScrolls.getValue(sec)
+                    val toc = tocs.getValue(sec)
+                    // Dragging the page lets the table of contents follow the scroll again.
+                    LaunchedEffect(scroll) {
+                        scroll.interactionSource.interactions.collect { if (it is DragInteraction.Start) toc.picked = null }
+                    }
                     // A row and a half ahead: the next row, or the next group's header and first row.
                     CompositionLocalProvider(
                         LocalFirstSetting provides slot,
-                        LocalLastSetting provides lastSetting.forSection(sec),
+                        LocalLastSetting provides lastSetting.forSection(sec, toc),
+                        LocalToc provides toc,
                         androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberShowAhead(140.dp),
                     ) {
                         Column(Modifier.fillMaxSize()) {
@@ -317,6 +483,12 @@ fun SettingsScreen(vm: MainViewModel) {
                                             }
                                         }
                                     }
+                                    .onFocusChanged { if (!it.hasFocus) toc.focused = null }
+                                    // Left goes to the link of the group being read, or to the tab.
+                                    .onKeyEvent {
+                                        if (narrow || it.type != KeyEventType.KeyDown || it.key != Key.DirectionLeft) return@onKeyEvent false
+                                        focusCurrentLink(sec) || runCatching { selectedTab.requestFocus() }.getOrDefault(false)
+                                    }
                                     .focusGroup()
                                     .verticalScroll(scroll)
                                     .padding(
@@ -324,7 +496,8 @@ fun SettingsScreen(vm: MainViewModel) {
                                         end = edge.h(if (narrow) 16.dp else 56.dp),
                                         top = edge.v(if (narrow) 20.dp else 40.dp),
                                         bottom = edge.v(48.dp),
-                                    ),
+                                    )
+                                    .onPlaced { toc.content = it },
                                 verticalArrangement = Arrangement.spacedBy(28.dp),
                             ) {
                                 when (sec) {
@@ -422,6 +595,8 @@ internal fun NavItem(
     modifier: Modifier,
     selectOnFocus: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
+    /** What focus selecting it does, when that differs from a tap or A. */
+    onFocusSelect: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -432,7 +607,7 @@ internal fun NavItem(
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "bg",
     )
-    val select by rememberUpdatedState(onClick)
+    val select by rememberUpdatedState(onFocusSelect ?: onClick)
     LaunchedEffect(focused) { if (selectOnFocus && focused && !selected) select() }
     Row(
         modifier
@@ -461,8 +636,21 @@ internal fun NavItem(
 
 @Composable
 fun Group(title: String, header: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // In a settings page, each group is listed under its tab. An untitled group (a page's main
+    // switch, above the rest) has no header and no link.
+    val toc = LocalToc.current?.takeIf { title.isNotEmpty() }
+    val slot = remember(toc, title) { toc?.let { GroupSlot(title, FocusRequester(), BringIntoViewRequester()) } }
+    if (toc != null && slot != null) DisposableEffect(toc, title) {
+        toc.first[title] = slot.requester
+        toc.firstBring[title] = slot.bring
+        onDispose {
+            toc.tops.remove(title)
+            toc.first.remove(title)
+            toc.firstBring.remove(title)
+        }
+    }
+    Column(if (toc != null) Modifier.onGloballyPositioned { toc.place(title, it) } else Modifier) {
+        if (title.isNotEmpty() || header != null) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
@@ -477,8 +665,7 @@ fun Group(title: String, header: (@Composable () -> Unit)? = null, content: @Com
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
-            content = content,
-        )
+        ) { CompositionLocalProvider(LocalGroup provides slot) { content() } }
     }
 }
 
@@ -512,11 +699,20 @@ fun SettingRow(
             Modifier.focusRequester(slot.requester)
         } else Modifier
     }
+    // The first row of its group too, for Right from the group's link.
+    val group = LocalGroup.current
+    val groupFirst = remember(group) {
+        if (group != null && !group.claimed) {
+            group.claimed = true
+            Modifier.focusRequester(group.requester).bringIntoViewRequester(group.bring)
+        } else Modifier
+    }
+    val bring = remember { BringIntoViewRequester() }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val self = remember { FocusRequester() }
     val record = LocalLastSetting.current
-    LaunchedEffect(focused) { if (focused) record?.invoke(self) }
+    LaunchedEffect(focused) { if (focused) record?.invoke(self, bring, group?.title) }
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(focused, enabled) { if (!focused || !enabled) editing = false }
     BackHandler(enabled = editing) { editing = false }
@@ -537,6 +733,8 @@ fun SettingRow(
     SettingRowLayout(
         modifier
             .then(firstModifier)
+            .then(groupFirst)
+            .bringIntoViewRequester(bring)
             .focusRequester(self)
             .fillMaxWidth()
             .heightIn(min = 64.dp)
@@ -775,13 +973,13 @@ private val THEME_OPTIONS = listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to 
 @Composable
 private fun AppearanceSection(vm: MainViewModel) {
     val s = vm.settings
-    Group("Display") {
-        ScaleRow(s.uiScale) { vm.updateSettings(vm.settings.copy(uiScale = it)) }
-        SwitchRow("Rounded text", s.roundedText) { vm.updateSettings(s.copy(roundedText = it)) }
-    }
     // Home's colors are also the default for every deck page.
     Group("Colors") {
         LookRows(s.home) { vm.updateSettings(s.copy(home = it)) }
+    }
+    Group("Size and text") {
+        ScaleRow(s.uiScale) { vm.updateSettings(vm.settings.copy(uiScale = it)) }
+        SwitchRow("Rounded text", s.roundedText) { vm.updateSettings(s.copy(roundedText = it)) }
     }
 }
 
@@ -930,13 +1128,14 @@ internal val QUICK_BUTTONS = listOf(
 @Composable
 private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) -> Unit) {
     val s = vm.settings
-    Group("Home") {
+    // Home screen comes first: with it off, only what works outside Home is left.
+    Group("") {
         SwitchRow(
             "Home screen", s.useHome,
             description = if (s.useHome) null else "Deck opens straight to Deck mode.",
         ) { vm.setUseHome(it) }
-        // The rest is about Home, which is off.
-        if (!s.useHome) return@Group
+    }
+    if (s.useHome) Group("Recents") {
         ChoiceRow("Recent apps", listOf(8, 12, 16, 24).map { it to "$it" }, s.recentCount) {
             vm.updateSettings(s.copy(recentCount = it))
         }
@@ -945,38 +1144,69 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             listOf(RecentNames.FOCUSED to "Focused app", RecentNames.ALWAYS to "All apps"),
             s.recentNames,
         ) { vm.updateSettings(s.copy(recentNames = it)) }
-        fun count(n: Int) = if (n > 0) "$n hidden" else "None"
-        ActionRow(
-            null,
-            "Hidden from Recents",
-            description = "Choose which apps never show in Recents. They stay in All apps.",
-            detail = count(vm.appPrefs.hideRecent.size),
-            onClick = { onOpenHiddenApps(true) },
-        )
-        ActionRow(
-            null,
-            "Hidden everywhere",
-            description = "Choose which apps are hidden from both Recents and All apps.",
-            detail = count(vm.appPrefs.hideAll.size),
-            onClick = { onOpenHiddenApps(false) },
-        )
-        // App switcher only where this device has one (see sys/Access.kt).
-        ChoiceRow(
-            "Swipe up",
-            listOfNotNull(SwipeUp.NONE to "None", SwipeUp.DECK to "Deck mode", (SwipeUp.SWITCHER to "App switcher").takeIf { vm.access.hasSwitcher }),
-            if (s.swipeUp == SwipeUp.SWITCHER && !vm.access.hasSwitcher) SwipeUp.NONE else s.swipeUp,
-        ) { vm.updateSettings(s.copy(swipeUp = it)) }
-        ChoiceRow(
-            "Swipe down",
-            listOf(SwipeDown.NONE to "None", SwipeDown.NOTIFICATIONS to "Notifications", SwipeDown.QUICK_SETTINGS to "Quick Settings"),
-            s.swipeDown,
-        ) { vm.updateSettings(s.copy(swipeDown = it)) }
     }
-    // Works in every app, so it shows with Home off too. Needs Accessibility (sys/HomeButton.kt).
-    Group("Home button") {
+    if (s.useHome) {
+        Group("Quick bar") {
+            SwitchRow("Colorful Quick bar", s.colorfulButtons) { vm.updateSettings(s.copy(colorfulButtons = it)) }
+            // Counts only the buttons that can be hidden; Settings and Power always show.
+            val total = QUICK_BUTTONS.size
+            ActionRow(
+                null,
+                "Buttons",
+                description = "Choose which buttons the Quick bar shows. Settings and Power always show.",
+                detail = "${total - s.hiddenQuickButtons.size}/$total",
+            ) { vm.panel = Panel.QuickButtons }
+        }
+        Group("Status bar") {
+            ChoiceRow("Clock", listOf(ClockFormat.AUTO to "Auto", ClockFormat.H12 to "12h", ClockFormat.H24 to "24h"), s.clock) {
+                vm.updateSettings(s.copy(clock = it))
+            }
+            SwitchRow("Battery percentage", s.batteryPercent) { vm.updateSettings(s.copy(batteryPercent = it)) }
+        }
+        Group("Hidden apps") {
+            fun count(n: Int) = if (n > 0) "$n hidden" else "None"
+            ActionRow(
+                null,
+                "Hidden from Recents",
+                description = "Choose which apps never show in Recents. They stay in All apps.",
+                detail = count(vm.appPrefs.hideRecent.size),
+                onClick = { onOpenHiddenApps(true) },
+            )
+            ActionRow(
+                null,
+                "Hidden everywhere",
+                description = "Choose which apps are hidden from both Recents and All apps.",
+                detail = count(vm.appPrefs.hideAll.size),
+                onClick = { onOpenHiddenApps(false) },
+            )
+        }
+        Group("Gallery") {
+            ActionRow(
+                null,
+                "Screenshot albums",
+                description = "Choose which albums Gallery shows. Camera photos are never shown.",
+                detail = s.galleryAlbums?.size?.let { if (it > 0) "$it shown" else "None" } ?: "Default",
+            ) { vm.panel = Panel.GalleryAlbums }
+        }
+    }
+    Group("Gestures") {
+        if (s.useHome) {
+            // App switcher only where this device has one (see sys/Access.kt).
+            ChoiceRow(
+                "Swipe up",
+                listOfNotNull(SwipeUp.NONE to "None", SwipeUp.DECK to "Deck mode", (SwipeUp.SWITCHER to "App switcher").takeIf { vm.access.hasSwitcher }),
+                if (s.swipeUp == SwipeUp.SWITCHER && !vm.access.hasSwitcher) SwipeUp.NONE else s.swipeUp,
+            ) { vm.updateSettings(s.copy(swipeUp = it)) }
+            ChoiceRow(
+                "Swipe down",
+                listOf(SwipeDown.NONE to "None", SwipeDown.NOTIFICATIONS to "Notifications", SwipeDown.QUICK_SETTINGS to "Quick Settings"),
+                s.swipeDown,
+            ) { vm.updateSettings(s.copy(swipeDown = it)) }
+        }
+        // Works in every app, so it shows with Home off too. Needs Accessibility (sys/HomeButton.kt).
         val can = vm.access.accessibility
         SettingRow(
-            "Press twice or hold",
+            "Home button",
             description = if (can) "Press twice for the App switcher. Hold for brightness and volume."
             else "Needs Accessibility, under Setup.",
             enabled = can,
@@ -984,31 +1214,6 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
         ) { Switch(can && s.homeButtonShortcuts, null, enabled = can) }
     }
     if (!s.useHome) return
-    Group("Quick bar") {
-        SwitchRow("Colorful Quick bar", s.colorfulButtons) { vm.updateSettings(s.copy(colorfulButtons = it)) }
-        // Counts only the buttons that can be hidden; Settings and Power always show.
-        val total = QUICK_BUTTONS.size
-        ActionRow(
-            null,
-            "Buttons",
-            description = "Choose which buttons the Quick bar shows. Settings and Power always show.",
-            detail = "${total - s.hiddenQuickButtons.size}/$total",
-        ) { vm.panel = Panel.QuickButtons }
-    }
-    Group("Gallery") {
-        ActionRow(
-            null,
-            "Screenshot albums",
-            description = "Choose which albums Gallery shows. Camera photos are never shown.",
-            detail = s.galleryAlbums?.size?.let { if (it > 0) "$it shown" else "None" } ?: "Default",
-        ) { vm.panel = Panel.GalleryAlbums }
-    }
-    Group("Status bar") {
-        ChoiceRow("Clock", listOf(ClockFormat.AUTO to "Auto", ClockFormat.H12 to "12h", ClockFormat.H24 to "24h"), s.clock) {
-            vm.updateSettings(s.copy(clock = it))
-        }
-        SwitchRow("Battery percentage", s.batteryPercent) { vm.updateSettings(s.copy(batteryPercent = it)) }
-    }
     // Android's recents, used without root or Shizuku, has no settings here.
     if (vm.access.ownSwitcher) Group("App switcher") {
         // Previews need root; without it the switcher shows big icons, like Recents.
@@ -1023,6 +1228,13 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             s.closeAllBackground,
             description = if (s.closeAllBackground) "Also stops apps running in the background, like music." else null,
         ) { vm.updateSettings(s.copy(closeAllBackground = it)) }
+        ChoiceRow(
+            "CPU usage",
+            listOf(CpuUsageMode.OVERALL to "Overall", CpuUsageMode.PER_CORE to "Per core"),
+            s.switcherCpuMode,
+            description = if (s.switcherCpuMode == CpuUsageMode.PER_CORE) "100% per core; apps using multiple cores can go over 100%."
+            else "0–100% across all cores.",
+        ) { vm.updateSettings(s.copy(switcherCpuMode = it)) }
         SwitchRow(
             "Show system memory",
             s.switcherSystemRam,
@@ -1033,14 +1245,8 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             s.switcherCachedRam,
             description = "Show paused apps Android keeps in memory instead of counting them as free.",
         ) { vm.updateSettings(s.copy(switcherCachedRam = it)) }
-        ChoiceRow(
-            "CPU usage",
-            listOf(CpuUsageMode.OVERALL to "Overall", CpuUsageMode.PER_CORE to "Per core"),
-            s.switcherCpuMode,
-            description = if (s.switcherCpuMode == CpuUsageMode.PER_CORE) "100% per core; apps using multiple cores can go over 100%."
-            else "0–100% across all cores.",
-        ) { vm.updateSettings(s.copy(switcherCpuMode = it)) }
     }
+    // When idle, then the rarely changed screen Deck starts on.
     Group("When idle") {
         ScreenOffRows(
             offOptions = listOf(0 to "System", 1 to "1m", 2 to "2m", 5 to "5m", 10 to "10m", 30 to "30m"),
@@ -1071,6 +1277,7 @@ private fun DeckSection(vm: MainViewModel) {
     val s = vm.settings
     DisposableEffect(Unit) { onDispose { vm.brightnessPreview = null } }
     Group("Layout") {
+        ActionRow(Res.drawable.ic_g_edit, "Edit layout") { vm.editLayout() }
         StepperRow("Columns", vm.layout.cols, DeckLayout.COLS.first, DeckLayout.COLS.last) { vm.setGrid(it, vm.layout.rows) }
         StepperRow("Rows", vm.layout.rows, DeckLayout.ROWS.first, DeckLayout.ROWS.last) { vm.setGrid(vm.layout.cols, it) }
         ChoiceRow(
@@ -1085,21 +1292,11 @@ private fun DeckSection(vm: MainViewModel) {
             description = when (s.holdToEdit) {
                 HoldToEdit.SHORT -> null
                 HoldToEdit.LONG -> "Hold for longer to avoid editing by accident."
-                HoldToEdit.LOCKED -> "Holding a widget does nothing. Use Edit layout below."
+                HoldToEdit.LOCKED -> "Holding a widget does nothing. Use Edit layout above."
             },
         ) { vm.updateSettings(s.copy(holdToEdit = it)) }
-        ActionRow(Res.drawable.ic_g_edit, "Edit layout") { vm.editLayout() }
     }
-    Group("Docking") {
-        SwitchRow("Open Deck mode when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }
-        if (s.useHome) SwitchRow("Go Home when undocked", s.autoHome) { vm.updateSettings(s.copy(autoHome = it)) }
-        SwitchRow(
-            "Wake when docked",
-            s.wakeOnDock,
-            description = "Turn the screen on when the deck is docked while asleep.",
-        ) { vm.updateSettings(s.copy(wakeOnDock = it)) }
-    }
-    Group("Sound") {
+    Group("Sound and vibration") {
         SwitchRow("Tap sounds", s.tapSounds) { vm.setTapSounds(it) }
         ChoiceRow(
             "Sound style",
@@ -1108,12 +1305,6 @@ private fun DeckSection(vm: MainViewModel) {
             enabled = s.tapSounds,
         ) { vm.updateSettings(s.copy(deckSounds = it)) }
         if (s.tapSounds && s.deckSounds) {
-            ChoiceRow(
-                "Play sounds using",
-                listOf(true to "Alarm volume", false to "System volume"),
-                s.deckSoundsAsAlarm,
-                description = "Alarm volume plays even in Do not disturb.",
-            ) { vm.updateSettings(s.copy(deckSoundsAsAlarm = it)) }
             // Preview on release; the row also reports a finish when it first shows, so skip unchanged values.
             var previewed by remember { mutableFloatStateOf(s.deckSoundVolume) }
             SliderRow(
@@ -1123,9 +1314,13 @@ private fun DeckSection(vm: MainViewModel) {
                     if (v != previewed) { previewed = v; vm.sounds.play(dev.ryly.deck.sys.DeckSounds.Kind.PRESS, v, vm.settings.deckSoundsAsAlarm) }
                 },
             ) { vm.updateSettings(vm.settings.copy(deckSoundVolume = it)) }
+            ChoiceRow(
+                "Play sounds using",
+                listOf(true to "Alarm volume", false to "System volume"),
+                s.deckSoundsAsAlarm,
+                description = "Alarm volume plays even in Do not disturb.",
+            ) { vm.updateSettings(s.copy(deckSoundsAsAlarm = it)) }
         }
-    }
-    Group("Vibration") {
         SwitchRow("Vibrate on tap", s.haptics) { vm.updateSettings(s.copy(haptics = it)) }
         if (s.haptics) {
             // Preview on release; skip the finish the row reports when it first shows.
@@ -1157,7 +1352,16 @@ private fun DeckSection(vm: MainViewModel) {
             description = "Move widgets slightly every minute to prevent OLED burn-in.",
         ) { vm.updateSettings(s.copy(pixelShift = it)) }
     }
-    Group("Schedule") {
+    Group("Docking") {
+        SwitchRow("Open Deck mode when docked", s.autoDeck) { vm.updateSettings(s.copy(autoDeck = it)) }
+        if (s.useHome) SwitchRow("Go Home when undocked", s.autoHome) { vm.updateSettings(s.copy(autoHome = it)) }
+        SwitchRow(
+            "Wake when docked",
+            s.wakeOnDock,
+            description = "Turn the screen on when the deck is docked while asleep.",
+        ) { vm.updateSettings(s.copy(wakeOnDock = it)) }
+    }
+    Group("Night") {
         val context = LocalContext.current
         val h24 = when (s.clock) {
             ClockFormat.H24 -> true

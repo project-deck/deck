@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -82,6 +83,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -98,6 +100,7 @@ import dev.ryly.deck.data.CpuUsageMode
 import dev.ryly.deck.data.SwitcherApp
 import dev.ryly.deck.data.SwitcherRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -232,6 +235,22 @@ fun SwitcherScreen(
     }
     // The card the switcher focused by itself on opening, until the user moves.
     var autoPkg by remember { mutableStateOf<String?>(null) }
+    // Suppress BringIntoView briefly when closing a card with d-pad so transferring focus before
+    // removal (and while animateItem slides neighbors into place) doesn't fight the scroll offset.
+    val suppressBringIntoView = remember { BooleanArray(1) }
+    var suppressJob by remember { mutableStateOf<Job?>(null) }
+    fun pauseBringIntoView() {
+        suppressBringIntoView[0] = true
+        suppressJob?.cancel()
+        suppressJob = scope.launch {
+            delay(400)
+            suppressBringIntoView[0] = false
+        }
+    }
+    fun resumeBringIntoView() {
+        suppressJob?.cancel()
+        suppressBringIntoView[0] = false
+    }
 
     // Re-opening mid-exit starts fresh at the most recent app.
     LaunchedEffect(model.open) {
@@ -239,6 +258,7 @@ fun SwitcherScreen(
             armedPkg = null
             lastFocusedPkg = null
             autoPkg = null
+            resumeBringIntoView()
         }
     }
 
@@ -246,6 +266,7 @@ fun SwitcherScreen(
     // back to the most recent app if the user hasn't moved yet, without animating a reorder.
     LaunchedEffect(model.listVersion) {
         animateRemoval = false
+        resumeBringIntoView()
         if (focusedPkg == null || focusedPkg == autoPkg) {
             listState.scrollToItem(0)
             if (inputMode != InputMode.Touch) {
@@ -272,6 +293,7 @@ fun SwitcherScreen(
         val nextPkg = currentOrder.getOrNull(idx + 1)?.pkg ?: currentOrder.getOrNull(idx - 1)?.pkg
         if (armedPkg == app.pkg) armedPkg = null
         animateRemoval = true
+        if (inputMode != InputMode.Touch) pauseBringIntoView()
         // Move focus to the neighbor before removing the card so focus never drops or jumps.
         val nextReq = nextPkg?.let(cardFocuses::get)
         val movedNow = nextReq != null && inputMode != InputMode.Touch &&
@@ -297,6 +319,7 @@ fun SwitcherScreen(
         if (toClose.isEmpty()) return
         armedPkg = null
         animateRemoval = true
+        if (inputMode != InputMode.Touch) pauseBringIntoView()
         val remaining = if (closeAllBg) emptyList() else items.filter { it.isBackground }
         if (remaining.isNotEmpty() && inputMode != InputMode.Touch) {
             runCatching { cardFocuses[remaining.first().pkg]?.requestFocus() }
@@ -383,6 +406,12 @@ fun SwitcherScreen(
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx() }
         val centered = rememberCentered()
+        val bringIntoView = remember(centered) {
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+                    if (suppressBringIntoView[0]) 0f else centered.calculateScrollDistance(offset, size, containerSize)
+            }
+        }
 
         // Top RAM bar layered beneath the apps.
         RamUsageBar(
@@ -408,7 +437,7 @@ fun SwitcherScreen(
                 if (ordered.isEmpty()) {
                     Ico(Res.drawable.ic_recents, Modifier.alpha(0.28f), size = 72.dp)
                 } else {
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides centered) {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoView) {
                         LazyRow(
                             state = listState,
                             contentPadding = PaddingValues(start = startPadding, end = endPadding, bottom = rowBottom),
@@ -417,7 +446,13 @@ fun SwitcherScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusRequester(rowFocus)
-                                .focusGroup(),
+                                .focusGroup()
+                                .onPreviewKeyEvent {
+                                    if (it.type == KeyEventType.KeyDown && (it.key == Key.DirectionLeft || it.key == Key.DirectionRight)) {
+                                        resumeBringIntoView()
+                                    }
+                                    false
+                                },
                         ) {
                             fun cards(apps: List<SwitcherApp>) = items(apps, key = { it.pkg }) { app ->
                                 val req = cardFocuses.getOrPut(app.pkg) { FocusRequester() }

@@ -38,7 +38,11 @@ import androidx.compose.ui.platform.WindowInfo
 import kotlinx.coroutines.delay
 
 /** Whether anything inside the enclosing [FocusLayer] has focus. */
-class FocusLayerState { var hasFocus by mutableStateOf(false) }
+class FocusLayerState {
+    var hasFocus by mutableStateOf(false)
+    /** Optional screen-owned focus restore when this layer unblocks; returns true if handled. */
+    var restoreFocus: (() -> Boolean)? = null
+}
 
 val LocalFocusLayer = staticCompositionLocalOf<FocusLayerState?> { null }
 
@@ -52,9 +56,11 @@ fun FocusLayer(blocked: Boolean, modifier: Modifier = Modifier, content: @Compos
     val state = remember { FocusLayerState() }
     val requester = remember { FocusRequester() }
     val focus = LocalFocusManager.current
-    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    val inputModes = LocalInputModeManager.current
     var wasBlocked by remember { mutableStateOf(blocked) }
     LaunchedEffect(blocked) {
+        val previouslyBlocked = wasBlocked
+        wasBlocked = blocked
         if (blocked) {
             // Wait a moment: whatever opened on top usually takes focus itself.
             delay(80)
@@ -65,11 +71,12 @@ fun FocusLayer(blocked: Boolean, modifier: Modifier = Modifier, content: @Compos
                 focus.clearFocus(force = false)
                 if (state.hasFocus) focus.clearFocus(force = true)
             }
-        } else if (wasBlocked && keyboard) {
+        } else if (previouslyBlocked) {
             delay(80)
-            if (!state.hasFocus) runCatching { requester.requestFocus() }
+            if (inputModes.inputMode == InputMode.Keyboard && !state.hasFocus && state.restoreFocus?.invoke() != true) {
+                runCatching { requester.requestFocus() }
+            }
         }
-        wasBlocked = blocked
     }
     CompositionLocalProvider(LocalFocusLayer provides state) {
         Box(

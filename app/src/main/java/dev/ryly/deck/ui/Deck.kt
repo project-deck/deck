@@ -250,7 +250,7 @@ fun DeckScreen(vm: MainViewModel) {
                     while (now - homeSwipes.first() > HOME_SWIPE_WINDOW_MS) homeSwipes.removeFirst()
                     if (homeSwipes.size >= HOME_SWIPE_TRIES) {
                         homeSwipes.clear()
-                        goHome = true
+                        if (vm.settings.useHome) goHome = true else vm.notifyHomeDisabled()
                     }
                 }
             },
@@ -478,22 +478,34 @@ fun DeckScreen(vm: MainViewModel) {
                     PageDots(count = layout.pages, current = pager.currentPage)
                 }
 
-                // Hold to edit is Locked: a hold explains where editing went instead.
-                var lockedNote by remember { mutableStateOf(false) }
+                // Brief status note at the bottom of the deck (e.g. locked editing, disabled Home).
+                var noteText by remember { mutableStateOf("") }
+                var noteVisible by remember { mutableStateOf(false) }
+                var noteSeq by remember { mutableIntStateOf(0) }
                 LaunchedEffect(vm.editLockedTick) {
                     if (vm.editLockedTick == 0) return@LaunchedEffect
-                    lockedNote = true
+                    noteText = "Editing is locked. Edit from Settings › Deck."
+                    noteSeq++
+                }
+                LaunchedEffect(vm.homeDisabledTick) {
+                    if (vm.homeDisabledTick == 0) return@LaunchedEffect
+                    noteText = "Home is disabled"
+                    noteSeq++
+                }
+                LaunchedEffect(noteSeq) {
+                    if (noteSeq == 0) return@LaunchedEffect
+                    noteVisible = true
                     delay(2500)
-                    lockedNote = false
+                    noteVisible = false
                 }
                 AnimatedVisibility(
-                    lockedNote,
+                    noteVisible,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp),
                     enter = fadeIn(motion.fastEffectsSpec()),
                     exit = fadeOut(motion.defaultEffectsSpec()),
                 ) {
                     Text(
-                        "Editing is locked. Edit from Settings › Deck.",
+                        noteText,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
@@ -601,7 +613,7 @@ fun DeckScreen(vm: MainViewModel) {
 
                 // Pad inside AnimatedVisibility so the alpha layer during fade/slide doesn't clip the drop shadow.
                 AnimatedVisibility(
-                    goHome && !vm.editing,
+                    goHome && !vm.editing && vm.settings.useHome,
                     modifier = Modifier.align(Alignment.TopCenter).offset(y = (-8).dp).zIndex(10f).noFocus(),
                     enter = slideInVertically(motion.defaultEffectsSpec()) { -it } + fadeIn(motion.defaultEffectsSpec()),
                     exit = slideOutVertically(motion.fastEffectsSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
@@ -1197,5 +1209,7 @@ private fun ResizeHandle(lit: Boolean, modifier: Modifier) {
 }
 
 /** Under an empty deck or page: how to leave Deck mode, and how to fill it (unless Hold to edit is Locked). */
-private fun emptyHint(vm: MainViewModel) =
-    "Swipe down three times to return home" + if (vm.settings.holdToEdit != HoldToEdit.LOCKED) "\nHold to edit" else ""
+private fun emptyHint(vm: MainViewModel) = listOfNotNull(
+    "Swipe down three times to return home".takeIf { vm.settings.useHome },
+    "Hold to edit".takeIf { vm.settings.holdToEdit != HoldToEdit.LOCKED },
+).joinToString("\n")

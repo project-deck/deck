@@ -234,7 +234,7 @@ class AppRepository(private val context: Context) {
     companion object {
         private const val YEAR = 365L * 24 * 60 * 60 * 1000
         /** Starting scale of the incoming app window relative to the screen. */
-        private const val OPEN_INITIAL_SCALE = 0.88f
+        private const val OPEN_INITIAL_SCALE = 0.0f
 
         /** Emulators, frontends and game streaming apps rarely declare the game category. */
         private val GAME_HINTS = listOf(

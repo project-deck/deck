@@ -106,6 +106,8 @@ data class WidgetLive(
     val label: String? = null,
     /** Remote widgets: false while their desktop is offline (drawn dimmed, disabled). */
     val online: Boolean = true,
+    /** Locally disabled widgets (e.g. Home while the Home screen is off): dimmed, still clickable for feedback. */
+    val disabled: Boolean = false,
     /** When the last action failed (the widget flashes the error color), or null. */
     val failedAt: Long? = null,
     /** Web widgets: what the endpoint sent (see WebWidgets.kt). */
@@ -255,7 +257,7 @@ fun WidgetContent(env: WidgetEnv, widget: Widget, enabled: Boolean) {
     val colors = if (flash) AccentColors(c.errorContainer, c.onErrorContainer, c.error, c.onError) else toneColors(w, widgetColors(w.color))
     val active = enabled && live.online
     val edit = { env.act(w, WidgetAction.Edit) }
-    val alpha by animateFloatAsState(if (live.online || env.editing) 1f else 0.4f, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "online")
+    val alpha by animateFloatAsState(if ((live.online && !live.disabled) || env.editing) 1f else 0.4f, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "online")
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
         when (w.type.kind) {
             Kind.SLIDER -> BigSlider(
@@ -293,7 +295,9 @@ fun WidgetContent(env: WidgetEnv, widget: Widget, enabled: Boolean) {
                 WidgetType.PC_KEYS -> KeysWidget(env, w, colors, active, edit)
                 else -> {
                     val shown = if (live.label != null) w.copy(label = w.label.ifBlank { live.label }) else w
-                    ButtonWidget(shown, colors, w.iconOr(defaultGlyph(w)), active, edit) { env.act(w, WidgetAction.Press) }
+                    ButtonWidget(shown, colors, w.iconOr(defaultGlyph(w)), active, edit, animatePress = !live.disabled) {
+                        env.act(w, WidgetAction.Press)
+                    }
                 }
             }
         }
@@ -520,11 +524,12 @@ private fun ShapedButton(
     onLongClick: () -> Unit,
     onClick: () -> Unit,
     on: Boolean? = null,
+    animatePress: Boolean = true,
     interaction: MutableInteractionSource = remember { MutableInteractionSource() },
     content: @Composable (side: Dp, rotation: Float) -> Unit,
 ) {
     val pressed by interaction.collectIsPressedAsState()
-    val p by animateFloatAsState(if (pressed) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "p")
+    val p by animateFloatAsState(if (pressed && animatePress) 1f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "p")
     val bg by animateColorAsState(container, MaterialTheme.motionScheme.fastEffectsSpec(), label = "bg")
     val morphing = on != null && w.shapeOn != w.shape
     val density = LocalDensity.current
@@ -623,8 +628,9 @@ private fun IconLabel(w: Widget, icon: DrawableResource, tint: Color, side: Dp, 
 
 @Composable
 private fun ButtonWidget(
-    w: Widget, colors: AccentColors, icon: DrawableResource, enabled: Boolean, onLongClick: () -> Unit, onClick: () -> Unit,
-) = ShapedButton(w, colors.container, enabled, onLongClick, onClick) { side, rot ->
+    w: Widget, colors: AccentColors, icon: DrawableResource, enabled: Boolean, onLongClick: () -> Unit,
+    animatePress: Boolean = true, onClick: () -> Unit,
+) = ShapedButton(w, colors.container, enabled, onLongClick, onClick, animatePress = animatePress) { side, rot ->
     IconLabel(w, icon, colors.onContainer, side, rot)
 }
 

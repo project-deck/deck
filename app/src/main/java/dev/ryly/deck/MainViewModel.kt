@@ -57,7 +57,8 @@ enum class Screen { LAUNCHER, DECK }
 /** Light-out state of the deck: normal, dimmed backlight, or black. */
 enum class Idle { AWAKE, DIM, OFF }
 
-enum class SettingsSection { SETUP, APPEARANCE, HOME, DECK, INTEGRATIONS, ABOUT }
+/** The settings tabs, in their order (L1 and R1 step through them). */
+enum class SettingsSection { APPEARANCE, HOME, DECK, INTEGRATIONS, SETUP, ABOUT }
 
 sealed interface Panel {
     data object Brightness : Panel
@@ -215,6 +216,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var editing by mutableStateOf(false)
     /** Bumped when a hold tries to enter edit mode while Hold to edit is Locked; Deck mode shows a note. */
     var editLockedTick by mutableStateOf(0)
+    /** Bumped when the disabled Home widget or triple swipe down is used while Home is disabled. */
+    var homeDisabledTick by mutableStateOf(0); private set
+    fun notifyHomeDisabled() { homeDisabledTick++ }
     /** True during the Night brightness hours; MainActivity updates it. */
     var night by mutableStateOf(false)
     /** True during the scheduled screen-off hours; MainActivity updates it. */
