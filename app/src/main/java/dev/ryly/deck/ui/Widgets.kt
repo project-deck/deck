@@ -39,17 +39,21 @@ import kotlin.math.roundToInt
 // plugs the deck's live state and actions into it.
 
 @Composable
-fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) =
-    dev.ryly.deck.ui.common.WidgetContent(rememberDeckEnv(vm), w, enabled)
+fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean, from: LaunchSource? = null) =
+    dev.ryly.deck.ui.common.WidgetContent(rememberDeckEnv(vm, from), w, enabled)
 
-/** The deck's live state and actions, for the shared widget drawing. */
+/** The deck's live state and actions, for the shared widget drawing. An app widget opens its app out of [from]. */
 @Composable
-fun rememberDeckEnv(vm: MainViewModel): WidgetEnv {
+fun rememberDeckEnv(vm: MainViewModel, from: LaunchSource? = null): WidgetEnv {
     val scope = rememberCoroutineScope()
-    return remember(vm, scope) { DeckWidgetEnv(vm, scope) }
+    return remember(vm, scope, from) { DeckWidgetEnv(vm, scope, from) }
 }
 
-private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: CoroutineScope) : WidgetEnv {
+private class DeckWidgetEnv(
+    private val vm: MainViewModel,
+    private val scope: CoroutineScope,
+    private val from: LaunchSource?,
+) : WidgetEnv {
     override val editing get() = vm.editing
 
     @Composable
@@ -237,7 +241,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
                     else -> if (!SystemActions.shutdown()) vm.openSettings(dev.ryly.deck.SettingsSection.SETUP)
                 }
             }
-            WidgetType.APP -> app(w)?.let { vm.apps.launch(it.component) } ?: editWidget(w)
+            WidgetType.APP -> app(w)?.let { vm.apps.launch(it.component, from?.get()) } ?: editWidget(w)
             WidgetType.MEDIA_NEXT -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
             WidgetType.MEDIA_PREV -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
             WidgetType.PC_NEXT -> vm.link.invoke(w.src, w.id, Actions.MEDIA_NEXT)

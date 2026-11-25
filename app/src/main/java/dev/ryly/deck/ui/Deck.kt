@@ -988,6 +988,7 @@ private fun BoxScope.WidgetHost(
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val spring = MaterialTheme.motionScheme.defaultSpatialSpec<Offset>()
     val selected = vm.editingWidget == w.id
+    val from = rememberLaunchSource()
 
     LaunchedEffect(target.x, target.y, active) {
         if (active) return@LaunchedEffect
@@ -1067,6 +1068,7 @@ private fun BoxScope.WidgetHost(
                         scaleY = (size.height + 2 * lag) / size.height
                     }
                 }
+                .then(from.modifier)
                 .ring(if (selected) 1f else 0f, focusBrush(), shape, gap = 6.dp, width = 4.dp)
                 // A flat widget has no background of its own; outline it so it can be found and grabbed.
                 .then(
@@ -1074,7 +1076,7 @@ private fun BoxScope.WidgetHost(
                     else Modifier,
                 ),
         ) {
-            WidgetContent(vm, w, enabled = !vm.editing)
+            WidgetContent(vm, w, enabled = !vm.editing, from = from)
 
             if (vm.editing) {
                 Box(

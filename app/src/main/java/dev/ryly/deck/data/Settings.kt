@@ -53,6 +53,8 @@ data class Settings(
     val swipeUp: SwipeUp = SwipeUp.DECK,
     /** What swiping down on Home opens. */
     val swipeDown: SwipeDown = SwipeDown.NOTIFICATIONS,
+    /** The Home button: press twice for the App switcher, hold for the Quick sidebar. Needs Accessibility (sys/HomeButton.kt). */
+    val homeButtonShortcuts: Boolean = true,
     val clock: ClockFormat = ClockFormat.AUTO,
     val batteryPercent: Boolean = true,
     val sort: AppSort = AppSort.RECENT,
@@ -126,7 +128,7 @@ fun inHours(hour: Int, from: Int, until: Int) =
 
 class SettingsStore(context: Context) {
     private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** Nothing was ever saved: a fresh install. */
     fun isFresh(): Boolean = !prefs.contains("v1")
@@ -172,6 +174,7 @@ class SettingsStore(context: Context) {
             } ?: d.hiddenQuickButtons,
             swipeUp = e("swipeUp", d.swipeUp, SwipeUp.entries.toTypedArray()),
             swipeDown = e("swipeDown", d.swipeDown, SwipeDown.entries.toTypedArray()),
+            homeButtonShortcuts = o.optBoolean("homeButtonShortcuts", d.homeButtonShortcuts),
             clock = e("clock", d.clock, ClockFormat.entries.toTypedArray()),
             batteryPercent = o.optBoolean("batteryPercent", d.batteryPercent),
             sort = e("sort", d.sort, AppSort.entries.toTypedArray()),
@@ -234,6 +237,7 @@ class SettingsStore(context: Context) {
             .put("recentCount", s.recentCount).put("recentNames", s.recentNames.name).put("startScreen", s.startScreen.name).put("colorfulButtons", s.colorfulButtons)
             .put("hiddenQuickButtons", org.json.JSONArray(s.hiddenQuickButtons.map { it.name }))
             .put("swipeUp", s.swipeUp.name).put("swipeDown", s.swipeDown.name)
+            .put("homeButtonShortcuts", s.homeButtonShortcuts)
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
             .put("closeAllBackground", s.closeAllBackground).put("switcherSystemRam", s.switcherSystemRam).put("switcherCachedRam", s.switcherCachedRam)
@@ -263,6 +267,11 @@ class SettingsStore(context: Context) {
             .put("slowIcons", s.slowIcons)
         prefs.edit { putString("v1", o.toString()) }
         appContext.contentResolver.notifyChange(ThemeProvider.URI, null)
+    }
+
+    companion object {
+        /** The SharedPreferences file; Deck's accessibility service listens to it. */
+        const val PREFS = "settings"
     }
 }
 

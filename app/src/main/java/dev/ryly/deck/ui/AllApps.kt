@@ -93,6 +93,7 @@ import dev.ryly.deck.Panel
 import dev.ryly.deck.data.AppEntry
 import dev.ryly.deck.data.AppFilter
 import dev.ryly.deck.data.AppSort
+import dev.ryly.deck.data.LaunchFrom
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -122,7 +123,7 @@ fun AllAppsScreen(vm: MainViewModel) {
         includeHidden = false,
         twoTapTouch = true,
         isDim = { it.prefKey in vm.appPrefs.hideAll },
-        onAppClick = { vm.launch(it) },
+        onAppClick = { app, from -> vm.launch(app, from) },
         onAppOptions = { vm.panel = Panel.AppOptions(it) },
         onBack = { vm.allApps = false },
     )
@@ -138,7 +139,7 @@ fun AppBrowserScreen(
     includeHidden: Boolean,
     twoTapTouch: Boolean,
     isDim: (AppEntry) -> Boolean,
-    onAppClick: (AppEntry) -> Unit,
+    onAppClick: (AppEntry, LaunchFrom?) -> Unit,
     onBack: () -> Unit,
     onAppOptions: ((AppEntry) -> Unit)? = null,
     badge: (@Composable BoxScope.(AppEntry) -> Unit)? = null,
@@ -337,7 +338,7 @@ fun AppIconGrid(
     active: Boolean,
     focus: FocusRequester,
     isDim: (AppEntry) -> Boolean,
-    onClick: (AppEntry) -> Unit,
+    onClick: (AppEntry, LaunchFrom?) -> Unit,
     modifier: Modifier = Modifier,
     twoTapTouch: Boolean = true,
     onOptions: ((AppEntry) -> Unit)? = null,
@@ -428,12 +429,13 @@ fun AppIconGrid(
                     val col = i % COLUMNS
                     val req = if (i == 0) first else tileFocuses.getOrPut(i) { FocusRequester() }
                     tileFocuses[i] = req
+                    val from = rememberLaunchSource()
                     GridApp(
                         dim = isDim(app),
                         selected = twoTapTouch && touchedKey == app.key,
                         requireSecondTap = twoTapTouch,
                         onSelect = { touchedKey = app.key },
-                        onClick = { touchedKey = null; onClick(app) },
+                        onClick = { touchedKey = null; onClick(app, from.get()) },
                         onOptions = onOptions?.let { cb -> { cb(app) } },
                         onActiveBounds = { cx, topY ->
                             activeLabel = GridLabelAnchor(app.key, app.label, cx - boxPos.x, topY - boxPos.y, app.hostIcon)
@@ -441,7 +443,7 @@ fun AppIconGrid(
                         onInactive = {
                             if (activeLabel?.key == app.key) activeLabel = null
                         },
-                        modifier = Modifier
+                        modifier = from.modifier
                             .focusRequester(req)
                             // Explicit vertical/edge navigation so Up/Down always stays in the exact same column.
                             .onKeyEvent {

@@ -364,7 +364,7 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
         includeHidden = true,
         twoTapTouch = false,
         isDim = { it.prefKey in hiddenPkgs },
-        onAppClick = { vm.toggleHiddenIn(it, recents) },
+        onAppClick = { app, _ -> vm.toggleHiddenIn(app, recents) },
         onBack = onBack,
         badge = { app ->
             if (app.prefKey in hiddenPkgs) {
@@ -977,6 +977,17 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             listOf(SwipeDown.NONE to "None", SwipeDown.NOTIFICATIONS to "Notifications", SwipeDown.QUICK_SETTINGS to "Quick Settings"),
             s.swipeDown,
         ) { vm.updateSettings(s.copy(swipeDown = it)) }
+    }
+    // Works in every app, so it shows with Home off too. Needs Accessibility (sys/HomeButton.kt).
+    Group("Home button") {
+        val can = vm.access.accessibility
+        SettingRow(
+            "Press twice or hold",
+            description = if (can) "Press twice for the App switcher. Hold for brightness and volume."
+            else "Needs Accessibility, under Setup.",
+            enabled = can,
+            onClick = { vm.updateSettings(s.copy(homeButtonShortcuts = !s.homeButtonShortcuts)) },
+        ) { Switch(can && s.homeButtonShortcuts, null, enabled = can) }
     }
     if (!s.useHome) return
     Group("Quick bar") {

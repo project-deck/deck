@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // Home button pressed while we're already the home task.
         if (intent.hasCategory(Intent.CATEGORY_HOME)) vm.goHome()
+        // The Home button pressed twice (sys/HomeButton.kt): the first press already came home.
+        if (intent.action == dev.ryly.deck.sys.HomeButton.ACTION_SWITCHER && !vm.onboarding) vm.openSwitcher()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

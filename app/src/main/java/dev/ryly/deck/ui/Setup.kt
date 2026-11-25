@@ -203,7 +203,7 @@ fun PermissionsGroup(vm: MainViewModel, only: Set<Grant>? = null) {
         }
         if (shows(Grant.ACCESSIBILITY)) SetupRow(
             Res.drawable.ic_g_lock, "Accessibility", a.accessibility,
-            "Lock the screen, power menu and recent apps. Never reads the screen.",
+            "Lock the screen, power menu, recent apps and Home button shortcuts. Never reads the screen.",
         ) { open(accessibilitySettings(context)) }
         // Android 13+ blocks the two above for apps installed from a file, until this is allowed.
         val blocked = (shows(Grant.NOTIFICATIONS) && !a.notifications) || (shows(Grant.ACCESSIBILITY) && !a.accessibility)

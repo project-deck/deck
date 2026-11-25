@@ -7,13 +7,18 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
 import android.provider.Settings
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** Where on screen an app opens from: [bounds] in screen pixels, and the window animation that grows out of them. */
+class LaunchFrom(val bounds: Rect, val options: Bundle?)
 
 data class AppEntry(
     val component: ComponentName,
@@ -172,18 +177,18 @@ class AppRepository(private val context: Context) {
         return GAME_HINTS.any { p.contains(it) || l.contains(it) }
     }
 
-    fun launch(app: AppEntry) {
+    fun launch(app: AppEntry, from: LaunchFrom? = null) {
         prefs.edit { putLong(app.key, System.currentTimeMillis()) }
         runCatching {
             val id = app.shortcutId
-            if (id != null) launcherApps.startShortcut(app.pkg, id, null, null, Process.myUserHandle())
-            else launcherApps.startMainActivity(app.component, Process.myUserHandle(), null, null)
+            if (id != null) launcherApps.startShortcut(app.pkg, id, from?.bounds, from?.options, Process.myUserHandle())
+            else launcherApps.startMainActivity(app.component, Process.myUserHandle(), from?.bounds, from?.options)
         }
     }
 
-    fun launch(component: ComponentName) {
+    fun launch(component: ComponentName, from: LaunchFrom? = null) {
         prefs.edit { putLong(component.flattenToShortString(), System.currentTimeMillis()) }
-        runCatching { launcherApps.startMainActivity(component, Process.myUserHandle(), null, null) }
+        runCatching { launcherApps.startMainActivity(component, Process.myUserHandle(), from?.bounds, from?.options) }
     }
 
     fun openInfo(app: AppEntry) {

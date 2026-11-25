@@ -225,12 +225,13 @@ fun LauncherScreen(vm: MainViewModel) {
                     .focusRestorer(),
             ) {
                 itemsIndexed(recents, key = { _, a -> a.key }) { index, app ->
+                    val from = rememberLaunchSource()
                     TileName(if (allNames) app.label else null, tile, focusedKey == app.key, app.hostIcon, Modifier.animateItem()) {
                         AppTile(
                             size = tile,
                             selected = touchedKey == app.key,
                             onSelect = { touchedKey = app.key },
-                            onClick = { touchedKey = null; vm.homeButton = null; vm.launch(app) },
+                            onClick = { touchedKey = null; vm.homeButton = null; vm.launch(app, from.get()) },
                             onOptions = { vm.panel = Panel.AppOptions(app) },
                             onFocus = { x ->
                                 focusedKey = app.key; focusedLabel = app.label to app.hostIcon; labelX = x
@@ -241,8 +242,10 @@ fun LauncherScreen(vm: MainViewModel) {
                                 }
                             },
                             // Left off the row's start would jump up to the notifications button; it's reached with Up.
-                            modifier = if (index == 0) Modifier.focusRequester(firstTile)
-                                .focusProperties { left = FocusRequester.Cancel } else Modifier,
+                            modifier = from.modifier.then(
+                                if (index == 0) Modifier.focusRequester(firstTile)
+                                    .focusProperties { left = FocusRequester.Cancel } else Modifier,
+                            ),
                         ) { AppIcon(app.icon, Modifier.fillMaxSize(), fill = app.fillIcon) }
                     }
                 }

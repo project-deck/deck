@@ -416,8 +416,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshApps()
     }
 
-    fun launch(app: AppEntry) {
-        apps.launch(app)
+    fun launch(app: AppEntry, from: dev.ryly.deck.data.LaunchFrom? = null) {
+        apps.launch(app, from)
         allApps = false
         panel = null
     }

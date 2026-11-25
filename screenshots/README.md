@@ -24,6 +24,7 @@ Reference screenshots of every major page across the **Deck** (Android launcher/
   - [Brightness popup](deck/home/brightness.png)
   - [Volume popup](deck/home/volume.png)
   - [Power popup](deck/home/power.png)
+  - [Quick sidebar (hold Home, over any app)](deck/home/quick-sidebar.png)
 - **Settings**
   - [Appearance](deck/settings/appearance.png)
   - [Home](deck/settings/home.png)
