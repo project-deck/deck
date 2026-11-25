@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import dev.ryly.deck.data.SettingsStore
 import dev.ryly.deck.ui.QuickSidebar
+import dev.ryly.deck.ui.SwitcherOverlay
 
 /**
  * Deck's optional accessibility service. Stock Android's only way for an app to lock the screen,
@@ -21,6 +22,7 @@ import dev.ryly.deck.ui.QuickSidebar
  */
 class DeckAccessibility : AccessibilityService() {
     private var sidebar: QuickSidebar? = null
+    private var switcher: SwitcherOverlay? = null
     private var home: HomeButton? = null
     private var filtering = false
 
@@ -31,8 +33,10 @@ class DeckAccessibility : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         val s = QuickSidebar(this)
+        val sw = SwitcherOverlay(this)
         sidebar = s
-        home = HomeButton(this, s)
+        switcher = sw
+        home = HomeButton(this, s, sw)
         settingsPrefs.registerOnSharedPreferenceChangeListener(onSettings)
         applyFilter()
         Access.refresh(this)
@@ -51,6 +55,7 @@ class DeckAccessibility : AccessibilityService() {
         runCatching { settingsPrefs.unregisterOnSharedPreferenceChangeListener(onSettings) }
         home?.reset()
         sidebar?.close(now = true)
+        switcher?.destroy()
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -67,7 +72,7 @@ class DeckAccessibility : AccessibilityService() {
         else info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
         serviceInfo = info
         filtering = on
-        if (!on) { home?.reset(); sidebar?.close() }
+        if (!on) { home?.reset(); sidebar?.close(); switcher?.close() }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -94,5 +99,12 @@ class DeckAccessibility : AccessibilityService() {
         fun powerMenu() = global(GLOBAL_ACTION_POWER_DIALOG)
         fun quickSettings() = global(GLOBAL_ACTION_QUICK_SETTINGS)
         fun recents() = global(GLOBAL_ACTION_RECENTS)
+
+        /** Opens the Quick sidebar on [slider] (see [QuickSidebar.show]); false when the service isn't running. */
+        fun quickSidebar(slider: QuickSidebar.Slider, gamepad: Boolean): Boolean {
+            val s = instance?.sidebar ?: return false
+            s.show(slider, gamepad)
+            return true
+        }
     }
 }

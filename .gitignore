@@ -47,3 +47,6 @@ desktop.ini
 
 # ./deck's default device
 .deck.properties
+
+# Claude worktrees
+.claude/worktrees/

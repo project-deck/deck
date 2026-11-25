@@ -1,12 +1,7 @@
 package dev.ryly.deck.ui
 
 import android.accessibilityservice.AccessibilityService
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.graphics.PixelFormat
-import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,8 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.MotionDurationScale
-import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -38,6 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -45,151 +43,119 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.AndroidUiDispatcher
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.compositionContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.ryly.deck.data.Settings
 import dev.ryly.deck.data.SettingsStore
 import dev.ryly.deck.res.*
 import dev.ryly.deck.sys.DeviceState
 import dev.ryly.deck.ui.common.*
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 /**
  * The Quick sidebar: brightness and volume over whatever is running, opened by holding the Home
- * button ([dev.ryly.deck.sys.HomeButton]). It's an accessibility overlay window, not an activity,
- * so the app under it keeps running. While open it takes the gamepad: Left and Right move between
- * the sliders, Up and Down change them, and B, Home or a tap outside closes it.
+ * button ([dev.ryly.deck.sys.HomeButton]) or Home's Brightness and Volume buttons. It's an
+ * accessibility overlay window ([OverlayWindow]), not an activity, so the app under it keeps
+ * running. With the gamepad, Left and Right move between the sliders, Up and Down change them,
+ * and B, Home or a tap outside closes it.
  */
 class QuickSidebar(private val service: AccessibilityService) {
-    private val wm = service.getSystemService(WindowManager::class.java)
+    enum class Slider { BRIGHTNESS, VOLUME }
+
     private var window: Window? = null
+    /** The slider focused last, which the next opening focuses unless it's asked for another. */
+    private var last = Slider.BRIGHTNESS
 
     val isOpen: Boolean get() = window?.shown?.targetState == true
 
-    fun show() {
-        if (window != null) { window?.shown?.targetState = true; return }
-        val w = runCatching { Window(SettingsStore(service).load()) }.getOrNull() ?: return
+    /**
+     * Opens it with [slider] focused (the last one when null). With [gamepad] false (opened by
+     * touch), nothing is focused until the gamepad is used.
+     */
+    fun show(slider: Slider? = null, gamepad: Boolean = true) {
+        window?.let(::remove)
+        val w = runCatching { Window(SettingsStore(service).load(), slider ?: last, gamepad) }.getOrNull() ?: return
         window = w
-        if (runCatching { wm.addView(w.view, layoutParams()) }.isFailure) { w.dispose(); window = null }
+        if (!w.overlay.add()) remove(w)
     }
 
     /** Slides it out, then removes the window; [now] removes it at once. */
     fun close(now: Boolean = false) {
         val w = window ?: return
-        if (now) remove(w) else w.shown.targetState = false
+        if (now) remove(w) else {
+            w.shown.targetState = false
+            // The app under it gets the gamepad and touches back at once, not after the animation.
+            w.overlay.interactive = false
+        }
     }
 
     private fun remove(w: Window) {
         if (window === w) window = null
-        runCatching { wm.removeViewImmediate(w.view) }
-        w.dispose()
+        w.overlay.remove()
+        w.device.stop()
     }
 
-    private fun layoutParams() = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.MATCH_PARENT,
-        WindowManager.LayoutParams.MATCH_PARENT,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        // Focusable (no FLAG_NOT_FOCUSABLE), so the gamepad comes here while it's open.
-        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-        PixelFormat.TRANSLUCENT,
-    ).apply {
-        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        fitInsetsTypes = 0
-        title = "Deck Quick sidebar"
-    }
-
-    /** One open sidebar: its view, and the lifecycle and live device state behind it. */
-    private inner class Window(settings: Settings) : LifecycleOwner, SavedStateRegistryOwner {
-        private val registry = LifecycleRegistry(this)
-        private val saved = SavedStateRegistryController.create(this)
-        override val lifecycle: Lifecycle get() = registry
-        override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
-
+    /** One open sidebar: its window, and the live device state behind it. */
+    private inner class Window(settings: Settings, slider: Slider, gamepad: Boolean) {
         val shown = MutableTransitionState(false).apply { targetState = true }
         /** Brightness needs Modify system settings; without it its slider is grayed out. */
         private val canBrightness = android.provider.Settings.System.canWrite(service)
-        private val device = DeviceState(service).apply { setMediaPolling(false); start() }
-        private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main + FixedMotion)
-        private val recomposer = Recomposer(scope.coroutineContext)
+        val device = DeviceState(service).apply { setMediaPolling(false); start() }
 
-        private val screenOff = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) = close(now = true)
-        }
-
-        val view = ComposeView(service).apply {
-            setViewTreeLifecycleOwner(this@Window)
-            setViewTreeSavedStateRegistryOwner(this@Window)
-            compositionContext = recomposer
-            // Focused windows decide whether the system bars show: keep them hidden, as the game had them.
-            addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: android.view.View) {
-                    v.windowInsetsController?.apply {
-                        systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                        hide(android.view.WindowInsets.Type.systemBars())
-                    }
-                }
-                override fun onViewDetachedFromWindow(v: android.view.View) {}
-            })
-            setContent {
-                ScaledDensity(settings.uiScale) {
-                    AppTheme(settings.home.theme.isDark(), settings.home, settings.roundedText) {
-                        SidebarContent(shown, device, canBrightness, onClose = { close() })
+        val overlay = OverlayWindow(service, "Deck Quick sidebar", onScreenOff = { remove(this) }) {
+            ScaledDensity(settings.uiScale) {
+                AppTheme(settings.home.theme.isDark(), settings.home, settings.roundedText) {
+                    SidebarContent(
+                        shown, device, canBrightness,
+                        focus = if (canBrightness) slider else Slider.VOLUME,
+                        gamepad = gamepad,
+                        onFocused = { last = it },
+                        onClose = { close() },
+                    )
+                    // Removed once it has slid out.
+                    LaunchedEffect(Unit) {
+                        snapshotFlow { shown.isIdle && !shown.currentState && !shown.targetState }.first { it }
+                        remove(this@Window)
                     }
                 }
             }
         }
-
-        init {
-            saved.performRestore(null)
-            registry.currentState = Lifecycle.State.RESUMED
-            scope.launch { recomposer.runRecomposeAndApplyChanges() }
-            // Removed once it has slid out.
-            scope.launch {
-                snapshotFlow { shown.isIdle && !shown.currentState && !shown.targetState }.first { it }
-                remove(this@Window)
-            }
-            service.registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
-        }
-
-        fun dispose() {
-            runCatching { service.unregisterReceiver(screenOff) }
-            view.disposeComposition()
-            registry.currentState = Lifecycle.State.DESTROYED
-            recomposer.cancel()
-            scope.cancel()
-            device.stop()
-        }
-    }
-
-    private object FixedMotion : MotionDurationScale {
-        override val scaleFactor = 1f
     }
 }
 
 @Composable
-private fun SidebarContent(shown: MutableTransitionState<Boolean>, device: DeviceState, canBrightness: Boolean, onClose: () -> Unit) {
+private fun SidebarContent(
+    shown: MutableTransitionState<Boolean>,
+    device: DeviceState,
+    canBrightness: Boolean,
+    focus: QuickSidebar.Slider,
+    gamepad: Boolean,
+    onFocused: (QuickSidebar.Slider) -> Unit,
+    onClose: () -> Unit,
+) {
     val motion = MaterialTheme.motionScheme
     val scrim by animateFloatAsState(if (shown.targetState) 0.45f else 0f, motion.defaultEffectsSpec(), label = "scrim")
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
+    val brightnessFocus = remember { FocusRequester() }
+    val volumeFocus = remember { FocusRequester() }
+    var hasFocus by remember { mutableStateOf(false) }
+    // Until the gamepad has focused [focus]: the window gaining focus puts it on the first slider by itself.
+    var placed by remember { mutableStateOf(false) }
+    val input = LocalInputModeManager.current
+    // Opened with a button (Home, or Home's Quick bar with the gamepad): gamepad focus from the start.
+    LaunchedEffect(Unit) { if (gamepad) input.requestInputMode(InputMode.Keyboard) }
+    // Opened by touch, nothing is focused until the gamepad is used.
+    LaunchedEffect(input.inputMode) {
+        if (input.inputMode != InputMode.Keyboard) return@LaunchedEffect
         delay(50)
-        runCatching { first.requestFocus() }
+        if (!placed || !hasFocus) {
+            placed = true
+            runCatching { (if (focus == QuickSidebar.Slider.VOLUME) volumeFocus else brightnessFocus).requestFocus() }
+        }
     }
+    // B, Back or Escape with nothing focused (opened by touch) reach the window, not the sliders.
+    BackHandler { onClose() }
+    // Only where the gamepad puts focus counts as the last slider.
+    fun focused(slider: QuickSidebar.Slider) { if (placed && input.inputMode == InputMode.Keyboard) onFocused(slider) }
     Box(
         Modifier
             .fillMaxSize()
@@ -200,7 +166,8 @@ private fun SidebarContent(shown: MutableTransitionState<Boolean>, device: Devic
                 if (e.key != Key.Back && e.key != Key.ButtonB && e.key != Key.Escape) return@onPreviewKeyEvent false
                 if (e.type == KeyEventType.KeyUp) onClose()
                 true
-            },
+            }
+            .onFocusChanged { hasFocus = it.hasFocus },
     ) {
         AnimatedVisibility(
             shown,
@@ -227,14 +194,14 @@ private fun SidebarContent(shown: MutableTransitionState<Boolean>, device: Devic
                 val slider = Modifier.width(96.dp).fillMaxHeight()
                 BigSlider(
                     brightness, device::setBrightness, Res.drawable.ic_brightness_high, colors,
-                    if (canBrightness) slider.focusRequester(first) else slider,
+                    slider.focusRequester(brightnessFocus).onFocusChanged { if (it.hasFocus) focused(QuickSidebar.Slider.BRIGHTNESS) },
                     enabled = canBrightness,
                     corner = 28.dp,
                     track = c.surfaceContainerHighest,
                 )
                 BigSlider(
                     volume, device::setVolume, if (volume <= 0f) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up, colors,
-                    if (canBrightness) slider else slider.focusRequester(first),
+                    slider.focusRequester(volumeFocus).onFocusChanged { if (it.hasFocus) focused(QuickSidebar.Slider.VOLUME) },
                     corner = 28.dp,
                     track = c.surfaceContainerHighest,
                 )

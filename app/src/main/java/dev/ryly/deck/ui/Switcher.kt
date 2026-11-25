@@ -91,7 +91,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.SwitcherApp
 import dev.ryly.deck.data.SwitcherRepository
 import kotlinx.coroutines.delay
@@ -107,27 +106,33 @@ private val CARD_BELOW = 52.dp
  * Tapping the background or B closes it too. Closing the last app goes back Home.
  */
 @Composable
-fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVector1D>, onRelease: (velocity: Float) -> Unit) {
+fun SwitcherScreen(
+    model: SwitcherModel,
+    progress: Animatable<Float, AnimationVector1D>,
+    onRelease: (velocity: Float) -> Unit,
+    /** Below 1 over another app ([SwitcherOverlay]), which shows through, blurred. */
+    backgroundAlpha: Float = 1f,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val layer = LocalFocusLayer.current
     val inputMode = LocalInputModeManager.current.inputMode
 
-    val items = vm.switcherItems
+    val items = model.items
     var armedPkg by remember { mutableStateOf<String?>(null) }
     var focusedPkg by remember { mutableStateOf<String?>(null) }
     // The card being swiped up with touch; its memory shows in the bar, as for a focused card.
     var draggedPkg by remember { mutableStateOf<String?>(null) }
 
-    val windowed by remember { derivedStateOf { vm.switcherItems.filter { it.taskId != null } } }
-    val windowless by remember { derivedStateOf { vm.switcherItems.filter { it.taskId == null } } }
+    val windowed by remember { derivedStateOf { model.items.filter { it.taskId != null } } }
+    val windowless by remember { derivedStateOf { model.items.filter { it.taskId == null } } }
     val ordered by remember { derivedStateOf { windowed + windowless } }
-    val closeAllBg = vm.settings.closeAllBackground
+    val closeAllBg = model.settings.closeAllBackground
     val hasClosable = if (closeAllBg) ordered.isNotEmpty() else items.any { !it.isBackground }
 
     BackHandler {
-        if (armedPkg != null) armedPkg = null else vm.switcherOpen = false
+        if (armedPkg != null) armedPkg = null else model.open = false
     }
 
     val cardFocuses = remember { HashMap<String, FocusRequester>() }
@@ -135,16 +140,19 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
     val closeAllFocus = remember { FocusRequester() }
     val bottomFocus = remember { FocusRequester() }
 
-    fun focusVisibleCard(preferPkg: String? = null) {
+    fun focusVisibleCard(preferPkg: String? = null): String? {
         if (preferPkg != null && ordered.any { it.pkg == preferPkg }) {
-            if (runCatching { cardFocuses[preferPkg]?.requestFocus() }.isSuccess) return
+            if (runCatching { cardFocuses[preferPkg]?.requestFocus() }.isSuccess) return preferPkg
         }
         val visiblePkg = listState.layoutInfo.visibleItemsInfo
             .firstOrNull()
             ?.key as? String
-        val target = visiblePkg ?: ordered.firstOrNull()?.pkg ?: return
+        val target = visiblePkg ?: ordered.firstOrNull()?.pkg ?: return null
         runCatching { cardFocuses[target]?.requestFocus() }
+        return target
     }
+    // The card the switcher focused by itself on opening, until the user moves.
+    var autoPkg by remember { mutableStateOf<String?>(null) }
 
     // Recover gamepad focus reliably when opening with touch or switching back from touch to d-pad,
     // and when the fresh list replaces the one the switcher opened with and drops the focused card.
@@ -153,7 +161,13 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
     LaunchedEffect(inputMode, orderedPkgs) {
         if (inputMode == InputMode.Touch) return@LaunchedEffect
         delay(60)
-        if (layer?.hasFocus != true) focusVisibleCard(focusedPkg)
+        if (layer?.hasFocus != true) {
+            autoPkg = focusVisibleCard(focusedPkg)
+        } else if (focusedPkg != null && focusedPkg == autoPkg && orderedPkgs.firstOrNull() != focusedPkg) {
+            // The fresh list replaced the one it opened with before the user moved: back to the most recent app.
+            listState.scrollToItem(0)
+            autoPkg = focusVisibleCard(orderedPkgs.firstOrNull())
+        }
     }
 
     fun closeOne(app: SwitcherApp) {
@@ -161,10 +175,10 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         val idx = currentOrder.indexOfFirst { it.pkg == app.pkg }
         val nextPkg = currentOrder.getOrNull(idx + 1)?.pkg ?: currentOrder.getOrNull(idx - 1)?.pkg
         if (armedPkg == app.pkg) armedPkg = null
-        vm.switcherItems = vm.switcherItems.filterNot { it.pkg == app.pkg }
+        model.items = model.items.filterNot { it.pkg == app.pkg }
         scope.launch { SwitcherRepository.close(context, listOf(app)) }
         // Nothing left to switch to (or focus): back to Home.
-        if (nextPkg == null) vm.switcherOpen = false
+        if (nextPkg == null) model.open = false
         else if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)
@@ -178,9 +192,9 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         if (toClose.isEmpty()) return
         armedPkg = null
         val remaining = if (closeAllBg) emptyList() else items.filter { it.isBackground }
-        vm.switcherItems = remaining
+        model.items = remaining
         scope.launch { SwitcherRepository.close(context, toClose) }
-        if (remaining.isEmpty()) vm.switcherOpen = false
+        if (remaining.isEmpty()) model.open = false
         else if (inputMode != InputMode.Touch) {
             scope.launch {
                 delay(60)
@@ -189,7 +203,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         }
     }
 
-    val mem = vm.switcherMemory
+    val mem = model.memory
     val totalRamKb = mem.totalKb.coerceAtLeast(1L)
     val currentAppsKb = items.sumOf { it.rssKb }
     val reclaimedKb = (mem.initialAppsKb - currentAppsKb).coerceAtLeast(0L)
@@ -197,14 +211,14 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
     val otherRamKb = (totalRamKb - mem.availKb - mem.initialAppsKb).coerceAtLeast(0L)
     val cachedRamKb = mem.cachedKb.coerceIn(0L, otherRamKb)
     val systemRamKb = (otherRamKb - cachedRamKb).coerceAtLeast(0L)
-    val showCached = vm.settings.switcherCachedRam
+    val showCached = model.settings.switcherCachedRam
     // Cached apps are freed by Android on demand, so count them as free unless the user asks to show them.
     val freeRamKb = (mem.availKb + (if (showCached) 0L else cachedRamKb) + reclaimedKb).coerceAtMost(totalRamKb)
 
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.background.copy(alpha = backgroundAlpha))
             .pointerInput(Unit) {
                 // Runs before the children (Initial pass) but only claims drags that start downward,
                 // so the row still scrolls sideways and cards still swipe up to close.
@@ -235,11 +249,11 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
             }
             // A tap that no card or button took: like B, disarm first, then close.
             .pointerInput(Unit) {
-                detectTapGestures { if (armedPkg != null) armedPkg = null else vm.switcherOpen = false }
+                detectTapGestures { if (armedPkg != null) armedPkg = null else model.open = false }
             },
     ) {
         val side = maxWidth * 0.06f
-        val previews = vm.switcherPreviews
+        val previews = model.previews
         // Previews take the screen's shape, which is the shape of the apps' snapshots.
         val aspect = (maxWidth / maxHeight).coerceIn(0.3f, 3f)
         val previewWidth = minOf((maxWidth * 0.34f).coerceIn(320.dp, 460.dp), maxWidth * 0.8f, maxHeight * 0.5f * aspect)
@@ -265,7 +279,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         RamUsageBar(
             apps = ordered,
             freeRamKb = freeRamKb,
-            systemRamKb = if (vm.settings.switcherSystemRam) systemRamKb else 0L,
+            systemRamKb = if (model.settings.switcherSystemRam) systemRamKb else 0L,
             cachedRamKb = if (showCached) cachedRamKb else 0L,
             highlightedPkg = draggedPkg ?: focusedPkg ?: armedPkg,
             width = ramBarWidth,
@@ -318,7 +332,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                                     },
                                     onSwitch = {
                                         armedPkg = null
-                                        vm.switcherOpen = false
+                                        model.open = false
                                         scope.launch { SwitcherRepository.switchTo(context, app) }
                                     },
                                     onClose = { closeOne(app) },

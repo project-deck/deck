@@ -11,21 +11,30 @@ import android.view.KeyEvent
 import android.view.ViewConfiguration
 import dev.ryly.deck.MainActivity
 import dev.ryly.deck.ui.QuickSidebar
+import dev.ryly.deck.ui.SwitcherOverlay
 
 /**
  * Home button shortcuts, read from [DeckAccessibility]'s key filter, which sees each key before
- * the system acts on it. A press goes home at once, a second press soon after opens the App
- * switcher, and holding it opens the [QuickSidebar] over whatever is running.
+ * the system acts on it. A press goes home, a second press soon after opens the App switcher, and
+ * holding it opens the [QuickSidebar] over whatever is running.
+ *
+ * On Deck's own screen a press goes home at once, and a second press opens Home's App switcher.
+ * In another app a press waits for a possible second press first, which opens the switcher over
+ * that app ([SwitcherOverlay]) instead of going home. A press while that switcher is open closes it.
  *
  * The filter sits in front of every key every app gets, so [onKey] returns at its first line
  * for anything but Home, and the shortcuts' setting turns the filter off altogether.
  */
-class HomeButton(private val service: AccessibilityService, private val sidebar: QuickSidebar) {
+class HomeButton(
+    private val service: AccessibilityService,
+    private val sidebar: QuickSidebar,
+    private val switcher: SwitcherOverlay,
+) {
     private val handler = Handler(Looper.getMainLooper())
     private val doubleTapMs = ViewConfiguration.getDoubleTapTimeout().toLong()
     private val holdMs = ViewConfiguration.getLongPressTimeout().toLong()
 
-    /** When the last press that went home was let go, for spotting a second press. */
+    /** When the last press that went home at once was let go, for spotting a second press. */
     private var lastUpAt = 0L
     /** What the press that's down now has already done, so its release does nothing more. */
     private var handled = false
@@ -47,6 +56,10 @@ class HomeButton(private val service: AccessibilityService, private val sidebar:
         sidebar.show()
     }
 
+    /** A press in another app, let go: goes home unless a second press comes first. */
+    private val later = Runnable { goHome() }
+    private var waiting = false
+
     /** True when the key was used and must not reach the system or the app. */
     fun onKey(e: KeyEvent): Boolean {
         if (e.keyCode != KeyEvent.KEYCODE_HOME) return false
@@ -61,12 +74,27 @@ class HomeButton(private val service: AccessibilityService, private val sidebar:
                 handled = false
                 closing = sidebar.isOpen
                 if (closing) return true
-                if (lastUpAt > 0 && e.eventTime - lastUpAt <= doubleTapMs) {
-                    handled = true
-                    lastUpAt = 0L
-                    openSwitcher()
-                } else {
-                    handler.postDelayed(hold, holdMs)
+                when {
+                    switcher.isOpen -> {
+                        handled = true
+                        cancelWait()
+                        switcher.close()
+                    }
+                    waiting -> {
+                        handled = true
+                        cancelWait()
+                        openSwitcher()
+                    }
+                    lastUpAt > 0 && e.eventTime - lastUpAt <= doubleTapMs -> {
+                        handled = true
+                        lastUpAt = 0L
+                        openSwitcher()
+                    }
+                    else -> {
+                        handler.postDelayed(hold, holdMs)
+                        // A second press may open the switcher over this app: its list loads meanwhile.
+                        if (!deckInFront && Access.now.ownSwitcher) switcher.prefetch()
+                    }
                 }
             }
             KeyEvent.ACTION_UP -> {
@@ -74,7 +102,8 @@ class HomeButton(private val service: AccessibilityService, private val sidebar:
                 when {
                     closing -> { closing = false; sidebar.close() }
                     handled || e.isCanceled -> handled = false
-                    else -> { lastUpAt = e.eventTime; goHome() }
+                    deckInFront -> { lastUpAt = e.eventTime; goHome() }
+                    else -> { lastUpAt = 0L; waiting = true; handler.postDelayed(later, doubleTapMs) }
                 }
             }
         }
@@ -84,24 +113,34 @@ class HomeButton(private val service: AccessibilityService, private val sidebar:
     /** Lets go of a press in progress, when the filter turns off or the service stops. */
     fun reset() {
         handler.removeCallbacks(hold)
+        cancelWait()
         handled = false
         closing = false
         lastUpAt = 0L
     }
 
+    private fun cancelWait() {
+        handler.removeCallbacks(later)
+        waiting = false
+    }
+
     /** The same as the system's Home: on Deck's own screen it ends in `MainActivity.onNewIntent`. */
     private fun goHome() {
+        waiting = false
         ownHomeKeys = 2
         ownHomeUntil = SystemClock.uptimeMillis() + OWN_HOME_MS
         if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) ownHomeKeys = 0
     }
 
-    /** Deck's own App switcher when Deck is the home app and can show it, Android's recents otherwise. */
+    /**
+     * Deck's own App switcher when it can list running apps: Home's when Deck is in front (the
+     * first press already came home), over the app otherwise. Android's recents when it can't.
+     */
     private fun openSwitcher() {
         val a = Access.now
-        if (a.isHome && a.ownSwitcher) {
-            val ok = runCatching { service.startActivity(switcherIntent(service)) }.isSuccess
-            if (ok) return
+        if (a.ownSwitcher) {
+            if (!deckInFront) { switcher.show(); return }
+            if (a.isHome && runCatching { service.startActivity(switcherIntent(service)) }.isSuccess) return
         }
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
     }
@@ -111,6 +150,9 @@ class HomeButton(private val service: AccessibilityService, private val sidebar:
         const val ACTION_SWITCHER = "dev.ryly.deck.action.APP_SWITCHER"
 
         private const val OWN_HOME_MS = 1_000L
+
+        /** Deck's activity is resumed (MainActivity), so a press needn't wait for a second one. */
+        @Volatile var deckInFront = false
 
         fun switcherIntent(context: Context) = Intent(ACTION_SWITCHER)
             .setClass(context, MainActivity::class.java)

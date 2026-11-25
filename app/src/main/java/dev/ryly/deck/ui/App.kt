@@ -180,7 +180,7 @@ private fun AppContent(vm: MainViewModel) {
                                     swFling[0] = v.coerceAtLeast(0f)
                                     vm.openSwitcher()
                                 } else {
-                                    vm.cancelSwitcher()
+                                    vm.switcher.cancel()
                                     scope.launch { sw.animateTo(0f, SCREEN_SPRING, initialVelocity = v.coerceAtMost(0f)) }
                                 }
                             }
@@ -200,7 +200,7 @@ private fun AppContent(vm: MainViewModel) {
                     onDragCancel = {
                         when (mode) {
                             Swipe.NOTIFICATIONS -> releaseNotif(0f)
-                            Swipe.SWITCHER -> { vm.cancelSwitcher(); scope.launch { sw.animateTo(0f, SCREEN_SPRING) } }
+                            Swipe.SWITCHER -> { vm.switcher.cancel(); scope.launch { sw.animateTo(0f, SCREEN_SPRING) } }
                             Swipe.DECK -> scope.launch { progress.animateTo(0f, SCREEN_SPRING) }
                             else -> {}
                         }
@@ -217,7 +217,7 @@ private fun AppContent(vm: MainViewModel) {
                             }
                             else -> when (up) {
                                 SwipeUp.SWITCHER -> when {
-                                    vm.access.ownSwitcher -> Swipe.SWITCHER.also { vm.loadSwitcher() }
+                                    vm.access.ownSwitcher -> Swipe.SWITCHER.also { vm.switcher.load() }
                                     vm.access.hasSwitcher -> Swipe.SYSTEM_RECENTS
                                     else -> Swipe.IGNORED
                                 }
@@ -305,7 +305,7 @@ private fun AppContent(vm: MainViewModel) {
                         blocked = !vm.switcherOpen || vm.settingsOpen || panelOpen,
                         Modifier.fillMaxSize().graphicsLayer { alpha = smooth(sw.value) },
                     ) {
-                        SwitcherScreen(vm, sw, ::releaseSwitcher)
+                        SwitcherScreen(vm.switcher, sw, ::releaseSwitcher)
                     }
                 }
 

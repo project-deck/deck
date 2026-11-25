@@ -180,8 +180,14 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onPause() {
+        dev.ryly.deck.sys.HomeButton.deckInFront = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        dev.ryly.deck.sys.HomeButton.deckInFront = true
         hideSystemBars()
         Access.refresh(this)
         lastInput = SystemClock.uptimeMillis()
@@ -199,6 +205,8 @@ class MainActivity : ComponentActivity() {
             val shortcuts = vm.access.accessibility && vm.settings.homeButtonShortcuts
             val wait = if (shortcuts && vm.foreground && vm.onPlainHome) HOME_FOCUS_WAIT_MS else 0L
             vm.goHome(wait)
+            // The switcher's list loads meanwhile, so it opens with the apps where they'll stay.
+            if (wait > 0) vm.switcher.load()
         }
         // The Home button pressed twice (sys/HomeButton.kt): the first press already came home.
         if (intent.action == dev.ryly.deck.sys.HomeButton.ACTION_SWITCHER && !vm.onboarding) vm.openSwitcher()

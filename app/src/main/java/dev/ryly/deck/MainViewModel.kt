@@ -25,9 +25,6 @@ import dev.ryly.deck.data.PageInfo
 import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Settings
 import dev.ryly.deck.data.SettingsStore
-import dev.ryly.deck.data.SwitcherApp
-import dev.ryly.deck.data.SwitcherMemory
-import dev.ryly.deck.data.SwitcherRepository
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.sys.DeviceState
@@ -191,9 +188,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         deckPage = 0
     }
     var allApps by mutableStateOf(false)
-    var switcherOpen by mutableStateOf(false)
-    var switcherItems by mutableStateOf<List<SwitcherApp>>(emptyList())
-    var switcherMemory by mutableStateOf(SwitcherMemory())
+    /** Home's App switcher. */
+    val switcher = dev.ryly.deck.ui.SwitcherModel(app, viewModelScope, { settings }, { access })
+    var switcherOpen: Boolean
+        get() = switcher.open
+        set(v) { switcher.open = v }
     var notificationsOpen by mutableStateOf(false)
     /** 0 = Games, 1 = Software. */
     var allAppsTab by mutableStateOf(0)
@@ -320,7 +319,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var loadJob: Job? = null
-    private var switcherJob: Job? = null
     private val unregisterApps = apps.registerChanges { pkg ->
         if (pkg.isNotEmpty()) apps.invalidate(pkg)
         refreshApps()
@@ -445,7 +443,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun releaseMemory() {
         dev.ryly.deck.data.Icons.clear()
         photos.clearCache()
-        if (!switcherOpen) switcherItems = switcherItems.map { it.copy(preview = null) }
+        switcher.dropPreviews()
         web.releasePictures()
     }
 
@@ -498,42 +496,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun openSwitcher(fromQuickBar: Boolean = false) {
         if (!fromQuickBar) homeButton = null
-        if (access.ownSwitcher) loadSwitcher(open = true) else dev.ryly.deck.sys.SystemActions.systemRecents()
-    }
-
-    /** Drops a load started by a Home swipe that didn't open the switcher. */
-    /** The App switcher shows app previews: this device can read them and they're turned on. */
-    val switcherPreviews: Boolean get() = access.switcherPreviews && settings.switcherPreviews
-
-    fun cancelSwitcher() { if (!switcherOpen) switcherJob?.cancel() }
-
-    /**
-     * Loads the switcher's apps; a Home swipe starts this before the switcher opens. [open] opens it
-     * at once with the last list, which the new one replaces when the shell scan is done.
-     */
-    fun loadSwitcher(open: Boolean = false) {
-        if (!access.ownSwitcher) return
-        if (open) switcherOpen = true
-        if (open && switcherJob?.isActive == true) return
-        switcherJob?.cancel()
-        val ctx = getApplication<Application>()
-        if (switcherMemory.totalKb <= 1L) {
-            val (t, a) = SwitcherRepository.readMemoryInfo(ctx)
-            switcherMemory = SwitcherMemory(totalKb = t, availKb = a)
-        }
-        switcherJob = viewModelScope.launch {
-            val snap = SwitcherRepository.load(ctx)
-            // Keep the previews already shown until fresh ones load, so the cards don't blink.
-            val shown = switcherItems.mapNotNull { a -> a.taskId?.let { id -> a.preview?.let { id to it } } }.toMap()
-            switcherItems = snap.apps.map { a -> a.taskId?.let(shown::get)?.let { a.copy(preview = it) } ?: a }
-            switcherMemory = snap.memory
-            if (!switcherPreviews) return@launch
-            for (app in snap.apps) {
-                val tid = app.taskId ?: continue
-                val bmp = SwitcherRepository.loadPreview(tid) ?: continue
-                switcherItems = switcherItems.map { if (it.pkg == app.pkg) it.copy(preview = bmp) else it }
-            }
-        }
+        if (access.ownSwitcher) switcher.load(open = true) else dev.ryly.deck.sys.SystemActions.systemRecents()
     }
 
     fun openGallery() {

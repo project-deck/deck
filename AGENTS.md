@@ -26,7 +26,7 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **App grid**: the grid of app tiles (`AppIconGrid`). Reuse it wherever apps appear as a grid.
 - **Gallery**: screenshots and saved images (not camera photos), with an album filter and a full-screen viewer. **Screenshot albums** in Settings picks which albums it shows (Screenshots and Pictures by default).
 - **App switcher**, **Notifications panel**, **Settings**.
-- **Quick sidebar**: brightness and volume over any app, opened by holding the Home button. An accessibility overlay window, so the app under it keeps running (`ui/QuickSidebar.kt`). Pressing Home twice opens the App switcher (`sys/HomeButton.kt`). Both need Accessibility.
+- **Quick sidebar**: brightness and volume over any app, opened by holding the Home button or Home's Brightness and Volume buttons. An accessibility overlay window, so the app under it keeps running (`ui/QuickSidebar.kt`). Pressing Home twice opens the App switcher (`sys/HomeButton.kt`). Both need Accessibility.
 - **Settings tabs**: the vertical list of Settings sections on the left (Setup, Appearance, Home, Deck, Integrations, About). Not "sidebar".
 - **Setup**: the Settings tab that lists each kind of **access** Deck can use (Notification access, Accessibility, Shizuku, root...), what it turns on, and whether this device has it.
 - **Access level**: how much access Deck has, shown at the top of Setup: Level 1 **Stock** (a normal app, plus the permissions Setup lists), Level 2 **Shizuku (ADB)**, Level 3 **Root**. Each level includes the ones before it. Level 4, Deck running the whole system shell (App switcher, navigation, notifications, Quick Settings), is planned. See [access levels](docs/access-levels.md).

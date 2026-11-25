@@ -507,6 +507,11 @@ private fun SystemDock(
         val volume = if (still) 1f else liveVolume
 
         val hidden = vm.settings.hiddenQuickButtons
+        // With Accessibility, Brightness and Volume open the Quick sidebar, as holding Home does;
+        // with the gamepad its slider has focus, by touch nothing does.
+        val modes = LocalInputModeManager.current
+        fun quickSidebar(slider: QuickSidebar.Slider) =
+            dev.ryly.deck.sys.DeckAccessibility.quickSidebar(slider, gamepad = modes.inputMode == InputMode.Keyboard)
         val access = vm.access
         // Buttons this device can't do at all are hidden too (see sys/Access.kt).
         fun shown(q: QuickButton) = q !in hidden && (q != QuickButton.SWITCHER || access.hasSwitcher)
@@ -573,7 +578,8 @@ private fun SystemDock(
         if (shown(QuickButton.BRIGHTNESS)) Leftmost(QuickButton.BRIGHTNESS) {
             // Without Modify system settings, it opens Setup, where Deck can be allowed to.
             B("BRIGHTNESS", Res.drawable.ic_brightness_6, "Brightness ${(brightness * 100).roundToInt()}%", Hue.AMBER) {
-                if (access.canSetBrightness) vm.panel = Panel.Brightness else vm.openSettings(SettingsSection.SETUP)
+                if (!access.canSetBrightness) vm.openSettings(SettingsSection.SETUP)
+                else if (!quickSidebar(QuickSidebar.Slider.BRIGHTNESS)) vm.panel = Panel.Brightness
             }
         }
         if (shown(QuickButton.VOLUME)) Leftmost(QuickButton.VOLUME) { B(
@@ -582,7 +588,7 @@ private fun SystemDock(
                 volume <= 0f -> Res.drawable.ic_volume_off; volume < 0.5f -> Res.drawable.ic_g_volume_down; else -> Res.drawable.ic_volume_up
             },
             "Volume ${(volume * 100).roundToInt()}%", Hue.PINK, dim = volume <= 0f,
-        ) { vm.panel = Panel.Volume } }
+        ) { if (!quickSidebar(QuickSidebar.Slider.VOLUME)) vm.panel = Panel.Volume } }
         // Settings and Power always show. Long-press Settings opens Android's settings.
         Box(if (first == null) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier) { B("SETTINGS", Res.drawable.ic_settings, "Settings", null, onLong = { start(AppRepository.SETTINGS) }) {
             vm.openSettings(SettingsSection.APPEARANCE)
