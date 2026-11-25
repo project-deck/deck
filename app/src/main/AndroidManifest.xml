@@ -35,6 +35,8 @@
     <!-- Media management: Gallery deletes photos without Android asking a second time. -->
     <uses-permission android:name="android.permission.MANAGE_MEDIA"
         tools:ignore="ProtectedPermissions" />
+    <!-- App options: Uninstall opens Android's uninstall confirmation dialog. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <queries>
         <!-- Setup: whether Shizuku is installed. -->

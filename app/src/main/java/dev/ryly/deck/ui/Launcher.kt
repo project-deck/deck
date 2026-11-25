@@ -55,10 +55,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +69,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -78,6 +81,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -104,6 +108,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import java.util.Calendar
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // Layout fractions measured from the Switch 2 home screen (relative to screen height/width).
@@ -112,17 +117,23 @@ private const val TILE = 0.355f
 private const val DOCK_CENTER = 0.776f
 private const val SIDE = 0.083f
 
+private data class FocusedTile(val key: String, val label: String, val icon: IconRef?)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherScreen(vm: MainViewModel) {
     val context = LocalContext.current
     val recents = vm.recents
     val listState = rememberLazyListState()
-    var focusedLabel by remember { mutableStateOf<Pair<String, IconRef?>?>(null) }
+    val scope = rememberCoroutineScope()
     var focusedKey by remember { mutableStateOf<String?>(null) }
-    var labelX by remember { mutableFloatStateOf(0f) }
-    var buttonLabel by remember { mutableStateOf<String?>(null) }
-    var buttonX by remember { mutableFloatStateOf(0f) }
+    /** Last focused tile in Recents, so Down from the Notifications icon returns to it. */
+    var lastRecentKey by remember { mutableStateOf<String?>(null) }
+    /** Per-tile center X in root coordinates, so outgoing/incoming titles each stay over their own tile. */
+    val tileCenters = remember { mutableStateMapOf<String, Float>() }
+    val tileFocuses = remember { HashMap<String, FocusRequester>() }
+    var focusedButton by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val buttonCenters = remember { mutableStateMapOf<String, Float>() }
     var touchedKey by remember { mutableStateOf<String?>(null) }
     val inputModes = LocalInputModeManager.current
     val inputMode = inputModes.inputMode
@@ -139,11 +150,50 @@ fun LauncherScreen(vm: MainViewModel) {
     val buttons = remember { mutableMapOf<String, FocusRequester>() }
     fun focusButton(): Boolean {
         val r = vm.homeButton?.let { buttons[it] } ?: return false
-        return runCatching { r.requestFocus() }.isSuccess
+        val ok = runCatching { r.requestFocus() }.getOrDefault(false)
+        if (ok) vm.homeButton = null
+        return ok
+    }
+    fun focusRecentAt(targetIndex: Int) {
+        val total = recents.size + 1
+        if (targetIndex !in 0 until total) return
+        val key = if (targetIndex < recents.size) recents[targetIndex].key else "all"
+        val existing = tileFocuses[key]
+        if (existing != null && listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex } &&
+            runCatching { existing.requestFocus() }.getOrDefault(false)) return
+        scope.launch {
+            listState.scrollToItem(targetIndex)
+            repeat(4) {
+                withFrameNanos { }
+                val r = tileFocuses[key]
+                if (r != null && runCatching { r.requestFocus() }.getOrDefault(false)) return@launch
+            }
+        }
+    }
+    fun focusLastRecent() {
+        val idx = lastRecentKey?.let { k ->
+            if (k == "all") recents.size else recents.indexOfFirst { it.key == k }.takeIf { it >= 0 }
+        } ?: 0
+        focusRecentAt(idx)
+    }
+    fun focusNearestRecent(x: Float) {
+        val bestKey = listState.layoutInfo.visibleItemsInfo.minByOrNull { info ->
+            val k = info.key as? String
+            val cx = k?.let(tileCenters::get) ?: Float.MAX_VALUE
+            abs(cx - x)
+        }?.key as? String
+        val bestReq = bestKey?.let(tileFocuses::get)
+        if (bestReq != null && runCatching { bestReq.requestFocus() }.getOrDefault(false)) return
+        focusRecentAt(0)
     }
     LaunchedEffect(vm.resetTick, recents.firstOrNull()?.key) {
         touchedKey = null
+        lastRecentKey = recents.firstOrNull()?.key
         listState.scrollToItem(0)
+        if (vm.homeButton == null && vm.onPlainHome && inputMode == InputMode.Keyboard && recents.isNotEmpty()) {
+            withFrameNanos { }
+            runCatching { firstTile.requestFocus() }
+        }
         // Land after FocusLayer's own restore (80 ms) when an overlay just closed.
         delay(120)
         if (focusButton()) return@LaunchedEffect
@@ -164,7 +214,9 @@ fun LauncherScreen(vm: MainViewModel) {
     LaunchedEffect(layer?.hasFocus) { vm.homeHasFocus = layer?.hasFocus == true }
     LaunchedEffect(vm.focusFirstTick) {
         if (vm.focusFirstTick == 0 || recents.isEmpty()) return@LaunchedEffect
+        lastRecentKey = recents.firstOrNull()?.key
         listState.scrollToItem(0)
+        withFrameNanos { }
         runCatching { firstTile.requestFocus() }
     }
 
@@ -184,6 +236,7 @@ fun LauncherScreen(vm: MainViewModel) {
         val w = maxWidth - edge.x * 2
         val tile = h * TILE
         val side = w * SIDE
+        val gap = w * 0.019f
 
         StatusBar(
             vm,
@@ -191,78 +244,124 @@ fun LauncherScreen(vm: MainViewModel) {
                 .fillMaxWidth()
                 .padding(top = edge.y + h * 0.107f - 18.dp)
                 .padding(horizontal = edge.x + w * 0.045f),
+            onNotificationsDown = { focusLastRecent() },
         )
 
         // Name of the focused tile, centered over it (unless every tile shows its own).
         val allNames = vm.settings.recentNames == dev.ryly.deck.data.RecentNames.ALWAYS
         val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+        val activeTile = when (val k = focusedKey ?: touchedKey) {
+            null -> null
+            "all" -> FocusedTile("all", "All apps", null)
+            else -> recents.find { it.key == k }?.let { FocusedTile(it.key, it.label, it.hostIcon) }
+        }
         AnimatedContent(
-            focusedLabel.takeUnless { allNames },
+            activeTile.takeUnless { allNames },
             transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
+            contentKey = { it?.key },
             // Sits well clear of the focused tile's ring (the tile scales up on focus).
             modifier = Modifier.fillMaxWidth().offset(y = edge.y + h * ROW_TOP - 50.dp),
             label = "title",
-        ) { label ->
-            if (label != null) CenteredAt(
-                label.first,
-                labelX,
-                MaterialTheme.colorScheme.primary,
-                (tile * 1.6f),
-                icon = label.second,
-            )
+        ) { t ->
+            if (t != null) {
+                var x by remember(t.key) { mutableStateOf(tileCenters[t.key]) }
+                tileCenters[t.key]?.let { x = it }
+                x?.let {
+                    CenteredAt(
+                        t.label,
+                        it,
+                        MaterialTheme.colorScheme.primary,
+                        (tile * 1.6f),
+                        icon = t.icon,
+                    )
+                }
+            }
         }
 
-        // Keep the focused tile (and its ring) the side margin away from the edges.
-        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(edge.x + side)) {
+        // Keep ~60% (between 1/2 and 2/3) of the next tile in view ahead of the focused tile.
+        val lookahead = maxOf(edge.x + side, edge.x + gap + tile * 0.6f)
+        val totalCount = recents.size + 1
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(lookahead)) {
             LazyRow(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = edge.x + side, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(w * 0.019f),
+                horizontalArrangement = Arrangement.spacedBy(gap),
                 modifier = Modifier
                     .fillMaxWidth()
                     // Names sit above the tiles; lift the row so the tiles stay where they were.
-                    .offset(y = edge.y + h * ROW_TOP - 16.dp - if (allNames) NAME_SPACE else 0.dp)
-                    .focusRestorer(),
+                    .offset(y = edge.y + h * ROW_TOP - 16.dp - if (allNames) NAME_SPACE else 0.dp),
             ) {
                 itemsIndexed(recents, key = { _, a -> a.key }) { index, app ->
-                    val from = rememberLaunchSource()
+                    val req = if (index == 0) firstTile else tileFocuses.getOrPut(app.key) { FocusRequester() }
+                    tileFocuses[app.key] = req
                     TileName(if (allNames) app.label else null, tile, focusedKey == app.key, app.hostIcon, Modifier.animateItem()) {
                         AppTile(
                             size = tile,
                             selected = touchedKey == app.key,
                             onSelect = { touchedKey = app.key },
-                            onClick = { touchedKey = null; vm.homeButton = null; vm.launch(app, from.get()) },
+                            onClick = { touchedKey = null; vm.homeButton = null; vm.launch(app) },
                             onOptions = { vm.panel = Panel.AppOptions(app) },
-                            onFocus = { x ->
-                                focusedKey = app.key; focusedLabel = app.label to app.hostIcon; labelX = x
-                            },
-                            onBlur = {
-                                if (focusedKey == app.key) {
-                                    focusedKey = null; focusedLabel = null
+                            onCenterX = { x -> tileCenters[app.key] = x },
+                            onFocusChange = { isFocused ->
+                                if (isFocused) {
+                                    focusedKey = app.key
+                                    lastRecentKey = app.key
+                                } else if (focusedKey == app.key) {
+                                    focusedKey = null
                                 }
                             },
-                            // Left off the row's start would jump up to the notifications button; it's reached with Up.
-                            modifier = from.modifier.then(
-                                if (index == 0) Modifier.focusRequester(firstTile)
-                                    .focusProperties { left = FocusRequester.Cancel } else Modifier,
-                            ),
+                            onDisposeTile = {
+                                if (focusedKey == app.key) focusedKey = null
+                            },
+                            modifier = Modifier
+                                .focusRequester(req)
+                                .then(
+                                    if (index == 0) Modifier
+                                        .focusProperties { left = FocusRequester.Cancel }
+                                        .onPreviewKeyEvent {
+                                            if (it.key == Key.DirectionLeft && it.type == KeyEventType.KeyDown) {
+                                                // Fresh press wraps to the end; holding Left stops at the start.
+                                                if (it.nativeKeyEvent.repeatCount == 0 && totalCount > 1) focusRecentAt(totalCount - 1)
+                                                true
+                                            } else false
+                                        } else Modifier,
+                                ),
                         ) { AppIcon(app.icon, Modifier.fillMaxSize(), fill = app.fillIcon) }
                     }
                 }
                 item(key = "all") {
+                    val req = if (recents.isEmpty()) firstTile else tileFocuses.getOrPut("all") { FocusRequester() }
+                    tileFocuses["all"] = req
                     TileName(if (allNames) "All apps" else null, tile, focusedKey == "all") {
                         AppTile(
                             size = tile,
                             onClick = { touchedKey = null; vm.homeButton = null; vm.allApps = true },
                             onOptions = {},
-                            onFocus = { x ->
-                                focusedKey = "all"; focusedLabel = "All apps" to null; labelX = x
-                            },
-                            onBlur = {
-                                if (focusedKey == "all") {
-                                    focusedKey = null; focusedLabel = null
+                            onCenterX = { x -> tileCenters["all"] = x },
+                            onFocusChange = { isFocused ->
+                                if (isFocused) {
+                                    focusedKey = "all"
+                                    lastRecentKey = "all"
+                                } else if (focusedKey == "all") {
+                                    focusedKey = null
                                 }
                             },
+                            onDisposeTile = {
+                                if (focusedKey == "all") focusedKey = null
+                            },
+                            modifier = Modifier
+                                .focusRequester(req)
+                                .focusProperties {
+                                    right = FocusRequester.Cancel
+                                    if (recents.isEmpty()) left = FocusRequester.Cancel
+                                }
+                                .onPreviewKeyEvent {
+                                    if (it.key == Key.DirectionRight && it.type == KeyEventType.KeyDown) {
+                                        // Fresh press wraps to the start; holding Right stops at the end.
+                                        if (it.nativeKeyEvent.repeatCount == 0 && totalCount > 1) focusRecentAt(0)
+                                        true
+                                    } else false
+                                },
                         ) { AllAppsArt(tile) }
                     }
                 }
@@ -273,20 +372,27 @@ fun LauncherScreen(vm: MainViewModel) {
         SystemDock(
             vm, context,
             buttons = buttons,
-            onFocus = { label, x -> buttonLabel = label; buttonX = x },
-            onBlur = { label -> if (buttonLabel == label) buttonLabel = null },
+            onCenterX = { key, x -> buttonCenters[key] = x },
+            onFocus = { key, label -> focusedButton = key to label },
+            onBlur = { key -> if (focusedButton?.first == key) focusedButton = null },
+            onUp = { x -> focusNearestRecent(x) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = edge.y + h * DOCK_CENTER - dockH / 2)
                 .height(dockH),
         )
         AnimatedContent(
-            buttonLabel,
+            focusedButton,
             transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
+            contentKey = { it?.first },
             modifier = Modifier.fillMaxWidth().offset(y = edge.y + h * DOCK_CENTER + dockH / 2 + 10.dp),
             label = "btn",
-        ) { label ->
-            if (label != null) CenteredAt(label, buttonX, MaterialTheme.colorScheme.primary, 220.dp, small = true)
+        ) { b ->
+            if (b != null) {
+                var x by remember(b.first) { mutableStateOf(buttonCenters[b.first]) }
+                buttonCenters[b.first]?.let { x = it }
+                x?.let { CenteredAt(b.second, it, MaterialTheme.colorScheme.primary, 220.dp, small = true) }
+            }
         }
     }
 }
@@ -323,7 +429,7 @@ fun HomePreview(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
         val dockH = 88.dp
         SystemDock(
-            vm, context, onFocus = { _, _ -> }, onBlur = {}, still = true,
+            vm, context, onCenterX = { _, _ -> }, onFocus = { _, _ -> }, onBlur = {}, onUp = {}, still = true,
             modifier = Modifier.align(Alignment.TopCenter).offset(y = edge.y + h * DOCK_CENTER - dockH / 2).height(dockH),
         )
     }
@@ -372,8 +478,9 @@ private fun AppTile(
     size: Dp,
     onClick: () -> Unit,
     onOptions: () -> Unit,
-    onFocus: (centerX: Float) -> Unit,
-    onBlur: () -> Unit,
+    onCenterX: (Float) -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+    onDisposeTile: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     onSelect: (() -> Unit)? = null,
@@ -390,15 +497,14 @@ private fun AppTile(
         }, motion.fastSpatialSpec(), label = "scale",
     )
     val shape = RoundedCornerShape(size * 0.1f)
-    var centerX by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(active, centerX) { if (active) onFocus(centerX) else onBlur() }
-    DisposableEffect(Unit) { onDispose { onBlur() } }
+    DisposableEffect(Unit) { onDispose { onDisposeTile() } }
 
     Box(
         modifier
             .size(size)
-            .onGloballyPositioned { centerX = it.positionInRoot().x + it.size.width / 2f }
+            .onGloballyPositioned { onCenterX(it.positionInRoot().x + it.size.width / 2f) }
+            .onFocusChanged { onFocusChange(it.isFocused) }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .focusRing(active, shape, gap = 5.dp, width = 4.dp)
             .clip(shape)
@@ -447,8 +553,10 @@ private enum class Hue(val dark: Long, val light: Long) {
 private fun SystemDock(
     vm: MainViewModel,
     context: Context,
-    onFocus: (String, Float) -> Unit,
-    onBlur: (String) -> Unit,
+    onCenterX: (key: String, Float) -> Unit,
+    onFocus: (key: String, label: String) -> Unit,
+    onBlur: (key: String) -> Unit,
+    onUp: (centerX: Float) -> Unit,
     modifier: Modifier,
     still: Boolean = false,
     buttons: MutableMap<String, FocusRequester>? = null,
@@ -478,7 +586,12 @@ private fun SystemDock(
             val r = remember { FocusRequester() }
             if (buttons != null) DisposableEffect(key) { buttons[key] = r; onDispose { buttons.remove(key) } }
             DockButton(
-                icon, label, t, filled, { onFocus(label, it) }, { onBlur(label) }, onLong, glyph, still,
+                icon, label, t, filled,
+                { onCenterX(key, it) },
+                { onFocus(key, label) },
+                { onBlur(key) },
+                onUp,
+                onLong, glyph, still,
                 Modifier.focusRequester(r),
             ) { vm.homeButton = key; onClick() }
         }
@@ -597,8 +710,10 @@ private fun DockButton(
     label: String,
     tint: Color,
     filled: Boolean,
-    onFocus: (Float) -> Unit,
+    onCenterX: (Float) -> Unit,
+    onFocus: () -> Unit,
     onBlur: () -> Unit,
+    onUp: (Float) -> Unit,
     onLongClick: (() -> Unit)?,
     glyph: (@Composable (Color) -> Unit)?,
     still: Boolean,
@@ -616,12 +731,23 @@ private fun DockButton(
     )
     var cx by remember { mutableFloatStateOf(0f) }
     // Keyed on the label too, so a live tooltip (e.g. brightness) updates while focused.
-    LaunchedEffect(focused, cx, label) { if (focused) onFocus(cx) else onBlur() }
+    LaunchedEffect(focused, label) { if (focused) onFocus() else onBlur() }
+    DisposableEffect(Unit) { onDispose { onBlur() } }
     val c = MaterialTheme.colorScheme
     Box(
         modifier
             .size(62.dp)
-            .onGloballyPositioned { cx = it.positionInRoot().x + it.size.width / 2f }
+            .onGloballyPositioned {
+                cx = it.positionInRoot().x + it.size.width / 2f
+                onCenterX(cx)
+            }
+            .onFocusChanged { if (it.isFocused) onFocus() else onBlur() }
+            .onPreviewKeyEvent {
+                if (!still && it.type == KeyEventType.KeyDown && it.key == Key.DirectionUp) {
+                    onUp(cx)
+                    true
+                } else false
+            }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
             .clip(CircleShape)
@@ -675,14 +801,14 @@ fun clockText(format: ClockFormat): Pair<String, String> {
 }
 
 @Composable
-private fun StatusBar(vm: MainViewModel, modifier: Modifier, still: Boolean = false) {
+private fun StatusBar(vm: MainViewModel, modifier: Modifier, still: Boolean = false, onNotificationsDown: (() -> Unit)? = null) {
     val (time, ampm) = clockText(vm.settings.clock)
     val battery by vm.device.battery.collectAsState()
     val c = MaterialTheme.colorScheme
     val big = 24.sp
     val small = 15.sp
     Row(modifier.height(36.dp), verticalAlignment = Alignment.CenterVertically) {
-        NotificationsButton(vm, still)
+        NotificationsButton(vm, still, onDown = onNotificationsDown)
         Spacer(Modifier.weight(1f))
         Text(
             buildAnnotatedString {

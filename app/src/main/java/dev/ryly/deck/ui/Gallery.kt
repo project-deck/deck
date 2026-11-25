@@ -210,7 +210,12 @@ fun GalleryScreen(vm: MainViewModel) {
                         selected = keys.indexOf(album).coerceAtLeast(0),
                         modifier = Modifier
                             .focusRequester(headerFocus)
-                            .focusProperties { down = gridFocus },
+                            .focusProperties {
+                                down = gridFocus
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                            },
                     ) { i -> album = keys[i] }
                 }
 
@@ -243,6 +248,8 @@ fun GalleryScreen(vm: MainViewModel) {
                 }
             }
         }
+
+        DropdownOverlay(menus)
     }
 }
 
@@ -321,10 +328,10 @@ private fun PhotoGrid(
     val tiles = remember { HashMap<Int, FocusRequester>() }
     val first = remember { FocusRequester() }
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
-    // Back to the top for a new album, but not when photos are deleted (that would drop focus).
-    LaunchedEffect(album) { state.scrollToItem(0) }
     // The photo the grid should focus: the last one viewed, or the last one focused.
     var target by remember { mutableIntStateOf(0) }
+    // Back to the top for a new album, but not when photos are deleted (that would drop focus).
+    LaunchedEffect(album) { target = 0; state.scrollToItem(0) }
     // Set while returning from the viewer, so whatever the d-pad focuses first can't replace the target.
     var returning by remember { mutableStateOf(false) }
     LaunchedEffect(returnTick) {

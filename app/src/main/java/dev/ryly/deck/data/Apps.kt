@@ -1,5 +1,6 @@
 package dev.ryly.deck.data
 
+import android.app.ActivityOptions
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
@@ -7,18 +8,16 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
 import android.provider.Settings
+import android.view.View
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-/** Where on screen an app opens from: [bounds] in screen pixels, and the window animation that grows out of them. */
-class LaunchFrom(val bounds: Rect, val options: Bundle?)
+import kotlin.math.roundToInt
 
 data class AppEntry(
     val component: ComponentName,
@@ -177,18 +176,34 @@ class AppRepository(private val context: Context) {
         return GAME_HINTS.any { p.contains(it) || l.contains(it) }
     }
 
-    fun launch(app: AppEntry, from: LaunchFrom? = null) {
-        prefs.edit { putLong(app.key, System.currentTimeMillis()) }
-        runCatching {
-            val id = app.shortcutId
-            if (id != null) launcherApps.startShortcut(app.pkg, id, from?.bounds, from?.options, Process.myUserHandle())
-            else launcherApps.startMainActivity(app.component, Process.myUserHandle(), from?.bounds, from?.options)
-        }
+    /**
+     * Centered scale-up animation for the incoming app window (Level 1 Stock). Android 13 blocks
+     * `makeCustomAnimation` on cross-task launches, whereas `makeScaleUpAnimation` is allowed on
+     * task transitions and scales+fades the incoming window up without sliding Deck away.
+     */
+    private fun launchOptions(host: View?): Bundle? {
+        val v = host?.takeIf { it.width > 0 && it.height > 0 } ?: return null
+        val sw = (v.width * OPEN_INITIAL_SCALE).roundToInt().coerceAtLeast(1)
+        val sh = (v.height * OPEN_INITIAL_SCALE).roundToInt().coerceAtLeast(1)
+        val sx = (v.width - sw) / 2
+        val sy = (v.height - sh) / 2
+        return runCatching { ActivityOptions.makeScaleUpAnimation(v, sx, sy, sw, sh).toBundle() }.getOrNull()
     }
 
-    fun launch(component: ComponentName, from: LaunchFrom? = null) {
+    fun launch(app: AppEntry, host: View? = null): Boolean {
+        prefs.edit { putLong(app.key, System.currentTimeMillis()) }
+        val opts = launchOptions(host)
+        return runCatching {
+            val id = app.shortcutId
+            if (id != null) launcherApps.startShortcut(app.pkg, id, null, opts, Process.myUserHandle())
+            else launcherApps.startMainActivity(app.component, Process.myUserHandle(), null, opts)
+        }.isSuccess
+    }
+
+    fun launch(component: ComponentName, host: View? = null): Boolean {
         prefs.edit { putLong(component.flattenToShortString(), System.currentTimeMillis()) }
-        runCatching { launcherApps.startMainActivity(component, Process.myUserHandle(), from?.bounds, from?.options) }
+        val opts = launchOptions(host)
+        return runCatching { launcherApps.startMainActivity(component, Process.myUserHandle(), null, opts) }.isSuccess
     }
 
     fun openInfo(app: AppEntry) {
@@ -218,6 +233,8 @@ class AppRepository(private val context: Context) {
 
     companion object {
         private const val YEAR = 365L * 24 * 60 * 60 * 1000
+        /** Starting scale of the incoming app window relative to the screen. */
+        private const val OPEN_INITIAL_SCALE = 0.88f
 
         /** Emulators, frontends and game streaming apps rarely declare the game category. */
         private val GAME_HINTS = listOf(

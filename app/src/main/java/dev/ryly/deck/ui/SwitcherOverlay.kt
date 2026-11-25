@@ -7,6 +7,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import dev.ryly.deck.data.Settings
 import dev.ryly.deck.data.SettingsStore
+import dev.ryly.deck.data.SwitcherRepository
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.sys.Access
 import dev.ryly.deck.ui.common.*
@@ -43,6 +44,9 @@ class SwitcherOverlay(private val service: AccessibilityService) {
     /** Starts loading the list, for a [show] that may follow. */
     fun prefetch() = model.load()
 
+    /** Drops a [prefetch] that turned out to be a single Home press, not a double press. */
+    fun cancelPrefetch() = model.cancel()
+
     fun show() {
         if (opening?.isActive == true) return
         // Still sliding out: a new one starts over, with the new list.
@@ -51,6 +55,13 @@ class SwitcherOverlay(private val service: AccessibilityService) {
         model.load()
         opening = scope.launch {
             withTimeoutOrNull(LIST_WAIT_MS) { model.awaitList() }
+            // Capture the live foreground app before adding the overlay window: an app opened for
+            // the first time has no saved Android task snapshot yet, and an older one is stale.
+            val fgTaskId = model.foregroundTaskId
+            if (model.previews && fgTaskId != null) {
+                val bmp = withTimeoutOrNull(CAPTURE_WAIT_MS) { SwitcherRepository.captureScreen() }
+                if (bmp != null) model.setLivePreview(fgTaskId, bmp)
+            }
             model.open = true
             val s = settings
             lateinit var w: OverlayWindow
@@ -92,6 +103,7 @@ class SwitcherOverlay(private val service: AccessibilityService) {
     private fun remove(w: OverlayWindow) {
         if (window === w) window = null
         model.open = false
+        model.onClosed()
         w.remove()
         model.dropPreviews()
     }
@@ -119,6 +131,8 @@ class SwitcherOverlay(private val service: AccessibilityService) {
     }
     private companion object {
         /** The longest it waits for the list before showing the last one. */
-        const val LIST_WAIT_MS = 400L
+        const val LIST_WAIT_MS = 800L
+        /** The longest it waits for a live foreground screen capture before showing the overlay. */
+        const val CAPTURE_WAIT_MS = 500L
     }
 }

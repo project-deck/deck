@@ -115,6 +115,7 @@ class HomeButton(
     /** The same as the system's Home: on Deck's own screen it ends in `MainActivity.onNewIntent`. */
     private fun goHome() {
         waiting = false
+        switcher.cancelPrefetch()
         ownHomeKeys = 2
         ownHomeUntil = SystemClock.uptimeMillis() + OWN_HOME_MS
         if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)) ownHomeKeys = 0

@@ -17,6 +17,8 @@ enum class StartScreen { HOME, DECK }
 enum class RunMode { APP, HOME_APP }
 enum class SwipeUp { NONE, DECK, SWITCHER }
 enum class SwipeDown { NONE, NOTIFICATIONS, QUICK_SETTINGS }
+/** How App switcher CPU percentages are scaled: 0..100% across all cores, or 100% per core. */
+enum class CpuUsageMode { OVERALL, PER_CORE }
 
 /** Quick bar buttons that can be hidden. Settings and Power always show. */
 enum class QuickButton { DECK, SWITCHER, GALLERY, FILES, WIFI, BLUETOOTH, BRIGHTNESS, VOLUME }
@@ -66,6 +68,8 @@ data class Settings(
     val switcherSystemRam: Boolean = false,
     /** The App switcher's memory bar shows cached apps in their own segment instead of counting them as free. */
     val switcherCachedRam: Boolean = false,
+    /** How App switcher CPU usage is scaled: across all cores (0–100%) or per core (100% per core). */
+    val switcherCpuMode: CpuUsageMode = CpuUsageMode.OVERALL,
     /** Albums (MediaStore relative paths) Gallery shows; null = the default, see [PhotoRepository.isDefaultAlbum]. */
     val galleryAlbums: Set<String>? = null,
     /** Gallery has asked which albums to show, the first time it opened. */
@@ -185,6 +189,7 @@ class SettingsStore(context: Context) {
             switcherPreviews = o.optBoolean("switcherPreviews", d.switcherPreviews),
             switcherSystemRam = o.optBoolean("switcherSystemRam", d.switcherSystemRam),
             switcherCachedRam = o.optBoolean("switcherCachedRam", d.switcherCachedRam),
+            switcherCpuMode = e("switcherCpuMode", d.switcherCpuMode, CpuUsageMode.entries.toTypedArray()),
             galleryAlbums = o.optJSONArray("galleryAlbums")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
                 ?: d.galleryAlbums,
             galleryAsked = o.optBoolean("galleryAsked", existing),
@@ -243,7 +248,7 @@ class SettingsStore(context: Context) {
             .put("homeButtonShortcuts", s.homeButtonShortcuts)
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
-            .put("closeAllBackground", s.closeAllBackground).put("switcherPreviews", s.switcherPreviews).put("switcherSystemRam", s.switcherSystemRam).put("switcherCachedRam", s.switcherCachedRam)
+            .put("closeAllBackground", s.closeAllBackground).put("switcherPreviews", s.switcherPreviews).put("switcherSystemRam", s.switcherSystemRam).put("switcherCachedRam", s.switcherCachedRam).put("switcherCpuMode", s.switcherCpuMode.name)
             .apply { s.galleryAlbums?.let { put("galleryAlbums", org.json.JSONArray(it.sorted())) } }
             .put("galleryAsked", s.galleryAsked)
             .put("homeOffAfterMin", s.homeOffAfterMin)

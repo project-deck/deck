@@ -414,10 +414,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshApps()
     }
 
-    fun launch(app: AppEntry, from: dev.ryly.deck.data.LaunchFrom? = null) {
-        apps.launch(app, from)
-        allApps = false
+    /** Weak ref to MainActivity's decor view, used to anchor the centered app-open scale-up. */
+    var hostView: java.lang.ref.WeakReference<android.view.View>? = null
+    /** True while an app launch transition is leaving Deck; drives the launcher exit scale, fade and blur. */
+    var launching by mutableStateOf(false)
+    /** Bumped on every launch so back-to-back launches restart the exit animation cleanly. */
+    var launchTick by mutableStateOf(0); private set
+    /** Close All apps once Deck is covered by the launched app, so Home doesn't flash underneath during exit. */
+    private var closeAllAppsOnStop = false
+
+    fun launch(app: AppEntry) {
+        if (apps.launch(app, hostView?.get())) onAppLaunched()
+    }
+
+    fun launch(component: android.content.ComponentName) {
+        if (apps.launch(component, hostView?.get())) onAppLaunched()
+    }
+
+    private fun onAppLaunched() {
+        launching = true
+        launchTick++
         panel = null
+        if (allApps) closeAllAppsOnStop = true
+    }
+
+    /** Called when another app finishes covering Deck (MainActivity.onStop). */
+    fun onStopped() {
+        launching = false
+        if (closeAllAppsOnStop) {
+            allApps = false
+            closeAllAppsOnStop = false
+        }
+    }
+
+    /** Safety fallback if a launched activity never covered Deck. */
+    fun finishLaunch() {
+        launching = false
+        closeAllAppsOnStop = false
     }
 
     /**
@@ -450,6 +483,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goHome() {
+        launching = false
+        closeAllAppsOnStop = false
         allApps = false
         switcherOpen = false
         notificationsOpen = false
@@ -471,6 +506,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openDeck() {
+        launching = false
+        closeAllAppsOnStop = false
         allApps = false
         switcherOpen = false
         notificationsOpen = false
@@ -483,13 +520,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Deck's own App switcher, or Android's recents when Deck can't list running apps. Only the
-     * Quick bar's button gets focus back when it closes; opened any other way (X, a swipe), Home
+     * Quick bar's button gets focus back when it closes; opened any other way (a swipe), Home
      * keeps the focus it had. The Home button pressed twice opens its own, over any screen
      * ([dev.ryly.deck.ui.SwitcherOverlay]).
      */
     fun openSwitcher(fromQuickBar: Boolean = false) {
         if (!fromQuickBar) homeButton = null
-        if (access.ownSwitcher) switcher.load(open = true) else dev.ryly.deck.sys.SystemActions.systemRecents()
+        if (!access.ownSwitcher) {
+            dev.ryly.deck.sys.SystemActions.systemRecents()
+            return
+        }
+        // Quick bar taps wait briefly for the fresh list so cards don't reorder after opening;
+        // a swipe-up already started loading on drag start and is mid-animation.
+        if (fromQuickBar) switcher.openAfterLoad() else switcher.load(open = true)
     }
 
     fun openGallery() {

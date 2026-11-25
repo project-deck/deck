@@ -30,9 +30,11 @@ object Root {
 
     suspend fun output(cmd: String): String? = exec(cmd)?.takeIf { it.ok }?.out?.toString(Charsets.UTF_8)
 
+    suspend fun rawOutput(cmd: String): ByteArray? = exec(cmd)?.takeIf { it.ok }?.out?.takeIf { it.isNotEmpty() }
+
     suspend fun readBytes(path: String): ByteArray? {
         val safe = path.replace("'", "'\\''")
-        return exec("cat '$safe'")?.takeIf { it.ok }?.out?.takeIf { it.isNotEmpty() }
+        return rawOutput("cat '$safe'")
     }
 
     private val shell = RootShell()

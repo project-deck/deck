@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         vm.foreground = false
+        vm.onStopped()
         vm.device.stop()
         // Another app came to the front: let go of the UI after a while. Not when the screen
         // just turned off, so Deck mode is back at once when it wakes.
@@ -185,6 +186,7 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         Access.refresh(this)
         lastInput = SystemClock.uptimeMillis()
+        vm.launching = false
         vm.idle = Idle.AWAKE
         vm.refreshApps()
         vm.refocusHome()
@@ -193,8 +195,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Home button pressed while we're already the home task.
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) vm.goHome()
+        // Home button pressed while we're already the home task: always land on the most recent app.
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            vm.homeButton = null
+            vm.goHome()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -417,10 +422,11 @@ class MainActivity : ComponentActivity() {
                     if (down) { vm.onGamepadKey(); vm.galleryDeleteTick++ }
                     return true
                 }
-                if (vm.onPlainHome && vm.access.hasSwitcher) {
+                if (vm.onPlainHome) {
                     if (down) {
                         vm.onGamepadKey()
-                        vm.openSwitcher()
+                        vm.homeButton = null
+                        vm.allApps = true
                         swallowKey = event.keyCode
                     }
                     return true
@@ -431,6 +437,7 @@ class MainActivity : ComponentActivity() {
                 if (vm.onPlainHome) {
                     if (down) {
                         vm.onGamepadKey()
+                        vm.homeButton = null
                         vm.allApps = true
                         swallowKey = event.keyCode
                     }

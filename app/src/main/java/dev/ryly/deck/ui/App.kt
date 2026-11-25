@@ -4,8 +4,10 @@ import dev.ryly.deck.ui.common.*
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -25,6 +27,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
@@ -73,6 +76,11 @@ fun App(vm: MainViewModel) = ScaledDensity(vm.settings.uiScale) {
 
 /** Home <-> Deck: critically damped, so the long slide reads as one smooth move. */
 private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.0005f)
+/** Launcher exit when opening an app: scale down, fade out and blur in parallel with the incoming window. */
+private const val LAUNCH_EXIT_MS = 240
+private const val LAUNCH_EXIT_SCALE = 0.90f
+private val LAUNCH_BLUR = 18.dp
+private val LAUNCH_EASING = CubicBezierEasing(0.10f, 0.70f, 0.15f, 1.0f)
 
 /** Which gesture a Home swipe turned into. SYSTEM_RECENTS: swipe up opens Android's recents, when Deck can't show its own App switcher. */
 private enum class Swipe { NONE, IGNORED, NOTIFICATIONS, QUICK_SETTINGS, SWITCHER, SYSTEM_RECENTS, DECK }
@@ -94,7 +102,10 @@ private fun AppContent(vm: MainViewModel) {
     val view = LocalView.current
     // With Deck sounds, widgets play their own sounds instead (edit mode keeps the system ones).
     val sounds = vm.screen != Screen.DECK || (s.tapSounds && (!s.deckSounds || vm.editing))
-    SideEffect { view.isSoundEffectsEnabled = sounds }
+    SideEffect {
+        view.isSoundEffectsEnabled = sounds
+        if (vm.hostView?.get() !== view) vm.hostView = java.lang.ref.WeakReference(view)
+    }
 
     val inputMode = LocalInputModeManager.current
     LaunchedEffect(vm.gamepadTick) {
@@ -135,6 +146,20 @@ private fun AppContent(vm: MainViewModel) {
     val switcher = rememberSwitcherMotion(vm.switcher)
     val sw = switcher.progress
     val switcherBlur = with(LocalDensity.current) { SWITCHER_BLUR.toPx() }
+    val launchExit = remember { Animatable(0f) }
+    val launchBlurPx = with(LocalDensity.current) { LAUNCH_BLUR.toPx() }
+    LaunchedEffect(vm.launching, vm.launchTick) {
+        if (vm.launching) {
+            launchExit.snapTo(0f)
+            launchExit.animateTo(1f, tween(LAUNCH_EXIT_MS, easing = LAUNCH_EASING))
+            // Safety reset if the launched activity never stopped Deck (e.g. a translucent dialog).
+            delay(400)
+            launchExit.animateTo(0f, tween(160, easing = LAUNCH_EASING))
+            vm.finishLaunch()
+        } else {
+            launchExit.snapTo(0f)
+        }
+    }
 
     // Home swipes, per the Swipe up and Swipe down settings. Up pulls the deck or the App switcher in 1:1;
     // down pulls the Notifications panel in 1:1, or opens Android's Quick Settings. There's no swipe back.
@@ -235,88 +260,100 @@ private fun AppContent(vm: MainViewModel) {
             },
     ) {
         val h = constraints.maxHeight.toFloat()
-        if (showHome || vm.screen == Screen.LAUNCHER) {
-            Box(
-                Modifier.fillMaxSize().graphicsLayer {
-                    val p = progress.value
-                    translationY = -p * h
-                    alpha = smooth(1f - p)
-                    // Blurred under the App switcher, which is see-through.
-                    val r = sw.value.coerceIn(0f, 1f) * switcherBlur
-                    renderEffect = if (r >= 1f) BlurEffect(r, r, TileMode.Decal) else null
-                },
-            ) {
-                Themed(false) {
-                    FocusLayer(blocked = overlay || vm.screen != Screen.LAUNCHER, Modifier.fillMaxSize()) {
-                        LauncherScreen(vm)
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                val t = if (vm.launching) launchExit.value else 0f
+                val sc = 1f - (1f - LAUNCH_EXIT_SCALE) * t
+                scaleX = sc
+                scaleY = sc
+                alpha = 1f - t
+                val r = t * launchBlurPx
+                renderEffect = if (r >= 1f) BlurEffect(r, r, TileMode.Clamp) else null
+            },
+        ) {
+            if (showHome || vm.screen == Screen.LAUNCHER) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val p = progress.value
+                        translationY = -p * h
+                        alpha = smooth(1f - p)
+                        // Blurred under the App switcher, which is see-through.
+                        val r = sw.value.coerceIn(0f, 1f) * switcherBlur
+                        renderEffect = if (r >= 1f) BlurEffect(r, r, TileMode.Decal) else null
+                    },
+                ) {
+                    Themed(false) {
+                        FocusLayer(blocked = overlay || vm.screen != Screen.LAUNCHER, Modifier.fillMaxSize()) {
+                            LauncherScreen(vm)
+                        }
                     }
                 }
             }
-        }
-        if (showDeck || vm.screen == Screen.DECK) {
-            Box(
-                Modifier.fillMaxSize().graphicsLayer {
-                    val p = progress.value
-                    translationY = (1f - p) * h
-                    alpha = smooth(p)
-                },
-            ) {
-                Themed(true) {
-                    FocusLayer(blocked = overlay || vm.screen != Screen.DECK, Modifier.fillMaxSize()) {
-                        // Compose's own click sounds for widgets; the view flag above doesn't reach them.
-                        SoundEffectOnInteraction(s.tapSounds && (!s.deckSounds || vm.editing)) { HoldToEditTimeout(vm) { DeckScreen(vm) } }
+            if (showDeck || vm.screen == Screen.DECK) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val p = progress.value
+                        translationY = (1f - p) * h
+                        alpha = smooth(p)
+                    },
+                ) {
+                    Themed(true) {
+                        FocusLayer(blocked = overlay || vm.screen != Screen.DECK, Modifier.fillMaxSize()) {
+                            // Compose's own click sounds for widgets; the view flag above doesn't reach them.
+                            SoundEffectOnInteraction(s.tapSounds && (!s.deckSounds || vm.editing)) { HoldToEditTimeout(vm) { DeckScreen(vm) } }
+                        }
                     }
                 }
             }
-        }
 
-        Themed(vm.screen == Screen.DECK) {
-            Box(Modifier.fillMaxSize()) {
-                AnimatedVisibility(
-                    vm.allApps,
-                    enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
-                    exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
-                        AllAppsScreen(vm)
+            Themed(vm.screen == Screen.DECK) {
+                Box(Modifier.fillMaxSize()) {
+                    AnimatedVisibility(
+                        vm.allApps,
+                        enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        FocusLayer(blocked = !vm.allApps || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
+                            AllAppsScreen(vm)
+                        }
                     }
-                }
 
-                AnimatedVisibility(
-                    vm.galleryOpen,
-                    enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
-                    exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
-                        GalleryScreen(vm)
+                    AnimatedVisibility(
+                        vm.galleryOpen,
+                        enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        FocusLayer(blocked = !vm.galleryOpen || vm.switcherOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
+                            GalleryScreen(vm)
+                        }
                     }
-                }
 
-                SwitcherLayer(vm.switcher, switcher, blocked = vm.settingsOpen || panelOpen)
+                    SwitcherLayer(vm.switcher, switcher, blocked = vm.settingsOpen || panelOpen)
 
-                AnimatedVisibility(
-                    vm.settingsOpen,
-                    enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
-                    exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
-                ) {
-                    FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
-                        SettingsScreen(vm)
+                    AnimatedVisibility(
+                        vm.settingsOpen,
+                        enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.94f) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        FocusLayer(blocked = !vm.settingsOpen || panelOpen, Modifier.fillMaxSize().ownTouches()) {
+                            SettingsScreen(vm)
+                        }
                     }
-                }
 
-                if (notif.value > 0f || vm.notificationsOpen) {
-                    FocusLayer(blocked = !vm.notificationsOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
-                        NotificationsPanel(vm, notif, ::releaseNotif)
+                    if (notif.value > 0f || vm.notificationsOpen) {
+                        FocusLayer(blocked = !vm.notificationsOpen || vm.settingsOpen || panelOpen, Modifier.fillMaxSize()) {
+                            NotificationsPanel(vm, notif, ::releaseNotif)
+                        }
                     }
-                }
 
-                // Over everything but popups, which its steps open (Add desktop, Home Assistant).
-                if (vm.onboarding) Themed(false) {
-                    FocusLayer(blocked = panelOpen, Modifier.fillMaxSize().ownTouches()) { OnboardingScreen(vm) }
-                }
+                    // Over everything but popups, which its steps open (Add desktop, Home Assistant).
+                    if (vm.onboarding) Themed(false) {
+                        FocusLayer(blocked = panelOpen, Modifier.fillMaxSize().ownTouches()) { OnboardingScreen(vm) }
+                    }
 
-                Panels(vm)
-                ChoicePopupHost()
+                    Panels(vm)
+                    ChoicePopupHost()
+                }
             }
         }
 

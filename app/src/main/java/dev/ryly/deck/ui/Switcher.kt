@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -93,6 +94,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.ryly.deck.data.CpuUsageMode
 import dev.ryly.deck.data.SwitcherApp
 import dev.ryly.deck.data.SwitcherRepository
 import kotlinx.coroutines.CoroutineScope
@@ -158,6 +160,7 @@ fun SwitcherLayer(
     blocked: Boolean = false,
     backgroundAlpha: Float = SWITCHER_BACKGROUND_ALPHA,
 ) {
+    LaunchedEffect(model.open) { if (!model.open) model.onClosed() }
     val shown by remember(model, motion) { derivedStateOf { motion.progress.value > 0f || model.open } }
     if (!shown) return
     FocusLayer(
@@ -190,13 +193,18 @@ fun SwitcherScreen(
     val items = model.items
     var armedPkg by remember { mutableStateOf<String?>(null) }
     var focusedPkg by remember { mutableStateOf<String?>(null) }
+    /** Last card that held focus, so returning from Close all lands back on it instead of jumping left. */
+    var lastFocusedPkg by remember { mutableStateOf<String?>(null) }
     // The card being swiped up with touch; its memory shows in the bar, as for a focused card.
     var draggedPkg by remember { mutableStateOf<String?>(null) }
+    /** Only animate card sliding when the user closes a card, never when a fresh scan replaces the list. */
+    var animateRemoval by remember { mutableStateOf(false) }
 
     val windowed by remember { derivedStateOf { model.items.filter { it.taskId != null } } }
     val windowless by remember { derivedStateOf { model.items.filter { it.taskId == null } } }
     val ordered by remember { derivedStateOf { windowed + windowless } }
     val closeAllBg = model.settings.closeAllBackground
+    val cpuPerCore = model.settings.switcherCpuMode == CpuUsageMode.PER_CORE
     val hasClosable = if (closeAllBg) ordered.isNotEmpty() else items.any { !it.isBackground }
 
     BackHandler {
@@ -210,10 +218,13 @@ fun SwitcherScreen(
 
     fun focusVisibleCard(preferPkg: String? = null): String? {
         if (preferPkg != null && ordered.any { it.pkg == preferPkg }) {
-            if (runCatching { cardFocuses[preferPkg]?.requestFocus() }.isSuccess) return preferPkg
+            val req = cardFocuses[preferPkg]
+            if (req != null && runCatching { req.requestFocus() }.getOrDefault(false)) return preferPkg
         }
-        val visiblePkg = listState.layoutInfo.visibleItemsInfo
-            .firstOrNull()
+        val info = listState.layoutInfo
+        val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2
+        val visiblePkg = info.visibleItemsInfo
+            .minByOrNull { abs(it.offset + it.size / 2 - mid) }
             ?.key as? String
         val target = visiblePkg ?: ordered.firstOrNull()?.pkg ?: return null
         runCatching { cardFocuses[target]?.requestFocus() }
@@ -222,19 +233,36 @@ fun SwitcherScreen(
     // The card the switcher focused by itself on opening, until the user moves.
     var autoPkg by remember { mutableStateOf<String?>(null) }
 
-    // Recover gamepad focus reliably when opening with touch or switching back from touch to d-pad,
-    // and when the fresh list replaces the one the switcher opened with and drops the focused card.
+    // Re-opening mid-exit starts fresh at the most recent app.
+    LaunchedEffect(model.open) {
+        if (model.open) {
+            armedPkg = null
+            lastFocusedPkg = null
+            autoPkg = null
+        }
+    }
+
+    // A fresh scan replaced the list (e.g. Home swipe-up opened before the scan finished): snap
+    // back to the most recent app if the user hasn't moved yet, without animating a reorder.
+    LaunchedEffect(model.listVersion) {
+        animateRemoval = false
+        if (focusedPkg == null || focusedPkg == autoPkg) {
+            listState.scrollToItem(0)
+            if (inputMode != InputMode.Touch) {
+                withFrameNanos { }
+                autoPkg = focusVisibleCard(ordered.firstOrNull()?.pkg)
+            }
+        }
+    }
+
+    // Recover gamepad focus reliably when opening or switching back from touch to d-pad.
     LaunchedEffect(inputMode) { if (inputMode == InputMode.Touch) armedPkg = null }
     val orderedPkgs = remember(ordered) { ordered.map { it.pkg } }
     LaunchedEffect(inputMode, orderedPkgs) {
         if (inputMode == InputMode.Touch) return@LaunchedEffect
         delay(60)
         if (layer?.hasFocus != true) {
-            autoPkg = focusVisibleCard(focusedPkg)
-        } else if (focusedPkg != null && focusedPkg == autoPkg && orderedPkgs.firstOrNull() != focusedPkg) {
-            // The fresh list replaced the one it opened with before the user moved: back to the most recent app.
-            listState.scrollToItem(0)
-            autoPkg = focusVisibleCard(orderedPkgs.firstOrNull())
+            autoPkg = focusVisibleCard(lastFocusedPkg)
         }
     }
 
@@ -243,13 +271,22 @@ fun SwitcherScreen(
         val idx = currentOrder.indexOfFirst { it.pkg == app.pkg }
         val nextPkg = currentOrder.getOrNull(idx + 1)?.pkg ?: currentOrder.getOrNull(idx - 1)?.pkg
         if (armedPkg == app.pkg) armedPkg = null
-        model.items = model.items.filterNot { it.pkg == app.pkg }
+        animateRemoval = true
+        // Move focus to the neighbor before removing the card so focus never drops or jumps.
+        val nextReq = nextPkg?.let(cardFocuses::get)
+        val movedNow = nextReq != null && inputMode != InputMode.Touch &&
+            runCatching { nextReq.requestFocus() }.getOrDefault(false)
+        if (movedNow) {
+            focusedPkg = nextPkg
+            lastFocusedPkg = nextPkg
+        }
+        model.removeApps(setOf(app.pkg))
         scope.launch { SwitcherRepository.close(context, listOf(app)) }
         // Nothing left to switch to (or focus): back to Home.
         if (nextPkg == null) model.open = false
-        else if (inputMode != InputMode.Touch) {
+        else if (!movedNow && inputMode != InputMode.Touch) {
             scope.launch {
-                delay(60)
+                withFrameNanos { }
                 focusVisibleCard(nextPkg)
             }
         }
@@ -259,13 +296,17 @@ fun SwitcherScreen(
         val toClose = if (closeAllBg) ordered else items.filter { !it.isBackground }
         if (toClose.isEmpty()) return
         armedPkg = null
+        animateRemoval = true
         val remaining = if (closeAllBg) emptyList() else items.filter { it.isBackground }
-        model.items = remaining
+        if (remaining.isNotEmpty() && inputMode != InputMode.Touch) {
+            runCatching { cardFocuses[remaining.first().pkg]?.requestFocus() }
+        }
+        model.removeApps(toClose.map { it.pkg }.toSet())
         scope.launch { SwitcherRepository.close(context, toClose) }
         if (remaining.isEmpty()) model.open = false
         else if (inputMode != InputMode.Touch) {
             scope.launch {
-                delay(60)
+                withFrameNanos { }
                 focusVisibleCard(remaining.first().pkg)
             }
         }
@@ -384,6 +425,7 @@ fun SwitcherScreen(
                                     app = app,
                                     width = widthOf(app),
                                     previews = hasPreview(app),
+                                    cpuPerCore = cpuPerCore,
                                     aspect = aspect,
                                     offscreenPx = screenHeightPx,
                                     armed = armedPkg == app.pkg,
@@ -395,8 +437,12 @@ fun SwitcherScreen(
                                         else if (draggedPkg == app.pkg) draggedPkg = null
                                     },
                                     onFocused = { f ->
-                                        if (f) focusedPkg = app.pkg
-                                        else if (focusedPkg == app.pkg) focusedPkg = null
+                                        if (f) {
+                                            focusedPkg = app.pkg
+                                            lastFocusedPkg = app.pkg
+                                        } else if (focusedPkg == app.pkg) {
+                                            focusedPkg = null
+                                        }
                                     },
                                     onSwitch = {
                                         armedPkg = null
@@ -405,7 +451,7 @@ fun SwitcherScreen(
                                     },
                                     onClose = { closeOne(app) },
                                     onDown = { runCatching { bottomFocus.requestFocus() } },
-                                    modifier = Modifier.animateItem(),
+                                    modifier = if (animateRemoval) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier,
                                 )
                             }
                             cards(windowed)
@@ -438,7 +484,7 @@ fun SwitcherScreen(
                     .onKeyEvent {
                         if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (it.key) {
-                            Key.DirectionUp -> { if (ordered.isNotEmpty()) focusVisibleCard(focusedPkg); true }
+                            Key.DirectionUp -> { if (ordered.isNotEmpty()) focusVisibleCard(lastFocusedPkg); true }
                             Key.DirectionLeft, Key.DirectionRight, Key.DirectionDown -> true
                             else -> false
                         }
@@ -454,6 +500,8 @@ private fun SwitcherCard(
     width: Dp,
     /** Show the app's last screen at [aspect]; false shows a big square icon, like Recents. */
     previews: Boolean,
+    /** True: 100% per core (can exceed 100%); false: 0–100% across all cores. */
+    cpuPerCore: Boolean,
     aspect: Float,
     offscreenPx: Float,
     armed: Boolean,
@@ -509,7 +557,8 @@ private fun SwitcherCard(
     val c = MaterialTheme.colorScheme
     val previewShape = if (previews) RoundedCornerShape(24.dp) else RoundedCornerShape(width * 0.1f)
     // A service always shows its CPU use, even when idle.
-    val cpuText = remember(app.cpuPct, app.isBackground) { formatCpu(app.cpuPct, always = app.isBackground) }
+    val shownCpu = if (cpuPerCore) app.cpuPct else app.cpuPct / SwitcherRepository.cpuCores
+    val cpuText = remember(shownCpu, app.isBackground) { formatCpu(shownCpu, always = app.isBackground) }
 
     Box(
         modifier

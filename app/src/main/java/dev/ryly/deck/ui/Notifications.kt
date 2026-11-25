@@ -75,6 +75,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -89,7 +90,7 @@ import kotlinx.coroutines.launch
 
 /** Top-left of Home: bell (or DND) with the notification count. Opens the notifications panel. */
 @Composable
-fun NotificationsButton(vm: MainViewModel, still: Boolean = false) {
+fun NotificationsButton(vm: MainViewModel, still: Boolean = false, onDown: (() -> Unit)? = null) {
     val live by NotificationService.items.collectAsState()
     val liveDnd by vm.device.dnd.collectAsState()
     // Still: as on a device with no notifications (the wizard's preview of Home).
@@ -110,6 +111,19 @@ fun NotificationsButton(vm: MainViewModel, still: Boolean = false) {
             .focusRing(focused, CircleShape, gap = 3.dp, width = 3.dp)
             .clip(CircleShape)
             .background(if (count > 0) c.surfaceContainerHigh else Color.Transparent)
+            .focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                up = FocusRequester.Cancel
+            }
+            .then(
+                if (onDown == null) Modifier else Modifier.onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown) {
+                        onDown()
+                        true
+                    } else false
+                },
+            )
             .then(if (still) Modifier else Modifier.clickable(interaction, ripple()) { vm.homeButton = null; vm.notificationsOpen = true })
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

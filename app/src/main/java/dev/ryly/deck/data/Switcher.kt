@@ -36,6 +36,8 @@ data class SwitcherMemory(
 data class SwitcherSnapshot(
     val apps: List<SwitcherApp>,
     val memory: SwitcherMemory,
+    /** Task id of the currently visible foreground app (Recent #0), or null when Deck/home is in front. */
+    val foregroundTaskId: Int? = null,
 )
 
 object SwitcherRepository {
@@ -111,7 +113,7 @@ object SwitcherRepository {
         val pm = context.packageManager
 
         val bgPkgs = parseForegroundServicePackages(servicesText, selfPkg)
-        val recents = parseLoadedRecents(recentsText, selfPkg)
+        val (recents, foregroundTaskId) = parseLoadedRecents(recentsText, selfPkg)
         val (usage, pidToPkg) = parseProcessUsage(psText)
 
         fun resolve(pkg: String, taskId: Int?, component: String?, bg: Boolean): SwitcherApp? = runCatching {
@@ -150,8 +152,72 @@ object SwitcherRepository {
                 cachedKb = cachedKb,
                 initialAppsKb = initialAppsKb,
             ),
+            foregroundTaskId = foregroundTaskId,
         )
     }
+
+    /** Total logical CPU cores on this device, including any temporarily hotplugged offline. */
+    val cpuCores: Int by lazy {
+        runCatching {
+            java.io.File("/sys/devices/system/cpu/possible").readText().trim()
+                .split(',').sumOf { part ->
+                    val b = part.split('-')
+                    when {
+                        b.size == 2 -> (b[1].toInt() - b[0].toInt() + 1).coerceAtLeast(1)
+                        b.size == 1 && b[0].isNotEmpty() -> 1
+                        else -> 0
+                    }
+                }
+        }.getOrDefault(0).takeIf { it > 0 } ?: Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+    }
+
+    /**
+     * Captures the live screen as a downsampled preview bitmap (root only). Used by
+     * [dev.ryly.deck.ui.SwitcherOverlay] before adding its window so an app opened for the first
+     * time (which Android hasn't written a task snapshot for yet) still has a preview.
+     */
+    suspend fun captureScreen(): Bitmap? = withContext(Dispatchers.IO) {
+        val raw = Shell.rawRootOutput("screencap")
+        if (raw != null && raw.size >= 16) {
+            val w = le32(raw, 0)
+            val h = le32(raw, 4)
+            val fmt = le32(raw, 8)
+            val pixelBytes = w.toLong() * h.toLong() * 4L
+            val header = when (raw.size.toLong() - pixelBytes) {
+                16L -> 16
+                12L -> 12
+                else -> -1
+            }
+            if (w in 1..8192 && h in 1..8192 && (fmt == 1 || fmt == 2) && header >= 0) {
+                val step = if (maxOf(w, h) > 960) 2 else 1
+                val dw = (w / step).coerceAtLeast(1)
+                val dh = (h / step).coerceAtLeast(1)
+                val pixels = IntArray(dw * dh)
+                val stride = w * 4
+                var dst = 0
+                for (y in 0 until dh) {
+                    val rowOff = header + (y * step) * stride
+                    for (x in 0 until dw) {
+                        val off = rowOff + (x * step) * 4
+                        val r = raw[off].toInt() and 0xFF
+                        val g = raw[off + 1].toInt() and 0xFF
+                        val b = raw[off + 2].toInt() and 0xFF
+                        pixels[dst++] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+                return@withContext runCatching { Bitmap.createBitmap(pixels, dw, dh, Bitmap.Config.ARGB_8888) }.getOrNull()
+            }
+        }
+        val png = Shell.rawRootOutput("screencap -p") ?: return@withContext null
+        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+        runCatching { BitmapFactory.decodeByteArray(png, 0, png.size, opts) }.getOrNull()
+    }
+
+    private fun le32(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or
+            ((b[off + 1].toInt() and 0xFF) shl 8) or
+            ((b[off + 2].toInt() and 0xFF) shl 16) or
+            ((b[off + 3].toInt() and 0xFF) shl 24)
 
     /** Loads the saved Android task snapshot for [taskId], preferring the smaller reduced copy. */
     suspend fun loadPreview(taskId: Int): Bitmap? = withContext(Dispatchers.IO) {
@@ -211,7 +277,7 @@ object SwitcherRepository {
         return total
     }
 
-    private fun parseLoadedRecents(text: String, selfPkg: String): List<RawRecent> {
+    private fun parseLoadedRecents(text: String, selfPkg: String): Pair<List<RawRecent>, Int?> {
         val out = ArrayList<RawRecent>()
         var taskId = -1
         var isStandard = false
@@ -219,12 +285,16 @@ object SwitcherRepository {
         var activityCmp: String? = null
         var origCmp: String? = null
         var intentCmp: String? = null
+        var isFirstRecent = false
+        var seenAnyRecent = false
+        var foregroundTaskId: Int? = null
 
         fun flush() {
             if (taskId < 0 || !isStandard || !hasProcess) return
             val cmp = origCmp ?: intentCmp ?: activityCmp ?: return
             val pkg = cmp.substringBefore('/')
             if (pkg.isBlank() || pkg == selfPkg) return
+            if (isFirstRecent) foregroundTaskId = taskId
             out += RawRecent(taskId, pkg, cmp)
         }
 
@@ -232,6 +302,8 @@ object SwitcherRepository {
             val m = if (line.contains("* Recent #")) RECENT_HEADER.find(line) else null
             if (m != null) {
                 flush()
+                isFirstRecent = !seenAnyRecent
+                seenAnyRecent = true
                 taskId = m.groupValues[1].toIntOrNull() ?: -1
                 isStandard = m.groupValues[2] == "standard"
                 hasProcess = false
@@ -247,7 +319,7 @@ object SwitcherRepository {
             if (intentCmp == null && "cmp=" in line) INTENT_CMP.find(line)?.let { intentCmp = it.groupValues[1] }
         }
         flush()
-        return out
+        return out to foregroundTaskId
     }
 
     private fun parseForegroundServicePackages(text: String, selfPkg: String): LinkedHashSet<String> {

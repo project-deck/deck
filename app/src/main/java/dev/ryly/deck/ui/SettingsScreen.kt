@@ -110,6 +110,7 @@ import dev.ryly.deck.Panel
 import dev.ryly.deck.SettingsSection
 import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.ClockFormat
+import dev.ryly.deck.data.CpuUsageMode
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.QuickButton
@@ -364,7 +365,7 @@ private fun HiddenAppsScreen(vm: MainViewModel, onBack: () -> Unit) {
         includeHidden = true,
         twoTapTouch = false,
         isDim = { it.prefKey in hiddenPkgs },
-        onAppClick = { app, _ -> vm.toggleHiddenIn(app, recents) },
+        onAppClick = { vm.toggleHiddenIn(it, recents) },
         onBack = onBack,
         badge = { app ->
             if (app.prefKey in hiddenPkgs) {
@@ -1032,6 +1033,13 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
             s.switcherCachedRam,
             description = "Show paused apps Android keeps in memory instead of counting them as free.",
         ) { vm.updateSettings(s.copy(switcherCachedRam = it)) }
+        ChoiceRow(
+            "CPU usage",
+            listOf(CpuUsageMode.OVERALL to "Overall", CpuUsageMode.PER_CORE to "Per core"),
+            s.switcherCpuMode,
+            description = if (s.switcherCpuMode == CpuUsageMode.PER_CORE) "100% per core; apps using multiple cores can go over 100%."
+            else "0–100% across all cores.",
+        ) { vm.updateSettings(s.copy(switcherCpuMode = it)) }
     }
     Group("When idle") {
         ScreenOffRows(

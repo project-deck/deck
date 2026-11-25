@@ -33,6 +33,9 @@ object Shell {
     /** Reads a file only root can see (task snapshots). Shizuku runs as shell, which can't. */
     suspend fun readRootFile(path: String): ByteArray? = if (Access.now.root) Root.readBytes(path) else null
 
+    /** Raw stdout bytes of a root command (e.g. `screencap`). */
+    suspend fun rawRootOutput(cmd: String): ByteArray? = if (Access.now.root) Root.rawOutput(cmd) else null
+
     /**
      * Grants the access a launcher needs (app-ops, Bluetooth, photos, Notification access, Accessibility) when
      * a shell can, from Setup's "All permissions" row. Then re-reads [Access].
