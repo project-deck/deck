@@ -56,6 +56,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,12 +95,78 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.SwitcherApp
 import dev.ryly.deck.data.SwitcherRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Room below each card's preview or icon: the stats line and the focus ring's gutter. */
 private val CARD_BELOW = 52.dp
+
+/** How much the switcher blurs what's under it, fully open. */
+val SWITCHER_BLUR = 40.dp
+/** Its background over what's under it, which shows through blurred. */
+const val SWITCHER_BACKGROUND_ALPHA = 0.75f
+private val SWITCHER_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.0005f)
+
+/**
+ * How far the App switcher is open: [progress] 0 hidden, 1 open. It follows [SwitcherModel.open],
+ * and a swipe can drive it 1:1 (Home's swipe up, the switcher's own swipe down).
+ */
+class SwitcherMotion internal constructor(private val model: SwitcherModel, private val scope: CoroutineScope) {
+    val progress = Animatable(0f, visibilityThreshold = 0.0005f)
+    private var fling = 0f
+
+    /** The next open or close, from [SwitcherModel.open], starts at [v] progress per second: a swipe let go of. */
+    fun fling(v: Float) { fling = v }
+
+    /** Finishes a swipe let go of at [v] progress per second (positive = opening). */
+    fun release(v: Float) {
+        val target = if (v > 1.2f) true else if (v < -1.2f) false else progress.value > 0.6f
+        if (target == model.open) settle(target, v)
+        else { fling = v; model.open = target }
+    }
+
+    /** Animates to open or closed without changing [SwitcherModel.open]: a swipe that didn't change it. */
+    fun settle(open: Boolean, v: Float = 0f) {
+        scope.launch { progress.animateTo(if (open) 1f else 0f, SWITCHER_SPRING, initialVelocity = v) }
+    }
+
+    internal suspend fun follow() = snapshotFlow { model.open }.collect { open ->
+        val v = fling
+        fling = 0f
+        settle(open, v)
+    }
+}
+
+@Composable
+fun rememberSwitcherMotion(model: SwitcherModel): SwitcherMotion {
+    val scope = rememberCoroutineScope()
+    val motion = remember(model) { SwitcherMotion(model, scope) }
+    LaunchedEffect(motion) { motion.follow() }
+    return motion
+}
+
+/**
+ * The App switcher, fading in and out with [motion] over what's under it: Home's (App.kt) and the
+ * one over other apps ([SwitcherOverlay]).
+ */
+@Composable
+fun SwitcherLayer(
+    model: SwitcherModel,
+    motion: SwitcherMotion,
+    blocked: Boolean = false,
+    backgroundAlpha: Float = SWITCHER_BACKGROUND_ALPHA,
+) {
+    val shown by remember(model, motion) { derivedStateOf { motion.progress.value > 0f || model.open } }
+    if (!shown) return
+    FocusLayer(
+        blocked = !model.open || blocked,
+        Modifier.fillMaxSize().graphicsLayer { alpha = smooth(motion.progress.value) },
+    ) {
+        SwitcherScreen(model, motion.progress, motion::release, backgroundAlpha)
+    }
+}
 
 /**
  * [progress] (0 hidden, 1 open) is owned by App so the Home swipe-up can drive it 1:1.

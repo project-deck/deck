@@ -38,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -75,7 +77,7 @@ private val SCREEN_SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, v
 /** Which gesture a Home swipe turned into. SYSTEM_RECENTS: swipe up opens Android's recents, when Deck can't show its own App switcher. */
 private enum class Swipe { NONE, IGNORED, NOTIFICATIONS, QUICK_SETTINGS, SWITCHER, SYSTEM_RECENTS, DECK }
 
-private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+internal fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
 
 @Composable
 private fun AppContent(vm: MainViewModel) {
@@ -129,23 +131,10 @@ private fun AppContent(vm: MainViewModel) {
     }
     val showHome by remember { derivedStateOf { progress.value < 1f } }
     val showDeck by remember { derivedStateOf { progress.value > 0f } }
-    // App switcher: 0 hidden, 1 open. Swiping up on Home can pull it in 1:1.
-    val sw = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
-    val swFling = remember { FloatArray(1) }
-    LaunchedEffect(vm.switcherOpen) {
-        val v = swFling[0]
-        swFling[0] = 0f
-        sw.animateTo(if (vm.switcherOpen) 1f else 0f, SCREEN_SPRING, initialVelocity = v)
-    }
-    /** Finishes a drag of the switcher; [v] is progress per second (positive = opening). */
-    fun releaseSwitcher(v: Float) {
-        val target = if (v > 1.2f) true else if (v < -1.2f) false else sw.value > 0.6f
-        swFling[0] = v
-        if (target == vm.switcherOpen) {
-            swFling[0] = 0f
-            scope.launch { sw.animateTo(if (target) 1f else 0f, SCREEN_SPRING, initialVelocity = v) }
-        } else vm.switcherOpen = target
-    }
+    // App switcher. Swiping up on Home can pull it in 1:1.
+    val switcher = rememberSwitcherMotion(vm.switcher)
+    val sw = switcher.progress
+    val switcherBlur = with(LocalDensity.current) { SWITCHER_BLUR.toPx() }
 
     // Home swipes, per the Swipe up and Swipe down settings. Up pulls the deck or the App switcher in 1:1;
     // down pulls the Notifications panel in 1:1, or opens Android's Quick Settings. There's no swipe back.
@@ -177,11 +166,11 @@ private fun AppContent(vm: MainViewModel) {
                             Swipe.SWITCHER -> {
                                 val v = -vy / swH
                                 if (sw.value > 0.35f || (v > 1.2f && sw.value > 0.02f)) {
-                                    swFling[0] = v.coerceAtLeast(0f)
+                                    switcher.fling(v.coerceAtLeast(0f))
                                     vm.openSwitcher()
                                 } else {
                                     vm.switcher.cancel()
-                                    scope.launch { sw.animateTo(0f, SCREEN_SPRING, initialVelocity = v.coerceAtMost(0f)) }
+                                    switcher.settle(open = false, v.coerceAtMost(0f))
                                 }
                             }
                             Swipe.DECK -> {
@@ -200,7 +189,7 @@ private fun AppContent(vm: MainViewModel) {
                     onDragCancel = {
                         when (mode) {
                             Swipe.NOTIFICATIONS -> releaseNotif(0f)
-                            Swipe.SWITCHER -> { vm.switcher.cancel(); scope.launch { sw.animateTo(0f, SCREEN_SPRING) } }
+                            Swipe.SWITCHER -> { vm.switcher.cancel(); switcher.settle(open = false) }
                             Swipe.DECK -> scope.launch { progress.animateTo(0f, SCREEN_SPRING) }
                             else -> {}
                         }
@@ -252,6 +241,9 @@ private fun AppContent(vm: MainViewModel) {
                     val p = progress.value
                     translationY = -p * h
                     alpha = smooth(1f - p)
+                    // Blurred under the App switcher, which is see-through.
+                    val r = sw.value.coerceIn(0f, 1f) * switcherBlur
+                    renderEffect = if (r >= 1f) BlurEffect(r, r, TileMode.Decal) else null
                 },
             ) {
                 Themed(false) {
@@ -300,14 +292,7 @@ private fun AppContent(vm: MainViewModel) {
                     }
                 }
 
-                if (sw.value > 0f || vm.switcherOpen) {
-                    FocusLayer(
-                        blocked = !vm.switcherOpen || vm.settingsOpen || panelOpen,
-                        Modifier.fillMaxSize().graphicsLayer { alpha = smooth(sw.value) },
-                    ) {
-                        SwitcherScreen(vm.switcher, sw, ::releaseSwitcher)
-                    }
-                }
+                SwitcherLayer(vm.switcher, switcher, blocked = vm.settingsOpen || panelOpen)
 
                 AnimatedVisibility(
                     vm.settingsOpen,

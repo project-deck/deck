@@ -270,13 +270,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * apps or the Notifications panel did. Home focuses it again on return (Files, Wi-Fi, Gallery...).
      */
     var homeButton: String? = null
-    /**
-     * Until this time (uptime ms), Home waits before resetting its focus after [goHome]: Home was
-     * pressed on Home itself, and a second press may still open the App switcher over it
-     * ([openSwitcher]), which must not move focus. A time, not a duration, so the reset that
-     * onResume starts again right after waits too.
-     */
-    var homeFocusAfter = 0L
     /** Home has focused its first app once since Deck started (see LauncherScreen). */
     var startFocused = false
     /** Bumped to put focus on the first recent app right away. */
@@ -456,8 +449,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (onPlainHome) resetTick++
     }
 
-    fun goHome(focusWaitMs: Long = 0L) {
-        homeFocusAfter = if (focusWaitMs > 0) android.os.SystemClock.uptimeMillis() + focusWaitMs else 0L
+    fun goHome() {
         allApps = false
         switcherOpen = false
         notificationsOpen = false
@@ -491,8 +483,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Deck's own App switcher, or Android's recents when Deck can't list running apps. Only the
-     * Quick bar's button gets focus back when it closes; opened any other way (X, a swipe, the
-     * Home button pressed twice), Home keeps the focus it had.
+     * Quick bar's button gets focus back when it closes; opened any other way (X, a swipe), Home
+     * keeps the focus it had. The Home button pressed twice opens its own, over any screen
+     * ([dev.ryly.deck.ui.SwitcherOverlay]).
      */
     fun openSwitcher(fromQuickBar: Boolean = false) {
         if (!fromQuickBar) homeButton = null

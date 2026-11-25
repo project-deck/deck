@@ -142,13 +142,6 @@ fun LauncherScreen(vm: MainViewModel) {
         return runCatching { r.requestFocus() }.isSuccess
     }
     LaunchedEffect(vm.resetTick, recents.firstOrNull()?.key) {
-        // Home pressed on Home: wait for a possible second press, which opens the App switcher
-        // and leaves focus where it was.
-        val wait = vm.homeFocusAfter - android.os.SystemClock.uptimeMillis()
-        if (wait > 0) {
-            delay(wait)
-            if (!vm.onPlainHome) return@LaunchedEffect
-        }
         touchedKey = null
         listState.scrollToItem(0)
         // Land after FocusLayer's own restore (80 ms) when an overlay just closed.

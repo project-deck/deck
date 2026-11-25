@@ -1,15 +1,8 @@
 package dev.ryly.deck.ui
 
 import android.accessibilityservice.AccessibilityService
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import dev.ryly.deck.data.Settings
@@ -18,7 +11,6 @@ import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.sys.Access
 import dev.ryly.deck.ui.common.*
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -106,54 +98,27 @@ class SwitcherOverlay(private val service: AccessibilityService) {
 
     @androidx.compose.runtime.Composable
     private fun Content(onGone: () -> Unit, onOpen: (Boolean) -> Unit, blur: ((Int) -> Unit)?) {
-        // 0 hidden, 1 open, as on Home (App.kt), so a swipe down closes it 1:1.
-        val progress = remember { Animatable(0f, visibilityThreshold = 0.0005f) }
-        val fling = remember { FloatArray(1) }
-        val scope = rememberCoroutineScope()
+        val motion = rememberSwitcherMotion(model)
         // Opened with the Home button, which the window never sees: gamepad focus from the start,
         // as Home takes it at any button press.
         val input = LocalInputModeManager.current
         LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
-        LaunchedEffect(Unit) {
-            snapshotFlow { model.open }.collect { open ->
-                onOpen(open)
-                val v = fling[0]
-                fling[0] = 0f
-                launch { progress.animateTo(if (open) 1f else 0f, SPRING, initialVelocity = v) }
-            }
-        }
+        LaunchedEffect(Unit) { snapshotFlow { model.open }.collect(onOpen) }
         // The blur comes and goes with the switcher.
-        val blurPx = with(LocalDensity.current) { BLUR.roundToPx() }
+        val blurPx = with(LocalDensity.current) { SWITCHER_BLUR.roundToPx() }
         if (blur != null) LaunchedEffect(Unit) {
-            snapshotFlow { (progress.value.coerceIn(0f, 1f) * blurPx).roundToInt() }.collect(blur)
+            snapshotFlow { (motion.progress.value.coerceIn(0f, 1f) * blurPx).roundToInt() }.collect(blur)
         }
         // Removed once it has faded out.
         LaunchedEffect(Unit) {
-            snapshotFlow { !model.open && progress.value == 0f && !progress.isRunning }.first { it }
+            snapshotFlow { !model.open && motion.progress.value == 0f && !motion.progress.isRunning }.first { it }
             onGone()
         }
-        fun release(v: Float) {
-            val target = if (v > 1.2f) true else if (v < -1.2f) false else progress.value > 0.6f
-            fling[0] = v
-            if (target == model.open) {
-                fling[0] = 0f
-                scope.launch { progress.animateTo(if (target) 1f else 0f, SPRING, initialVelocity = v) }
-            } else model.open = target
-        }
-        FocusLayer(
-            blocked = !model.open,
-            Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) } },
-        ) {
-            // Without blur, more of the background, so the app under it doesn't get in the way.
-            SwitcherScreen(model, progress, ::release, backgroundAlpha = if (blur != null) 0.75f else 0.92f)
-        }
+        // Without blur, more of the background, so the app under it doesn't get in the way.
+        SwitcherLayer(model, motion, backgroundAlpha = if (blur != null) SWITCHER_BACKGROUND_ALPHA else 0.92f)
     }
-
     private companion object {
-        val BLUR = 40.dp
         /** The longest it waits for the list before showing the last one. */
         const val LIST_WAIT_MS = 400L
-        // Home's screen spring (App.kt).
-        val SPRING = spring<Float>(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.0005f)
     }
 }
