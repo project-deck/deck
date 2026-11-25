@@ -5,10 +5,13 @@ Test offscreen only. A test must never open a window in the user's GNOME session
 ## Build and run
 
 ```sh
-scripts/deck.sh desktop           # build and run in the foreground
-scripts/deck.sh desktop-install   # install for this user (menu entry, login autostart) and start it
-scripts/deck.sh desktop-stop      # quit it
+./deck run desktop         # build and run in the foreground (stops a running one first)
+./deck install desktop     # install for this user (menu entry, login autostart) and start it. Linux only
+./deck stop desktop        # quit it
+./deck uninstall desktop   # remove what install added (pairing in ~/.config/deck-desktop stays)
 ```
+
+`--type release` builds the minified desktop app (`desktop/build/compose/binaries/main-release/`).
 
 ## Offscreen snapshots
 

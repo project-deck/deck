@@ -60,6 +60,8 @@ data class Settings(
     val sort: AppSort = AppSort.RECENT,
     val filter: AppFilter = AppFilter.ALL,
     val closeAllBackground: Boolean = false,
+    /** The App switcher shows each app's last screen (needs root, see sys/Access.kt); off shows big icons like Recents. */
+    val switcherPreviews: Boolean = true,
     /** The App switcher's memory bar also shows what Android and other processes use, out of all RAM. */
     val switcherSystemRam: Boolean = false,
     /** The App switcher's memory bar shows cached apps in their own segment instead of counting them as free. */
@@ -180,6 +182,7 @@ class SettingsStore(context: Context) {
             sort = e("sort", d.sort, AppSort.entries.toTypedArray()),
             filter = e("filter", d.filter, AppFilter.entries.toTypedArray()),
             closeAllBackground = o.optBoolean("closeAllBackground", d.closeAllBackground),
+            switcherPreviews = o.optBoolean("switcherPreviews", d.switcherPreviews),
             switcherSystemRam = o.optBoolean("switcherSystemRam", d.switcherSystemRam),
             switcherCachedRam = o.optBoolean("switcherCachedRam", d.switcherCachedRam),
             galleryAlbums = o.optJSONArray("galleryAlbums")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
@@ -240,7 +243,7 @@ class SettingsStore(context: Context) {
             .put("homeButtonShortcuts", s.homeButtonShortcuts)
             .put("clock", s.clock.name).put("batteryPercent", s.batteryPercent)
             .put("sort", s.sort.name).put("filter", s.filter.name)
-            .put("closeAllBackground", s.closeAllBackground).put("switcherSystemRam", s.switcherSystemRam).put("switcherCachedRam", s.switcherCachedRam)
+            .put("closeAllBackground", s.closeAllBackground).put("switcherPreviews", s.switcherPreviews).put("switcherSystemRam", s.switcherSystemRam).put("switcherCachedRam", s.switcherCachedRam)
             .apply { s.galleryAlbums?.let { put("galleryAlbums", org.json.JSONArray(it.sorted())) } }
             .put("galleryAsked", s.galleryAsked)
             .put("homeOffAfterMin", s.homeOffAfterMin)

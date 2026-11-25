@@ -8,7 +8,7 @@ A rooted Retroid Pocket 5 (RP5) used as a docked stream deck / macro pad. One Gr
 | `desktop/` | **Desktop companion** (Compose Multiplatform, Linux first): PC actions for deck widgets, remote editor. [docs/desktop.md](docs/desktop.md) |
 | `shared/core/` | Model and layout rules (`data/Model.kt`), wire protocol, web widget JSON and plugin manifests (`web/`, [docs/widgets.md](docs/widgets.md)). Android + JVM |
 | `shared/ui/` | Theme, every widget's drawing, grid, editing visuals, all icons and the font |
-| `scripts/` | `deck.sh` (build/install/run), `charge-limit.sh` ([docs/charging.md](docs/charging.md)), `gen-glyphs.py` |
+| `scripts/` | `deck/` (the `./deck` tool), `rp5/charge-limit.sh` ([docs/charging.md](docs/charging.md)), `glyphs.txt` |
 | `examples/` | `plugin-demo/server.py`: a reference plugin (every web widget kind, stdlib Python) |
 
 Device and firmware facts: [docs/device.md](docs/device.md). Read the relevant doc before changing things. Commit only when asked.
@@ -27,14 +27,14 @@ Device and firmware facts: [docs/device.md](docs/device.md). Read the relevant d
 ## Build, install, run
 
 ```sh
-scripts/deck.sh deck                # dev APK → RP5, opens Deck (non-minified, fast; use for iteration)
-scripts/deck.sh deck-release        # R8-minified APK
-scripts/deck.sh desktop             # build and run the desktop app in the foreground
-scripts/deck.sh desktop-install     # install for this user (menu entry, login autostart), start it
-scripts/deck.sh desktop-stop        # also: desktop-uninstall
+./deck run                # dev APK → RP5, opens Deck (non-minified, fast; use for iteration)
+./deck run --type release        # R8-minified APK
+./deck run desktop             # build and run the desktop app in the foreground
+./deck install desktop     # install for this user (menu entry, login autostart), start it
+./deck stop desktop        # also: ./deck uninstall desktop
 ```
 
-The T3 Code project buttons run these. `deck.sh` finds the RP5 by model (USB first, then Wi-Fi `10.10.1.71:5555`; `DECK_SERIAL` overrides). Several adb devices are usually connected (the RP5 twice plus a phone), so always pass `-s` to plain `adb`. Don't test `debug` builds on the device; Compose debug builds are much slower. There are no automated tests: check on the device, and say what wasn't tested.
+The T3 Code project buttons run these. `./deck` installs on the default device (`./deck pick`; `--onto` overrides). Several adb devices are usually connected (the RP5 twice plus a phone), so always pass `-s` to plain `adb`. Don't test `debug` builds on the device; Compose debug builds are much slower. There are no automated tests: check on the device, and say what wasn't tested.
 
 ## Testing workflows
 
@@ -42,7 +42,7 @@ The T3 Code project buttons run these. `deck.sh` finds the RP5 by model (USB fir
 - Screenshot right before every tap (`adb -s <serial> exec-out screencap -p > x.png`): the user may be using the device. The deck dims after 30 s, and the first tap only wakes it.
 - Restore a layout: push the backup, then in a pushed script: `am force-stop dev.ryly.deck`, `cat backup > .../deck.xml` (keeps owner and mode), `am start -n dev.ryly.deck/.MainActivity`. Diff afterwards.
 - Root shell: `adb shell "su -c '...'"` splits arguments and mksh has no brace expansion; push a script to `/data/local/tmp/` and run it with `sh`. Never `pkill -f` (it matches its own shell, on the device and here); kill by PID, or `pgrep -x Deck` on the desktop.
-- Animation smoothness: `scripts/edit-anim-bench.sh [runs]` toggles edit mode (long press on a grid gap, Back) and summarizes HWUI frame stats: stall before the first frame, frames shown, worst gap, per-frame UI/render time (`FRAMES=1` lists every frame). A fresh install runs uncompiled (`cmd package compile -m speed -f dev.ryly.deck`, then restart, to compare fairly). `simpleperf record -p <pid> --call-graph dwarf` as root shows where a frame goes.
+- Animation smoothness: `./deck bench [runs]` toggles edit mode (long press on a grid gap, Back) and summarizes HWUI frame stats: stall before the first frame, frames shown, worst gap, per-frame UI/render time (`--frames` lists every frame). A fresh install runs uncompiled (`cmd package compile -m speed -f dev.ryly.deck`, then restart, to compare fairly). `simpleperf record -p <pid> --call-graph dwarf` as root shows where a frame goes.
 - Web widgets: run `examples/plugin-demo/server.py`, `adb -s <serial> reverse tcp:8787 tcp:8787`, and put test widgets pointing at `http://127.0.0.1:8787/...` on a temporary first page of a copy of the backed-up `deck.xml` (restore it afterwards, and delete `plugins.xml`/`secrets.xml` if you created them). The server's log shows every fetch and action.
 - Home Assistant: the deck stays connected while set up. To see the setup screens, back up `secrets.xml` and `homeassistant.xml`, sign out, then restore them with the app stopped. That only works with a long-lived token: signing out revokes a sign-in's refresh token. Sliders on real lights: check after letting go too (Cync lights report old values for seconds).
 - If the home app crashes, Android forgets it as home: `adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity`.
@@ -58,7 +58,7 @@ The T3 Code project buttons run these. `deck.sh` finds the RP5 by model (USB fir
 - **UI:** Material 3 Expressive, icons first, minimal text (no subtitles or flavor text, labels on focus), dark near-black OLED surfaces, gamepad and touch everywhere. Ask before adding explanatory copy.
 - **Motion:** bouncy springs (`*SpatialSpec`) only where overshoot is deliberate (page dots, press feedback, drop settle). Otherwise `tween` or `*EffectsSpec()`. Springs on `0..1` or cell units need a sub-pixel `visibilityThreshold`.
 - **No idle animation on the deck screen** outside edit mode: it's on all day on an OLED. Responses to input are fine.
-- **Shared code first:** anything both apps draw or compute goes in `shared/` (platform bits via `expect`/`actual`); never copy deck code into `desktop/`. Icons are Compose resources (`Ico(Res.drawable.ic_x)`); glyphs come from `scripts/gen-glyphs.py`.
+- **Shared code first:** anything both apps draw or compute goes in `shared/` (platform bits via `expect`/`actual`); never copy deck code into `desktop/`. Icons are Compose resources (`Ico(Res.drawable.ic_x)`); glyphs come from `./deck glyphs`.
 - **Deck ↔ desktop:** the deck owns the layout; desktops send `EditOp`s and the deck applies them with `DeckLayout`. Change the protocol only compatibly (new optional fields or message types).
 - **State:** the deck's state lives in `MainViewModel` as Compose state; settings are JSON in SharedPreferences (update `SettingsStore.load` and `save`).
 - **Deck input:** single-pointer only (`MainActivity.dispatchPrimaryOnly`). The bare deck ignores the gamepad except B and Home (`isPadKey`); held-A repeats are dropped (`CONFIRM_KEYS`). Don't make Left/Right edit a focused row directly: A enters the control, Left/Right adjusts, A or B leaves.

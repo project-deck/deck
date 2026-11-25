@@ -1,6 +1,6 @@
 # Charging: limit and bypass
 
-The RP5 stays docked for most of the day. Without intervention it sits at 100% with the charger holding the battery at 4.4 V, which wears it out fastest. `scripts/charge-limit.sh` keeps it at about 80%. While it's in that range, USB powers the device and the battery sits idle.
+The RP5 stays docked for most of the day. Without intervention it sits at 100% with the charger holding the battery at 4.4 V, which wears it out fastest. `scripts/rp5/charge-limit.sh` keeps it at about 80%. While it's in that range, USB powers the device and the battery sits idle.
 
 ## How bypass works
 
@@ -25,7 +25,7 @@ Retroid ships the file read-only, but the kernel still accepts writes once root 
 
 ## The limiter
 
-`scripts/charge-limit.sh` is installed to `/data/adb/service.d/charge-limit.sh`, and Magisk runs it at boot. It checks every 30 s:
+`scripts/rp5/charge-limit.sh` is installed to `/data/adb/service.d/charge-limit.sh`, and Magisk runs it at boot. It checks every 30 s:
 
 | State | When | Controls written |
 |---|---|---|
@@ -73,7 +73,7 @@ adb shell "su -c 'kill <PID>; rm /data/adb/service.d/charge-limit.sh /data/adb/c
 | `battery/constant_charge_current`, `voltage_max`, `recharge_soc` | Read-only: no kernel write handler, so even root can't write them |
 | debugfs (Qualcomm's override for internal charger settings) | Not built into this kernel |
 
-The `scripts/probe*.sh` and `scripts/kprobe*.sh` files are the one-off test scripts behind these tables. They write to charger controls, so read one before running it.
+The one-off test scripts behind these tables (`scripts/probe*.sh`, `scripts/kprobe*.sh`) were removed; they are in git history before the dev tool cleanup. They write to charger controls, so read one before running it.
 
 ### Kernel-level options (not needed)
 

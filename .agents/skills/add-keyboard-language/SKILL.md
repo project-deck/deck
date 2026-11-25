@@ -64,7 +64,7 @@ Done when no non-English dictionary assets were added.
 
 ## 6. Build and verify
 
-- Run `./gradlew :keyboard:assembleDev`.
+- Run `./deck build keyboard`.
 - Check that every `rows`, `shiftedRows`, and `emailRows` string is length 11.
 
-Done when `:keyboard:assembleDev` succeeds cleanly.
+Done when `./deck build keyboard` succeeds cleanly.

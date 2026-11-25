@@ -1,0 +1,27 @@
+# Material Symbols names (with dashes) for the widget glyphs, grouped roughly by topic.
+# The icon picker shows them in this order. After a change, run: ./deck glyphs path/to/icons.json
+mode-off-on power-settings-new restart-alt bedtime power battery-full battery-charging-full bolt
+play-arrow pause stop skip-previous skip-next fast-rewind fast-forward replay shuffle repeat
+music-note library-music queue-music album headphones speaker mic mic-off
+volume-up volume-down volume-mute volume-off
+movie videocam videocam-off live-tv tv cast screen-share photo-camera image subtitles
+brightness-low brightness-medium brightness-high brightness-auto brightness-6 contrast light-mode dark-mode nightlight
+wifi wifi-off bluetooth bluetooth-disabled lan router cable
+notifications notifications-off do-not-disturb-on do-not-disturb-off
+home dashboard apps widgets grid-view grid-on folder settings tune
+sports-esports videogame-asset stadia-controller desktop-windows computer laptop-chromebook desktop-mac phone-android tablet
+keyboard mouse touch-app terminal code memory storage
+fullscreen fullscreen-exit screenshot-monitor lock lock-open visibility visibility-off
+download upload sync refresh cloud link open-in-new share
+content-copy content-paste content-cut undo redo save edit delete
+add remove close check check-circle cancel
+arrow-back arrow-forward arrow-upward arrow-downward chevron-left chevron-right expand-less expand-more swap-horiz
+zoom-in zoom-out search filter-list sort info help warning
+schedule timer alarm calendar-month hourglass-empty
+star favorite thumb-up bookmark flag push-pin lightbulb
+chat mail call person group mood public language map location-on explore
+thermostat ac-unit local-fire-department water-drop eco pets coffee restaurant
+directions-car flight rocket-launch bug-report science build construction
+palette brush auto-awesome celebration trophy diamond casino extension
+record-voice-over stream sensors radio-button-checked stop-circle layers layers-clear slideshow graphic-eq keyboard-command-key backspace gesture android
+title text-fields emoji-symbols label page-info format-color-reset do-not-touch

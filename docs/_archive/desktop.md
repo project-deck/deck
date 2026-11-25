@@ -11,9 +11,9 @@ Linux comes first. Windows and macOS only need new `sys/` backends.
 ## Build and run
 
 ```sh
-scripts/deck.sh desktop             # build, quit any running copy, run in the foreground
-scripts/deck.sh desktop-install     # copy to ~/.local/share/deck-desktop, add a menu entry and login autostart (--hidden), start it
-scripts/deck.sh desktop-uninstall   # remove that again (config stays)
+./deck run desktop             # build, quit any running copy, run in the foreground
+./deck install desktop     # copy to ~/.local/share/deck-desktop, add a menu entry and login autostart (--hidden), start it
+./deck uninstall desktop   # remove that again (config stays)
 ```
 
 Underneath: `./gradlew :desktop:createDistributable` → `desktop/build/compose/binaries/main/app/Deck/bin/Deck` (`--hidden` starts in the tray). Only one copy can run, since it holds port 47811. For offscreen test renders (`--snapshot`, `--snapshot-input`), see AGENTS.md.

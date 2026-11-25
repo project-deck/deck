@@ -271,6 +271,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * apps or the Notifications panel did. Home focuses it again on return (Files, Wi-Fi, Gallery...).
      */
     var homeButton: String? = null
+    /**
+     * Until this time (uptime ms), Home waits before resetting its focus after [goHome]: Home was
+     * pressed on Home itself, and a second press may still open the App switcher over it
+     * ([openSwitcher]), which must not move focus. A time, not a duration, so the reset that
+     * onResume starts again right after waits too.
+     */
+    var homeFocusAfter = 0L
     /** Home has focused its first app once since Deck started (see LauncherScreen). */
     var startFocused = false
     /** Bumped to put focus on the first recent app right away. */
@@ -451,7 +458,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (onPlainHome) resetTick++
     }
 
-    fun goHome() {
+    fun goHome(focusWaitMs: Long = 0L) {
+        homeFocusAfter = if (focusWaitMs > 0) android.os.SystemClock.uptimeMillis() + focusWaitMs else 0L
         allApps = false
         switcherOpen = false
         notificationsOpen = false
@@ -483,12 +491,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.DECK
     }
 
-    /** Deck's own App switcher, or Android's recents when Deck can't list running apps. */
-    fun openSwitcher() {
+    /**
+     * Deck's own App switcher, or Android's recents when Deck can't list running apps. Only the
+     * Quick bar's button gets focus back when it closes; opened any other way (X, a swipe, the
+     * Home button pressed twice), Home keeps the focus it had.
+     */
+    fun openSwitcher(fromQuickBar: Boolean = false) {
+        if (!fromQuickBar) homeButton = null
         if (access.ownSwitcher) loadSwitcher(open = true) else dev.ryly.deck.sys.SystemActions.systemRecents()
     }
 
     /** Drops a load started by a Home swipe that didn't open the switcher. */
+    /** The App switcher shows app previews: this device can read them and they're turned on. */
+    val switcherPreviews: Boolean get() = access.switcherPreviews && settings.switcherPreviews
+
     fun cancelSwitcher() { if (!switcherOpen) switcherJob?.cancel() }
 
     /**
@@ -511,6 +527,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val shown = switcherItems.mapNotNull { a -> a.taskId?.let { id -> a.preview?.let { id to it } } }.toMap()
             switcherItems = snap.apps.map { a -> a.taskId?.let(shown::get)?.let { a.copy(preview = it) } ?: a }
             switcherMemory = snap.memory
+            if (!switcherPreviews) return@launch
             for (app in snap.apps) {
                 val tid = app.taskId ?: continue
                 val bmp = SwitcherRepository.loadPreview(tid) ?: continue

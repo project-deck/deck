@@ -37,7 +37,7 @@ Done when the row is in its group in the planned order, it's one focus stop, and
 
 ## 5. Build, document, screenshot
 
-- Build: `./gradlew :app:assembleDev`.
+- Build: `./deck build`.
 - Update that tab's screenshot ([screenshots](../screenshots/SKILL.md)).
 
 Done when the build passes. Don't edit `docs/` ([docs-and-screenshots](../deck-engineering/guides/workflow/docs-and-screenshots.md)).

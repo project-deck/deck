@@ -4,6 +4,8 @@ Deck: an Android home app that turns a handheld or tablet into a stream deck, pl
 
 **You are working on the user's live devices:** the deck, their desktop session, OBS and Home Assistant are in real use. Read [safety](.agents/skills/deck-engineering/guides/workflow/safety.md) before touching any of them.
 
+Build, install and run the apps with `./deck` from the repo root (`./deck help`; how to use it on the deck: [deck-device](.agents/skills/deck-engineering/guides/testing/deck-device.md#build-and-install)).
+
 ## Terms
 
 Use these words, with these meanings, in code, UI text, docs and replies. Add new terms here.

@@ -234,9 +234,24 @@ class SettingsActivity : ComponentActivity() {
         BackHandler(enabled = trying) { trying = false }
         BackHandler(enabled = !trying && panes.showingPage) { leavePage() }
         RestoreFocus(covered = trying, last = last)
-        LaunchedEffect(Unit) { delay(50); if (keyboardMode) runCatching { initialTabFocus.requestFocus() } }
+        /** Where the gamepad starts: the selected tab, or the open page's top. */
+        fun focusStart() {
+            if (panes.showingPage) focusSection() else runCatching { initialTabFocus.requestFocus() }
+        }
+        // Read the input mode once the window is up: when it opens, it still says touch, even
+        // when it was opened with the gamepad.
+        val inputModes = LocalInputModeManager.current
+        LaunchedEffect(Unit) { delay(50); if (inputModes.inputMode == InputMode.Keyboard) focusStart() }
 
-        Box(Modifier.fillMaxSize().background(scheme.background)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(scheme.background)
+                // Focus coming in from nothing (the first D-pad press after touch, which Android
+                // spends leaving touch mode) starts there too, not on the first tab.
+                .focusProperties { onEnter = { focusStart() } }
+                .focusGroup(),
+        ) {
             InterceptPlatformTextInput(
                 interceptor = { request, next ->
                     next.startInputMethod(

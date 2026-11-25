@@ -19,7 +19,7 @@ One Gradle build, Kotlin and Compose:
 - **Web widgets, plugins and Home Assistant run on the deck.** Desktops only set them up.
 - **Desktop OS code goes behind the interfaces in `desktop/.../sys/Backends.kt`.** Windows and macOS only need new backends. Anything that runs a host process goes through `HostExec` (it adds `flatpak-spawn --host` inside a Flatpak).
 - **Deck runs on stock devices.** Anything that needs more than a normal app gets goes through `app/.../sys/Access.kt` (what this device allows), `Shell` (root, then Shizuku) and `SystemActions` (lock, power, Quick Settings, recents, each with its fallbacks). Never call `Root` directly. Each feature gets a getter on `AccessState` (`canLock`, `canToggleRadios`), and its UI is hidden when the device can never do it, or sends you to Setup when it needs a grant ([settings](../../../deck-design/guides/components/settings.md#organization)). New access goes in Setup (`ui/Setup.kt`).
-- **Icons are Compose resources** (`Ico(Res.drawable.ic_x)`). To add Material Symbols glyphs, add their names to `scripts/gen-glyphs.py` and run it.
+- **Icons are Compose resources** (`Ico(Res.drawable.ic_x)`). To add Material Symbols glyphs, add their names to `scripts/glyphs.txt` and run `./deck glyphs path/to/icons.json`.
 
 ## Where to start reading
 

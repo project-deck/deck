@@ -54,6 +54,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,16 +65,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
@@ -89,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -99,7 +98,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val SEPARATOR_KEY = "__bg_separator__"
+/** Room below each card's preview or icon: the stats line and the focus ring's gutter. */
+private val CARD_BELOW = 52.dp
 
 /**
  * [progress] (0 hidden, 1 open) is owned by App so the Home swipe-up can drive it 1:1.
@@ -117,6 +117,8 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
     val items = vm.switcherItems
     var armedPkg by remember { mutableStateOf<String?>(null) }
     var focusedPkg by remember { mutableStateOf<String?>(null) }
+    // The card being swiped up with touch; its memory shows in the bar, as for a focused card.
+    var draggedPkg by remember { mutableStateOf<String?>(null) }
 
     val windowed by remember { derivedStateOf { vm.switcherItems.filter { it.taskId != null } } }
     val windowless by remember { derivedStateOf { vm.switcherItems.filter { it.taskId == null } } }
@@ -138,7 +140,7 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
             if (runCatching { cardFocuses[preferPkg]?.requestFocus() }.isSuccess) return
         }
         val visiblePkg = listState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.key is String && it.key != SEPARATOR_KEY }
+            .firstOrNull()
             ?.key as? String
         val target = visiblePkg ?: ordered.firstOrNull()?.pkg ?: return
         runCatching { cardFocuses[target]?.requestFocus() }
@@ -237,19 +239,35 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
             },
     ) {
         val side = maxWidth * 0.06f
-        val cardWidth = (maxWidth * 0.34f).coerceIn(320.dp, 460.dp)
+        val previews = vm.switcherPreviews
+        // Previews take the screen's shape, which is the shape of the apps' snapshots.
+        val aspect = (maxWidth / maxHeight).coerceIn(0.3f, 3f)
+        val previewWidth = minOf((maxWidth * 0.34f).coerceIn(320.dp, 460.dp), maxWidth * 0.8f, maxHeight * 0.5f * aspect)
+        // The size of a Recents tile on Home.
+        val tileWidth = (maxHeight - LocalEdge.current.y * 2) * 0.355f
+        // Apps without a window (services) have no preview: they show as a big icon, like Recents.
+        fun hasPreview(app: SwitcherApp) = previews && app.taskId != null
+        fun widthOf(app: SwitcherApp?) = if (app != null && hasPreview(app)) previewWidth else tileWidth
+        // Each card has a 12 dp gutter on both sides; padding lets the first (most recent) and last app center.
+        fun padFor(w: Dp) = ((maxWidth - w - 24.dp) / 2).coerceAtLeast(8.dp)
+        val startPadding = padFor(widthOf(ordered.firstOrNull()))
+        val endPadding = padFor(widthOf(ordered.lastOrNull()))
+        // Cards sit on one line, so previews and icons line up at the bottom. The tallest kind is
+        // centered on the screen, with the room every card keeps below it.
+        val tallest = if (ordered.any(::hasPreview)) maxOf(previewWidth / aspect, tileWidth) else tileWidth
+        val rowBottom = (maxHeight / 2 - tallest / 2 - CARD_BELOW).coerceAtLeast(0.dp)
         val ramBarWidth = (maxWidth * 0.48f).coerceIn(240.dp, 480.dp)
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx() }
-        val keepMargin = rememberShowAhead(side)
+        val centered = rememberCentered()
 
-        // Top RAM bar layered beneath the apps and abduction glow.
+        // Top RAM bar layered beneath the apps.
         RamUsageBar(
             apps = ordered,
             freeRamKb = freeRamKb,
             systemRamKb = if (vm.settings.switcherSystemRam) systemRamKb else 0L,
             cachedRamKb = if (showCached) cachedRamKb else 0L,
-            highlightedPkg = focusedPkg ?: armedPkg,
+            highlightedPkg = draggedPkg ?: focusedPkg ?: armedPkg,
             width = ramBarWidth,
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -267,12 +285,12 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                 if (ordered.isEmpty()) {
                     Ico(Res.drawable.ic_recents, Modifier.alpha(0.28f), size = 72.dp)
                 } else {
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides keepMargin) {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides centered) {
                         LazyRow(
                             state = listState,
-                            contentPadding = PaddingValues(horizontal = (side - 12.dp).coerceAtLeast(8.dp)),
+                            contentPadding = PaddingValues(start = startPadding, end = endPadding, bottom = rowBottom),
                             horizontalArrangement = Arrangement.spacedBy(0.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Bottom,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusRequester(rowFocus)
@@ -282,12 +300,18 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                                 val req = cardFocuses.getOrPut(app.pkg) { FocusRequester() }
                                 SwitcherCard(
                                     app = app,
-                                    width = cardWidth,
+                                    width = widthOf(app),
+                                    previews = hasPreview(app),
+                                    aspect = aspect,
                                     offscreenPx = screenHeightPx,
                                     armed = armedPkg == app.pkg,
                                     focusRequester = req,
                                     onArm = { armedPkg = app.pkg },
                                     onDisarm = { if (armedPkg == app.pkg) armedPkg = null },
+                                    onDragging = { d ->
+                                        if (d) draggedPkg = app.pkg
+                                        else if (draggedPkg == app.pkg) draggedPkg = null
+                                    },
                                     onFocused = { f ->
                                         if (f) focusedPkg = app.pkg
                                         else if (focusedPkg == app.pkg) focusedPkg = null
@@ -303,18 +327,6 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
                                 )
                             }
                             cards(windowed)
-                            if (windowed.isNotEmpty() && windowless.isNotEmpty()) {
-                                item(key = SEPARATOR_KEY) {
-                                    Box(
-                                        Modifier
-                                            .padding(horizontal = 12.dp)
-                                            .width(2.dp)
-                                            .height(172.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                                    )
-                                }
-                            }
                             cards(windowless)
                         }
                     }
@@ -358,11 +370,15 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
 private fun SwitcherCard(
     app: SwitcherApp,
     width: Dp,
+    /** Show the app's last screen at [aspect]; false shows a big square icon, like Recents. */
+    previews: Boolean,
+    aspect: Float,
     offscreenPx: Float,
     armed: Boolean,
     focusRequester: FocusRequester,
     onArm: () -> Unit,
     onDisarm: () -> Unit,
+    onDragging: (Boolean) -> Unit,
     onFocused: (Boolean) -> Unit,
     onSwitch: () -> Unit,
     onClose: () -> Unit,
@@ -394,11 +410,14 @@ private fun SwitcherCard(
         label = "raise",
     )
     val dragProgress = (-dragY.value / dismissPx).coerceIn(0f, 1f)
+    val dragging = dragY.value < 0f && !closing
+    LaunchedEffect(dragging) { onDragging(dragging) }
+    DisposableEffect(Unit) { onDispose { onDragging(false) } }
     val exitFade = if (closing) (1f - (-dragY.value / offscreenPx.coerceAtLeast(1f))).coerceIn(0f, 1f) else 1f
-    val abductGlow by animateFloatAsState(
+    val closeHint by animateFloatAsState(
         if (closing) exitFade else if (armed) 1f else dragProgress,
         motion.fastEffectsSpec(),
-        label = "abduct",
+        label = "closeHint",
     )
     val scale by animateFloatAsState(
         when { pressed -> 0.96f; focused -> 1.03f; else -> 1f },
@@ -406,60 +425,22 @@ private fun SwitcherCard(
         label = "scale",
     )
     val c = MaterialTheme.colorScheme
-    val previewShape = RoundedCornerShape(24.dp)
-    val cpuText = remember(app.cpuPct) { formatCpu(app.cpuPct) }
-    val beamColor = c.primary
+    val previewShape = if (previews) RoundedCornerShape(24.dp) else RoundedCornerShape(width * 0.1f)
+    // A service always shows its CPU use, even when idle.
+    val cpuText = remember(app.cpuPct, app.isBackground) { formatCpu(app.cpuPct, always = app.isBackground) }
 
     Box(
         modifier
             .width(width + 24.dp)
-            .drawBehind {
-                if (abductGlow <= 0.01f) return@drawBehind
-                val liftPx = armedRaise.toPx() + dragY.value
-                // UFO tractor-beam cone pouring down from above onto the raised card, in theme colors.
-                val beamTopY = -size.height * 0.95f
-                val beamBottomY = (size.height * 0.92f + liftPx).coerceAtLeast(beamTopY + 1f)
-                val topHalf = size.width * 0.18f
-                val bottomHalf = size.width * 0.62f
-                val cx = size.width / 2f
-                val cone = Path().apply {
-                    moveTo(cx - topHalf, beamTopY)
-                    lineTo(cx + topHalf, beamTopY)
-                    lineTo(cx + bottomHalf, beamBottomY)
-                    lineTo(cx - bottomHalf, beamBottomY)
-                    close()
-                }
-                drawPath(
-                    cone,
-                    brush = Brush.verticalGradient(
-                        0.0f to beamColor.copy(alpha = 0.50f * abductGlow),
-                        0.45f to beamColor.copy(alpha = 0.24f * abductGlow),
-                        0.82f to beamColor.copy(alpha = 0.10f * abductGlow),
-                        1.0f to Color.Transparent,
-                        startY = beamTopY,
-                        endY = beamBottomY,
-                    ),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to beamColor.copy(alpha = 0.30f * abductGlow),
-                        1.0f to Color.Transparent,
-                        center = Offset(cx, size.height * 0.45f + liftPx),
-                        radius = size.width * 0.65f,
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(cx, size.height * 0.45f + liftPx),
-                )
-            },
     ) {
-        // "Close?" abduction prompt floating in the beam above the card, using theme colors.
-        if (abductGlow > 0.05f && !closing) {
+        // "Close?" prompt floating above the raised card.
+        if (closeHint > 0.05f && !closing) {
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
                     .graphicsLayer {
                         translationY = armedRaise.toPx() + dragY.value - with(density) { 44.dp.toPx() }
-                        alpha = abductGlow
+                        alpha = closeHint
                     }
                     .clip(CircleShape)
                     .background(c.primaryContainer)
@@ -511,46 +492,28 @@ private fun SwitcherCard(
                     }
                 },
         ) {
-            // Inline header: app icon + name (+ Service badge + CPU usage).
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) {
-                    AppIcon(app.icon, Modifier.fillMaxSize())
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    app.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (focused || armed) c.primary else c.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (app.isBackground) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(c.primaryContainer)
-                            .padding(horizontal = 10.dp, vertical = 3.dp),
-                    ) {
-                        Text("Service", style = MaterialTheme.typography.labelSmall, color = c.onPrimaryContainer)
+            if (previews) {
+                // Inline header: app icon + name (+ Service badge + CPU usage).
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) {
+                        AppIcon(app.icon, Modifier.fillMaxSize())
                     }
+                    Spacer(Modifier.width(10.dp))
+                    CardName(app.label, focused, armed, Modifier.weight(1f))
+                    CardStats(app.isBackground, cpuText, Modifier.padding(start = 8.dp))
                 }
-                if (cpuText != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        cpuText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.onSurfaceVariant.copy(alpha = 0.85f),
-                        maxLines = 1,
-                    )
-                }
+            } else {
+                // Like Recents with names shown: the name above the tile.
+                CardName(
+                    app.label, focused, armed,
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                    center = true,
+                )
             }
             Spacer(Modifier.height(6.dp))
             // Main preview card: focusable for gamepad (A switches, Up arms -> 2nd Up closes, Down disarms or goes to bottom bar).
@@ -558,9 +521,9 @@ private fun SwitcherCard(
                 Modifier
                     .focusRequester(focusRequester)
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(if (previews) aspect else 1f)
                     .graphicsLayer { scaleX = scale; scaleY = scale }
-                    .focusRing(focused || abductGlow > 0.05f, previewShape, gap = 5.dp, width = 4.dp)
+                    .focusRing(focused || closeHint > 0.05f, previewShape, gap = 5.dp, width = 4.dp)
                     .clip(previewShape)
                     .background(c.surfaceContainerHigh)
                     .onFocusChanged {
@@ -584,27 +547,33 @@ private fun SwitcherCard(
                     .clickable(interactionSource = interaction, indication = ripple(), enabled = !closing, onClick = onSwitch),
                 contentAlignment = Alignment.Center,
             ) {
-                // The icon stands in until the preview loads, then the preview fades in over it.
-                androidx.compose.animation.Crossfade(
-                    app.preview, Modifier.fillMaxSize(), MaterialTheme.motionScheme.fastEffectsSpec(), label = "preview",
-                ) { bmp ->
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (!previews) {
+                    AppIcon(app.icon, Modifier.fillMaxSize())
+                } else {
+                    // The empty card stands in until the preview loads, then the preview fades in.
+                    // Fit, not crop: a snapshot of another shape (a rotated app) is padded, not cut.
+                    androidx.compose.animation.Crossfade(
+                        app.preview, Modifier.fillMaxSize(), MaterialTheme.motionScheme.fastEffectsSpec(), label = "preview",
+                    ) { bmp ->
                         if (bmp != null) {
                             Image(
                                 bitmap = remember(bmp) { bmp.asImageBitmap() },
                                 contentDescription = null,
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            Box(Modifier.size(72.dp).clip(RoundedCornerShape(18.dp))) {
-                                AppIcon(app.icon, Modifier.fillMaxSize())
-                            }
+                            Box(Modifier.fillMaxSize())
                         }
                     }
                 }
             }
-            // Bottom gutter keeps the focus ring + scale-up inside this layer's bounds when alpha < 1f.
+            // Every card keeps the stats line (shown on icon cards), so all cards line up at the
+            // bottom. Its gutter also keeps the focus ring and scale-up inside this layer when alpha < 1f.
+            Box(
+                Modifier.fillMaxWidth().padding(top = 12.dp).height(CARD_BELOW - 24.dp),
+                contentAlignment = Alignment.Center,
+            ) { if (!previews) CardStats(app.isBackground, cpuText) }
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -615,8 +584,56 @@ private fun formatRam(kb: Long): String {
     return if (mb >= 1024.0) "%.1f GB".format(mb / 1024.0) else "${mb.roundToInt()} MB"
 }
 
-private fun formatCpu(cpuPct: Float): String? =
-    if (cpuPct >= 1f) "${cpuPct.roundToInt()}% CPU" else null
+/** CPU use as text; null when it's under 1%, unless [always]. */
+private fun formatCpu(cpuPct: Float, always: Boolean = false): String? = when {
+    cpuPct >= 1f -> "${cpuPct.roundToInt()}% CPU"
+    !always -> null
+    cpuPct > 0f -> "<1% CPU"
+    else -> "0% CPU"
+}
+
+@Composable
+private fun CardName(label: String, focused: Boolean, armed: Boolean, modifier: Modifier, center: Boolean = false) {
+    val c = MaterialTheme.colorScheme
+    Text(
+        label,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+        color = if (focused || armed) c.primary else c.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = if (center) TextAlign.Center else null,
+        modifier = modifier,
+    )
+}
+
+/** The Service badge and CPU use, either of which may be missing. */
+@Composable
+private fun CardStats(service: Boolean, cpuText: String?, modifier: Modifier = Modifier) {
+    if (!service && cpuText == null) return
+    val c = MaterialTheme.colorScheme
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (service) {
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(c.primaryContainer)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            ) {
+                Text("Service", style = MaterialTheme.typography.labelSmall, color = c.onPrimaryContainer, maxLines = 1)
+            }
+        }
+        if (cpuText != null) {
+            Text(
+                cpuText,
+                style = MaterialTheme.typography.labelMedium,
+                color = c.onSurfaceVariant.copy(alpha = 0.85f),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
 
 @Composable
 private fun SwitcherActionButton(

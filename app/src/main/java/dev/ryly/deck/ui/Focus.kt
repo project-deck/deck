@@ -58,7 +58,13 @@ fun FocusLayer(blocked: Boolean, modifier: Modifier = Modifier, content: @Compos
         if (blocked) {
             // Wait a moment: whatever opened on top usually takes focus itself.
             delay(80)
-            if (state.hasFocus) focus.clearFocus(force = true)
+            if (state.hasFocus) {
+                // Not forced first: that runs each focusRestorer's onExit, which saves where focus
+                // was, so unblocking puts it back there. A forced clear skips them, and focus
+                // would come back to the restorer's fallback instead.
+                focus.clearFocus(force = false)
+                if (state.hasFocus) focus.clearFocus(force = true)
+            }
         } else if (wasBlocked && keyboard) {
             delay(80)
             if (!state.hasFocus) runCatching { requester.requestFocus() }
@@ -196,5 +202,14 @@ fun rememberShowAhead(ahead: Dp): androidx.compose.foundation.gestures.BringInto
                 return when { start < 0f -> start; end > 0f -> end; else -> 0f }
             }
         }
+    }
+}
+
+/** Scrolls a lazy list so the focused item sits in the middle, as far as the list's padding allows. */
+@Composable
+fun rememberCentered(): androidx.compose.foundation.gestures.BringIntoViewSpec = remember {
+    object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+        override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+            offset + size / 2f - containerSize / 2f
     }
 }

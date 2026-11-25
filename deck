@@ -1,0 +1,13 @@
+#!/bin/sh
+# Deck's dev tool. Run ./deck help. The tool is scripts/deck/*.java, compiled to build/deck-tool
+# when a file changes. Uses the same Java as ./gradlew: JAVA_HOME, else java on PATH.
+root=$(cd "$(dirname "$0")" && pwd)
+if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then bin="$JAVA_HOME/bin/"; else bin=""; fi
+command -v "${bin}javac" >/dev/null 2>&1 || { echo "deck: no JDK found. Install JDK 17 or newer, or set JAVA_HOME." >&2; exit 1; }
+src="$root/scripts/deck" out="$root/build/deck-tool"
+if [ ! -f "$out/Deck.class" ] || [ -n "$(find "$src" -name '*.java' -newer "$out/Deck.class" | head -n 1)" ]; then
+    rm -rf "$out"
+    "${bin}javac" -nowarn -encoding UTF-8 -d "$out" "$src"/*.java || { rm -rf "$out"; exit 1; }
+fi
+# -XX:TieredStopAtLevel=1 starts the JVM faster; this tool does little work.
+exec "${bin}java" -XX:TieredStopAtLevel=1 -Xshare:auto -Ddeck.root="$root" -cp "$out" Deck "$@"

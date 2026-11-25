@@ -16,9 +16,12 @@
         android:supportsRtl="true">
 
         <!-- Settings, and setup: turn the keyboard on and choose it. -->
+        <!-- singleTask: Home, Deck's Setup and the keyboard all open the one Settings, never a
+             second copy on top (which made Back seem to close it while it stayed open). -->
         <activity
             android:name=".SettingsActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density">
             <intent-filter>

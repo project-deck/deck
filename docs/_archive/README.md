@@ -13,12 +13,12 @@ Status: the launcher and deck work on the device. The desktop companion works on
 Needs a rooted RP5 (Magisk) connected over `adb`, and the Android SDK.
 
 ```sh
-# App (scripts/deck.sh finds the RP5 among adb devices; DECK_SERIAL overrides)
-scripts/deck.sh deck-release
+# App (./deck installs on the default device: ./deck pick; --onto overrides)
+./deck run --type release
 adb shell cmd package set-home-activity dev.ryly.deck/.MainActivity
 
 # Charge limiter (runs now and at every boot)
-adb push scripts/charge-limit.sh /data/local/tmp/
+adb push scripts/rp5/charge-limit.sh /data/local/tmp/
 adb shell "su -c 'cp /data/local/tmp/charge-limit.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/charge-limit.sh'"
 adb shell "su -c 'nohup sh /data/adb/service.d/charge-limit.sh >/dev/null 2>&1 &'"
 ```
@@ -27,8 +27,8 @@ Grant Deck root in Magisk when it asks.
 
 ```sh
 # Desktop companion (Linux)
-scripts/deck.sh desktop            # build and run it here (Ctrl+C quits)
-scripts/deck.sh desktop-install    # or install it: app menu entry, starts at login in the tray
+./deck run desktop            # build and run it here (Ctrl+C quits)
+./deck install desktop    # or install it: app menu entry, starts at login in the tray
 ```
 
 Then on the deck: Settings → Computers, pick your PC, and confirm the code.

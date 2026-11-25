@@ -70,6 +70,8 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.ryly.deck.ui.common.SettingControlScope
+import dev.ryly.deck.ui.common.SettingRowLayout
 import dev.ryly.deck.ui.common.focusRing
 import dev.ryly.deck.ui.common.innerFocusRing
 import kotlinx.coroutines.delay
@@ -165,16 +167,18 @@ private val ROW_SHAPE = RoundedCornerShape(20.dp)
 
 /**
  * One setting: its name on the left, its value or control on the right, one focus stop. With
- * [onStep], A enters it, Left/Right steps the value, and A or B leaves.
+ * [onStep], A enters it, Left/Right steps the value, and A or B leaves. With [stackable], the
+ * control moves below the name when the row is narrow (see [SettingRowLayout]).
  */
 @Composable
 fun SettingRow(
     title: String,
     icon: Int? = null,
     enabled: Boolean = true,
+    stackable: Boolean = false,
     onStep: ((Int) -> Unit)? = null,
     onClick: (() -> Unit)? = null,
-    trailing: @Composable (editing: Boolean) -> Unit = {},
+    trailing: @Composable SettingControlScope.(editing: Boolean) -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -208,7 +212,7 @@ fun SettingRow(
         onClick != null -> { { last?.row = self; onClick() } }
         else -> null
     }
-    Row(
+    SettingRowLayout(
         Modifier
             .then(firstModifier)
             .focusRequester(self)
@@ -229,15 +233,11 @@ fun SettingRow(
             .then(if (activate != null) Modifier.clickable(interaction, ripple(), enabled = enabled, onClick = activate) else Modifier)
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.4f),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Icon(painterResource(icon), null, tint = c.onSurfaceVariant)
-            Spacer(Modifier.width(16.dp))
-        }
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 16.dp))
-        Box(Modifier.focusProperties { canFocus = false }, contentAlignment = Alignment.CenterEnd) { trailing(editing) }
-    }
+        stackable = stackable,
+        controlModifier = Modifier.focusProperties { canFocus = false },
+        leading = icon?.let { { Icon(painterResource(it), null, tint = c.onSurfaceVariant) } },
+        label = { Text(title, style = MaterialTheme.typography.titleMedium) },
+    ) { stacked -> SettingControlScope.of(stacked).trailing(editing) }
 }
 
 @Composable
@@ -266,21 +266,31 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, po
     }) { ValueText(current) }
 }
 
-/** A value from a short list of steps, as a slider with its current value beside it. */
+/**
+ * A value from a short list of steps, as a slider with its current value beside it. On a narrow
+ * row, the slider and value go below the name, the slider filling the width.
+ */
 @Composable
 fun StepRow(title: String, steps: Int, index: Int, label: String, onDone: () -> Unit = {}, onChange: (Int) -> Unit) {
     val set = { i: Int -> i.coerceIn(0, steps - 1).takeIf { it != index }?.let(onChange) }
-    SettingRow(title, onStep = { d -> set(index + d); onDone() }) { editing ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ValueText(label)
-            Spacer(Modifier.width(20.dp))
+    SettingRow(title, stackable = true, onStep = { d -> set(index + d); onDone() }) { editing ->
+        Row(if (stacked) Modifier.fillMaxWidth() else Modifier, verticalAlignment = Alignment.CenterVertically) {
+            if (!stacked) {
+                ValueText(label)
+                Spacer(Modifier.width(20.dp))
+            }
             Slider(
                 index.toFloat(), { set(Math.round(it)) },
                 valueRange = 0f..(steps - 1).toFloat(),
                 steps = (steps - 2).coerceAtLeast(0),
                 onValueChangeFinished = onDone,
-                modifier = Modifier.width(320.dp).focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
+                modifier = (if (stacked) Modifier.weight(1f) else Modifier.width(320.dp))
+                    .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp),
             )
+            // A fixed least width, so the slider doesn't change length with the value.
+            if (stacked) Box(Modifier.padding(start = 16.dp).widthIn(min = 56.dp), contentAlignment = Alignment.CenterEnd) {
+                ValueText(label)
+            }
         }
     }
 }

@@ -4,15 +4,15 @@ There are no automated tests; UI behavior is only verified on the device. When t
 
 ## Taking turns
 
-Several agents share one deck. Hold the device lock (`scripts/device-lock.sh`) whenever you change anything on it: installing, tapping or sending keys, root commands, restoring files. Read-only commands (screenshots, `dumpsys`, logs) don't need it.
+Several agents share one deck. Hold the device lock (`./deck lock`) whenever you change anything on it: installing, tapping or sending keys, root commands, restoring files. Read-only commands (screenshots, `dumpsys`, logs) don't need it.
 
 ```sh
-scripts/device-lock.sh acquire --wait 540 --note "what you're testing"   # waits in a queue for your turn
-scripts/device-lock.sh release                                            # as soon as you're done with the device
-scripts/device-lock.sh status
+./deck lock acquire --wait 540 --note "what you're testing"   # waits in a queue for your turn
+./deck lock release                                            # as soon as you're done with the device
+./deck lock status
 ```
 
-- `deck.sh deck` and `deck-release` acquire it for you before installing (after building), and keep it.
+- `./deck run`, `./deck install`, `./deck uninstall` and `./deck bench` acquire it for you before changing the device (after building), and keep it.
 - Acquiring again renews your hold. A hold expires 20 minutes after it was last acquired, so renew it during long sessions.
 - If `acquire` exits 1, the deck is still busy. You keep your place in the queue for 60 s: work on something else or run it again.
 - Always release when you're done, including when you stop early. Never `--force` someone else's hold unless the user says so.
@@ -20,14 +20,21 @@ scripts/device-lock.sh status
 
 ## Build and install
 
+Use `./deck` from the repo root (`deck.cmd` on Windows). `./deck help` lists everything.
+
 ```sh
-scripts/deck.sh deck           # dev build: installs and opens Deck. Use this while iterating
-scripts/deck.sh deck-release   # R8-minified build
-scripts/deck.sh keyboard       # Deck Keyboard dev build (minified, as it stays in memory): installs it and makes it the default keyboard
+./deck run                     # dev build: installs and opens Deck as Home. Use this while iterating
+./deck run --type release      # R8-minified build
+./deck run keyboard            # Deck Keyboard dev build (minified, as it stays in memory): installs it and makes it the keyboard
+./deck build [keyboard]        # build only, no device
+./deck install [keyboard]      # install without opening
+./deck run --dry-run           # show the device and commands, without building or installing
 ```
 
 - Don't test `debug` builds on the device. Compose debug builds are much slower.
-- `deck.sh` finds the deck among the adb devices (`DECK_SERIAL` overrides). Several devices are usually connected, so always pass `-s <serial>` to plain `adb`.
+- **Which device:** `./deck` installs on the default device, which the user chooses with `./deck pick`. It's kept in `.deck.properties` in the main checkout, so worktrees share it. Never run `./deck pick` yourself: it changes the user's default.
+- `--onto <name>` (or `DECK_DEVICE`) installs on another device for one command. A name is the model's initials (`rp5`), the device name (`kona`), or the start of either. If no default is set and several devices are connected, `./deck` stops and lists them: ask the user which device to use.
+- Several devices are usually connected, so always pass `-s <serial>` to plain `adb`. `./deck devices` lists their serials and marks the default.
 - Force-stopping the app of the keyboard in use makes Android forget it as the keyboard (`ime set` puts it back). Deck's App switcher only removes that app's task instead (`SwitcherRepository.close`).
 - Start Deck as Home: `adb -s <serial> shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n dev.ryly.deck/.MainActivity`. A plain `am start -n` makes a second Deck beside the Home one, with its own state and connections, which skews any test.
 - If Deck crashes, Android forgets it as the home app: `adb -s <serial> shell cmd package set-home-activity dev.ryly.deck/.MainActivity`.

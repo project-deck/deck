@@ -211,11 +211,13 @@ fun KeyboardUi(svc: KeyboardService) {
 
                 // Keys fill the width; their height is what fits, never taller than wide.
                 val grid = svc.state.grid
-                val cw = (maxWidth - SIDE * 2 - GAP * (grid.cols - 1)) / grid.cols
+                // Never below zero: the first measure can come before the window has its size,
+                // and a negative key corner throws.
+                val cw = ((maxWidth - SIDE * 2 - GAP * (grid.cols - 1)) / grid.cols).coerceAtLeast(0.dp)
                 // The window covers the system bars too.
                 val bars = with(LocalDensity.current) { (WindowInsets.statusBars.getTop(this) + WindowInsets.navigationBars.getBottom(this)).toDp() }
                 val byHeight = (maxHeight - bars - PANEL_TOP - TOP_ROW - GAP - PANEL_BOTTOM - FIELD_MIN - FIELD_PAD * 2 - GAP * (grid.rows - 1)) / grid.rows
-                val ch = min(min(byHeight, MAX_CELL), cw)
+                val ch = min(min(byHeight, MAX_CELL), cw).coerceAtLeast(0.dp)
                 val gridW = cw * grid.cols + GAP * (grid.cols - 1)
                 val gridH = ch * grid.rows + GAP * (grid.rows - 1)
 
@@ -274,7 +276,7 @@ private fun InlineKeyboard(svc: KeyboardService, hints: Boolean) {
     CompositionLocalProvider(LocalGlass provides Glass.OPAQUE, LocalKeyMetrics provides NARROW_METRICS) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val gap = NARROW_GAP
-            val cw = (maxWidth - NARROW_SIDE * 2 - gap * (grid.cols - 1)) / grid.cols
+            val cw = ((maxWidth - NARROW_SIDE * 2 - gap * (grid.cols - 1)) / grid.cols).coerceAtLeast(0.dp)
             val byHeight = (screenH * NARROW_SHARE - PANEL_TOP - TOP_ROW - gap * grid.rows) / grid.rows
             val ch = minOf(cw * 1.4f, NARROW_MAX_CELL, byHeight).coerceAtLeast(minOf(cw, 36.dp))
             val gridW = cw * grid.cols + gap * (grid.cols - 1)

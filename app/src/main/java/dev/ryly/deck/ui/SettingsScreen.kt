@@ -499,9 +499,10 @@ fun SettingRow(
     icon: DrawableResource? = null,
     enabled: Boolean = true,
     wide: Boolean = false,
+    stackable: Boolean = false,
     onStep: ((Int) -> Unit)? = null,
     onClick: (() -> Unit)? = null,
-    trailing: @Composable (editing: Boolean) -> Unit = {},
+    trailing: @Composable SettingControlScope.(editing: Boolean) -> Unit = {},
 ) {
     val slot = LocalFirstSetting.current
     val firstModifier = remember(slot) {
@@ -532,7 +533,7 @@ fun SettingRow(
         else -> null
     }
 
-    Row(
+    SettingRowLayout(
         modifier
             .then(firstModifier)
             .focusRequester(self)
@@ -557,30 +558,23 @@ fun SettingRow(
             )
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.4f),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Ico(icon, tint = c.onSurfaceVariant)
-            Spacer(Modifier.width(16.dp))
-        }
-        Column(
-            modifier = (if (wide) Modifier else Modifier.weight(1f)).padding(end = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            if (description != null) {
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.onSurfaceVariant,
-                )
+        stackable = stackable,
+        wide = wide,
+        controlModifier = Modifier.noFocus(),
+        leading = icon?.let { { Ico(it, tint = c.onSurfaceVariant) } },
+        label = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (description != null) {
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.onSurfaceVariant,
+                    )
+                }
             }
-        }
-        Box(
-            (if (wide) Modifier.weight(1f) else Modifier).noFocus(),
-            contentAlignment = Alignment.CenterEnd,
-        ) { trailing(editing) }
-    }
+        },
+    ) { stacked -> SettingControlScope.of(stacked).trailing(editing) }
 }
 
 @Composable
@@ -666,16 +660,16 @@ private fun SliderRow(
     onChange: (Float) -> Unit,
 ) {
     val step = (range.endInclusive - range.start) / 20f
-    SettingRow(title, onStep = { d -> onChange((value + d * step).coerceIn(range)) }) { editing ->
+    SettingRow(title, stackable = true, onStep = { d -> onChange((value + d * step).coerceIn(range)) }) { editing ->
         LaunchedEffect(editing) { if (!editing) onChangeFinished() }
         Slider(
             value, onChange, valueRange = range,
             onValueChangeFinished = onChangeFinished,
             modifier = Modifier
-                // Half the row, up to 360 dp: every slider lines up, and at a high UI scale none
-                // squeezes its title.
+                // Below the title on a narrow row, the full width. Beside it, half the row, up to
+                // 360 dp: every slider lines up, and at a high UI scale none squeezes its title.
                 .layout { m, c ->
-                    val w = minOf(c.maxWidth / 2, 360.dp.roundToPx())
+                    val w = if (stacked) c.maxWidth else minOf(c.maxWidth / 2, 360.dp.roundToPx())
                     val p = m.measure(c.copy(minWidth = w, maxWidth = w))
                     layout(p.width, p.height) { p.place(0, 0) }
                 }
@@ -869,14 +863,13 @@ private const val HUE_MAX = 359f
 @Composable
 private fun HueRow(hue: Float, onChange: (Float) -> Unit) {
     val range = 0f..HUE_MAX
-    SettingRow("Hue", onStep = { d -> onChange((hue + d * 10f).coerceIn(range)) }) { editing ->
+    SettingRow("Hue", stackable = true, onStep = { d -> onChange((hue + d * 10f).coerceIn(range)) }) { editing ->
         val state = remember { androidx.compose.material3.SliderState(hue, trackRange = range) }
         // The stored hue is the source of truth; the slider only reports moves.
         androidx.compose.runtime.SideEffect { if (state.value != hue) state.value = hue }
         Slider(
             state, onChange,
-            modifier = Modifier
-                .width(360.dp)
+            modifier = (if (stacked) Modifier.fillMaxWidth() else Modifier.width(360.dp))
                 .focusRing(editing, CircleShape, gap = 2.dp, width = 3.dp)
                 // Its own layer, so the handle's outline can cut through the track to whatever
                 // is behind the row, focused or not.
@@ -1017,6 +1010,12 @@ private fun HomeSection(vm: MainViewModel, onOpenHiddenApps: (recents: Boolean) 
     }
     // Android's recents, used without root or Shizuku, has no settings here.
     if (vm.access.ownSwitcher) Group("App switcher") {
+        // Previews need root; without it the switcher shows big icons, like Recents.
+        if (vm.access.switcherPreviews) SwitchRow(
+            "App previews",
+            s.switcherPreviews,
+            description = if (s.switcherPreviews) null else "Show big app icons, like Recents.",
+        ) { vm.updateSettings(s.copy(switcherPreviews = it)) }
         ChoiceRow(
             "Close all closes",
             listOf(false to "Apps", true to "Apps and services"),

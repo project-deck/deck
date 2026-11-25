@@ -44,7 +44,7 @@ An endpoint answers `GET` with one JSON object. Every field is optional and came
 
 | Field | Meaning |
 |---|---|
-| `icon` | A glyph name from the deck's icon set (`scripts/gen-glyphs.py`, e.g. `light_mode`, `timer`, `lightbulb`). Unknown names fall back to the widget's default |
+| `icon` | A glyph name from the deck's icon set (`scripts/glyphs.txt`, e.g. `light_mode`, `timer`, `lightbulb`). Unknown names fall back to the widget's default |
 | `label` | Text on buttons and toggles (when the label is shown), the text of `WEB_TEXT`, under the value on progress |
 | `color` | A role (`primary`, `secondary`, `tertiary`, `neutral`, `white`, `error`), a name (`red orange yellow lime green teal cyan blue indigo purple pink brown grey`) or `#RRGGBB` |
 | `style` | `bright`, `dim` or `flat` (buttons and text) |

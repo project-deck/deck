@@ -193,8 +193,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Home button pressed while we're already the home task.
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) vm.goHome()
+        // Home button pressed while we're already the home task. On Home itself, with Home button
+        // shortcuts on, a second press may follow (sys/HomeButton.kt): focus waits for it.
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            val shortcuts = vm.access.accessibility && vm.settings.homeButtonShortcuts
+            val wait = if (shortcuts && vm.foreground && vm.onPlainHome) HOME_FOCUS_WAIT_MS else 0L
+            vm.goHome(wait)
+        }
         // The Home button pressed twice (sys/HomeButton.kt): the first press already came home.
         if (intent.action == dev.ryly.deck.sys.HomeButton.ACTION_SWITCHER && !vm.onboarding) vm.openSwitcher()
     }
@@ -489,6 +494,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        /** A second Home press comes within the double-tap time; a little more covers its delivery. */
+        val HOME_FOCUS_WAIT_MS = android.view.ViewConfiguration.getDoubleTapTimeout() + 100L
+
         /** How long Deck waits in the background before unloading, like Deck Keyboard. */
         const val UNLOAD_AFTER_MS = 60_000L
 
