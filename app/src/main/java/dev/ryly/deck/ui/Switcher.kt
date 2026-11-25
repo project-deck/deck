@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -245,6 +246,12 @@ fun SwitcherScreen(
         suppressJob = scope.launch {
             delay(400)
             suppressBringIntoView[0] = false
+            // The neighbors have slid into place: center the card that took focus, which may
+            // be wider or narrower than the closed one, or on its left when the last one closed.
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.key == focusedPkg } ?: return@launch
+            val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2
+            listState.animateScrollBy((item.offset + item.size / 2 - mid).toFloat())
         }
     }
     fun resumeBringIntoView() {
@@ -710,7 +717,9 @@ private fun SwitcherCard(
                             else -> false
                         }
                     }
-                    .clickable(interactionSource = interaction, indication = ripple(), enabled = !closing, onClick = onSwitch),
+                    // Stays enabled while closing: a disabled clickable can't hold focus, and Android
+                    // would hand it to another card (scrolling to it) before closeOne moves it on.
+                    .clickable(interactionSource = interaction, indication = ripple()) { if (!closing) onSwitch() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (!previews) {
