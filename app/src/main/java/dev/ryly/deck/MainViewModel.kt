@@ -491,10 +491,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Drops a load started by a Home swipe that didn't open the switcher. */
     fun cancelSwitcher() { if (!switcherOpen) switcherJob?.cancel() }
 
-    /** Loads the switcher's apps; a Home swipe starts this before the switcher opens. */
+    /**
+     * Loads the switcher's apps; a Home swipe starts this before the switcher opens. [open] opens it
+     * at once with the last list, which the new one replaces when the shell scan is done.
+     */
     fun loadSwitcher(open: Boolean = false) {
         if (!access.ownSwitcher) return
-        if (open && switcherJob?.isActive == true) { switcherOpen = true; return }
+        if (open) switcherOpen = true
+        if (open && switcherJob?.isActive == true) return
         switcherJob?.cancel()
         val ctx = getApplication<Application>()
         if (switcherMemory.totalKb <= 1L) {
@@ -507,7 +511,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val shown = switcherItems.mapNotNull { a -> a.taskId?.let { id -> a.preview?.let { id to it } } }.toMap()
             switcherItems = snap.apps.map { a -> a.taskId?.let(shown::get)?.let { a.copy(preview = it) } ?: a }
             switcherMemory = snap.memory
-            if (open) switcherOpen = true
             for (app in snap.apps) {
                 val tid = app.taskId ?: continue
                 val bmp = SwitcherRepository.loadPreview(tid) ?: continue

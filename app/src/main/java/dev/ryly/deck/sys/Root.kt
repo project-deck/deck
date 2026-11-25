@@ -1,6 +1,7 @@
 package dev.ryly.deck.sys
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
 /**
@@ -25,20 +26,27 @@ object Root {
         }.getOrDefault(false)
     }
 
-    suspend fun run(cmd: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching { Proc.finish(ProcessBuilder("su", "-c", cmd).start())?.ok == true }.getOrDefault(false)
+    suspend fun run(cmd: String): Boolean = exec(cmd)?.ok == true
+
+    suspend fun output(cmd: String): String? = exec(cmd)?.takeIf { it.ok }?.out?.toString(Charsets.UTF_8)
+
+    suspend fun readBytes(path: String): ByteArray? {
+        val safe = path.replace("'", "'\\''")
+        return exec("cat '$safe'")?.takeIf { it.ok }?.out?.takeIf { it.isNotEmpty() }
     }
 
-    suspend fun output(cmd: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            Proc.finish(ProcessBuilder("su", "-c", cmd).start())?.takeIf { it.ok }?.out?.toString(Charsets.UTF_8)
-        }.getOrNull()
-    }
+    private val shell = RootShell()
+    private val shellLock = Mutex()
 
-    suspend fun readBytes(path: String): ByteArray? = withContext(Dispatchers.IO) {
-        runCatching {
-            val safe = path.replace("'", "'\\''")
-            Proc.finish(ProcessBuilder("su", "-c", "cat '$safe'").start())?.takeIf { it.ok }?.out?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
+    /**
+     * Runs [cmd] in the shared root shell. When another command is using it, starts a new `su`
+     * instead of waiting, so a slow command never holds up a quick one.
+     */
+    private suspend fun exec(cmd: String): Proc.Done? = withContext(Dispatchers.IO) {
+        if (shellLock.tryLock()) {
+            try { runCatching { shell.exec(cmd) }.getOrNull() } finally { shellLock.unlock() }
+        } else {
+            runCatching { Proc.finish(ProcessBuilder("su", "-c", cmd).start()) }.getOrNull()
+        }
     }
 }

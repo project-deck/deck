@@ -144,12 +144,12 @@ fun SwitcherScreen(vm: MainViewModel, progress: Animatable<Float, AnimationVecto
         runCatching { cardFocuses[target]?.requestFocus() }
     }
 
-    // Recover gamepad focus reliably when opening with touch or switching back from touch to d-pad.
-    LaunchedEffect(inputMode, ordered.isEmpty()) {
-        if (inputMode == InputMode.Touch) {
-            armedPkg = null
-            return@LaunchedEffect
-        }
+    // Recover gamepad focus reliably when opening with touch or switching back from touch to d-pad,
+    // and when the fresh list replaces the one the switcher opened with and drops the focused card.
+    LaunchedEffect(inputMode) { if (inputMode == InputMode.Touch) armedPkg = null }
+    val orderedPkgs = remember(ordered) { ordered.map { it.pkg } }
+    LaunchedEffect(inputMode, orderedPkgs) {
+        if (inputMode == InputMode.Touch) return@LaunchedEffect
         delay(60)
         if (layer?.hasFocus != true) focusVisibleCard(focusedPkg)
     }
