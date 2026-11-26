@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -253,7 +255,7 @@ private fun App(hub: Hub, onEditing: (DeckInfo?) -> Unit = {}) {
                             nav.show(Tab.DECK)
                         }
                     } else when (nav.tab) {
-                        Tab.DECK -> if (deck != null) EditorScreen(hub, deck, editor) else NoDeck()
+                        Tab.DECK -> if (deck != null) EditorScreen(hub, deck, editor) else NoDeck { nav.addingDeck = true }
                         Tab.INTEGRATIONS -> IntegrationsScreen(hub, deck, nav)
                         Tab.COMMANDS -> CommandsScreen(hub)
                         Tab.SETTINGS -> SettingsScreen(hub)
@@ -280,14 +282,14 @@ private fun App(hub: Hub, onEditing: (DeckInfo?) -> Unit = {}) {
 }
 
 @Composable
-private fun NoDeck() {
+private fun NoDeck(onAdd: () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(120.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 Ico(Res.drawable.ic_sports_esports, size = 52.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text("No deck connected", style = MaterialTheme.typography.titleLarge)
-            Text("Pick Add deck in the menu above", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onAdd, shapes = ButtonDefaults.shapes()) { Text("Pair a deck") }
         }
     }
 }

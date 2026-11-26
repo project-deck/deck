@@ -37,11 +37,16 @@ class Mdns {
         }
     }
 
-    /** New name: drop every registration; the next sync (now) registers again. */
+    /**
+     * New name: drop every registration and register again. Off the caller's thread: closing JmDNS
+     * sends goodbyes and waits, about a second per address.
+     */
     fun restart(name: String) {
         this.name = name
-        synchronized(running) { running.values.forEach { runCatching { it.close() } }; running.clear() }
-        Thread { sync() }.start()
+        Thread({
+            synchronized(running) { running.values.forEach { runCatching { it.close() } }; running.clear() }
+            sync()
+        }, "mdns-restart").apply { isDaemon = true }.start()
     }
 
     fun stop() {

@@ -77,7 +77,6 @@ fun OnboardingScreen(hub: Hub, onDone: (String?) -> Unit) {
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 32.dp, vertical = 24.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { WizardSteps(Step.entries.map { it.label }, step.ordinal) }
         AnimatedContent(
             step,
             transitionSpec = {
@@ -101,6 +100,7 @@ fun OnboardingScreen(hub: Hub, onDone: (String?) -> Unit) {
             }
         }
         Box(Modifier.fillMaxWidth().height(56.dp)) {
+            Box(Modifier.align(Alignment.Center)) { WizardSteps(Step.entries.map { it.label }, step.ordinal) }
             if (step != Step.PAIR && step != Step.DONE) {
                 TextButton({ step = Step.entries[step.ordinal - 1] }, Modifier.align(Alignment.CenterStart)) { Text("Back") }
             }
