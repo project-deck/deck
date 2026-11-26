@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.desktop.link.Hub
+import dev.ryly.deck.desktop.sys.Autostart
 import dev.ryly.deck.protocol.CommandDto
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Ico
@@ -59,8 +60,9 @@ private fun Page(title: String, action: (@Composable () -> Unit)? = null, conten
     }
 }
 
+/** A group of settings rows on a rounded surface. */
 @Composable
-private fun Card(content: @Composable () -> Unit) =
+internal fun Card(content: @Composable () -> Unit) =
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
     }
@@ -136,6 +138,7 @@ fun SettingsScreen(hub: Hub) {
                 Card {
                     SwitchLine("Allow commands", hub.config.allowCommands) { on -> hub.updateConfig { it.copy(allowCommands = on) } }
                     SwitchLine("Connect over USB", hub.config.adbReverse) { hub.setAdbReverse(it) }
+                    StartAtLogin()
                 }
             }
             item {
@@ -164,4 +167,14 @@ fun SettingsScreen(hub: Hub) {
             }
         }
     }
+}
+
+/** On when the OS has Deck's login entry. Disabled in a build that isn't installed or packaged. */
+@Composable
+fun StartAtLogin() {
+    var on by remember { mutableStateOf(Autostart.enabled) }
+    SwitchLine(
+        "Start at login", on, enabled = Autostart.available,
+        description = if (Autostart.available) null else "Install Deck to use this",
+    ) { v -> if (Autostart.set(v)) on = v }
 }

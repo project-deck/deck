@@ -32,6 +32,8 @@ data class DesktopConfig(
     val obs: ObsConfig = ObsConfig(),
     /** AI usage from a CLIProxyAPI hub, for AI usage widgets. */
     val ai: AiConfig = AiConfig(),
+    /** The first-start wizard is done (or was skipped because a deck was already paired). */
+    val onboarded: Boolean = false,
 )
 
 private fun defaultName(): String =

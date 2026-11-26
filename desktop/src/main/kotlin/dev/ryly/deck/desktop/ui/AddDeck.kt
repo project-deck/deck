@@ -33,7 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,30 +85,9 @@ fun AddDeckScreen(hub: Hub, onBack: () -> Unit, onOpen: (String) -> Unit) {
             1 -> {
                 Text("Pairing starts on the deck. Use whichever way it can reach this desktop.", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
                 Spacer(Modifier.height(20.dp))
-                val addresses = remember { lanAddresses().mapNotNull { it.hostAddress }.sorted() }
-                val port = hub.config.port
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Way(Res.drawable.ic_wifi, "Same network", Modifier.weight(1f)) {
-                        Path()
-                        Hint("It finds this desktop by itself. Under Nearby, pick:")
-                        Code(hub.config.name)
-                    }
-                    Way(Res.drawable.ic_g_cable, "USB cable", Modifier.weight(1f)) {
-                        Hint("Plug the deck in with USB debugging on, then follow the same steps. Under Nearby it says Connected over USB.")
-                        Spacer(Modifier.weight(1f))
-                        SwitchLine("Connect over USB", hub.config.adbReverse) { hub.setAdbReverse(it) }
-                    }
-                    Way(Res.drawable.ic_lan, "Address", Modifier.weight(1f)) {
-                        Hint(if (addresses.isEmpty()) "This desktop isn't on a local network." else "If it doesn't find this desktop, type one of these under Connect by address:")
-                        addresses.forEach { a -> Code(if (port == DEFAULT_PORT) a else "$a:$port", copy = true) }
-                    }
-                }
+                ConnectWays(hub)
                 Spacer(Modifier.height(28.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Waiting for a deck", color = c.onSurfaceVariant)
-                }
+                WaitingForDeck()
                 Spacer(Modifier.height(16.dp))
                 TextButton({ step = 0 }) { Text("No Deck app on it yet?") }
             }
@@ -119,6 +101,36 @@ fun AddDeckScreen(hub: Hub, onBack: () -> Unit, onOpen: (String) -> Unit) {
             }
         }
     }
+}
+
+/** The ways a deck can reach this desktop, as three cards side by side. */
+@Composable
+fun ConnectWays(hub: Hub) {
+    val addresses = remember { lanAddresses().mapNotNull { it.hostAddress }.sorted() }
+    val port = hub.config.port
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Way(Res.drawable.ic_wifi, "Same network", Modifier.weight(1f)) {
+            Path()
+            Hint("It finds this desktop by itself. Under Nearby, pick:")
+            Code(hub.config.name)
+        }
+        Way(Res.drawable.ic_g_cable, "USB cable", Modifier.weight(1f)) {
+            Hint("Plug the deck in with USB debugging on, then follow the same steps. Under Nearby it says Connected over USB.")
+            Spacer(Modifier.weight(1f))
+            SwitchLine("Connect over USB", hub.config.adbReverse) { hub.setAdbReverse(it) }
+        }
+        Way(Res.drawable.ic_lan, "Address", Modifier.weight(1f)) {
+            Hint(if (addresses.isEmpty()) "This desktop isn't on a local network." else "If it doesn't find this desktop, type one of these under Connect by address:")
+            addresses.forEach { a -> Code(if (port == DEFAULT_PORT) a else "$a:$port", copy = true) }
+        }
+    }
+}
+
+@Composable
+fun WaitingForDeck() = Row(verticalAlignment = Alignment.CenterVertically) {
+    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    Spacer(Modifier.width(12.dp))
+    Text("Waiting for a deck", color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** One way to connect, as a card. */
@@ -138,13 +150,19 @@ private fun Way(icon: DrawableResource, title: String, modifier: Modifier, conte
 
 /** Where Add desktop is on the deck. */
 @Composable
-private fun Path() = Row(verticalAlignment = Alignment.CenterVertically) {
-    val parts = listOf("Settings", "Integrations", "Add desktop")
-    Text("On the deck: ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    parts.forEachIndexed { i, p ->
-        if (i > 0) Ico(Res.drawable.ic_chevron_right, tint = MaterialTheme.colorScheme.onSurfaceVariant, size = 16.dp)
-        Text(p, style = MaterialTheme.typography.bodyMedium)
-    }
+private fun Path() {
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    // One text, so it wraps between words like any other line (and the cards' heights stay right).
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = dim)) { append("On the deck: ") }
+            listOf("Settings", "Integrations", "Add desktop").forEachIndexed { i, p ->
+                if (i > 0) withStyle(SpanStyle(color = dim)) { append(" › ") }
+                append(p.replace(' ', '\u00A0'))
+            }
+        },
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }
 
 @Composable

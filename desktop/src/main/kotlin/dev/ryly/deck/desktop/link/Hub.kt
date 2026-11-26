@@ -235,8 +235,12 @@ class Hub(private val scope: CoroutineScope) {
     }
 
     fun rename(name: String) {
-        updateConfig { it.copy(name = name.ifBlank { it.name }) }
+        val before = config.name
+        updateConfig { it.copy(name = name.trim().ifBlank { it.name }) }
+        if (config.name == before) return
         mdns.restart(config.name)
+        // Connected decks take the name from Welcome, which they accept at any time.
+        broadcast(PcMsg.Welcome(config.pcId, config.name, Platform.os, commands = config.commands))
     }
 
     fun setObs(c: ObsConfig) {

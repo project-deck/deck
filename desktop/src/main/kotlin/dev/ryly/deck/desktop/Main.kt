@@ -34,6 +34,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.rememberWindowState
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.desktop.link.Paths
@@ -51,9 +54,11 @@ import dev.ryly.deck.desktop.ui.EditorScreen
 import dev.ryly.deck.desktop.ui.EditorState
 import dev.ryly.deck.desktop.ui.IntegrationsScreen
 import dev.ryly.deck.desktop.ui.LocalAppNav
+import dev.ryly.deck.desktop.ui.OnboardingScreen
 import dev.ryly.deck.desktop.ui.SettingsScreen
 import dev.ryly.deck.desktop.ui.Tab
 import dev.ryly.deck.desktop.ui.TopBar
+import dev.ryly.deck.protocol.DeckInfo
 import dev.ryly.deck.protocol.toLook
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Ico
@@ -68,6 +73,12 @@ fun main(args: Array<String>) {
         val scope = rememberCoroutineScope()
         val hub = remember { Hub(scope).also { it.start() } }
         var visible by remember { mutableStateOf(!startHidden) }
+        // Bumped to show the window and bring it in front of other apps' windows.
+        var front by remember { mutableStateOf(0) }
+        fun show() { visible = true; front++ }
+        // The deck screen the editor shows: the window is sized to fit it once per screen size.
+        var fitFor by remember { mutableStateOf<DeckInfo?>(null) }
+        var fitted by remember { mutableStateOf<Any?>(null) }
         fun quit() { hub.stop(); exitApplication() }
 
         if (snapshot != null) LaunchedEffect(Unit) {
@@ -93,7 +104,7 @@ fun main(args: Array<String>) {
             runCatching {
                 val d = java.awt.Desktop.getDesktop()
                 if (d.isSupported(java.awt.Desktop.Action.APP_EVENT_REOPENED)) {
-                    d.addAppEventListener(java.awt.desktop.AppReopenedListener { visible = true })
+                    d.addAppEventListener(java.awt.desktop.AppReopenedListener { show() })
                 }
                 if (d.isSupported(java.awt.Desktop.Action.APP_QUIT_HANDLER)) {
                     d.setQuitHandler { _, response -> hub.stop(); response.performQuit() }
@@ -103,14 +114,14 @@ fun main(args: Array<String>) {
         }
 
         // A deck asking to pair brings the window back.
-        LaunchedEffect(hub.attention) { if (hub.attention > 0 && snapshot == null) visible = true }
+        LaunchedEffect(hub.attention) { if (hub.attention > 0 && snapshot == null) show() }
 
         if (snapshot == null) {
             val connected = hub.decks.isNotEmpty()
             fun openFolder() = Platform.open(Paths.dir.path)
             val items = remember {
                 listOf(
-                    NativeTray.Item("Open") { visible = true },
+                    NativeTray.Item("Open") { show() },
                     NativeTray.Item("Reload") { hub.reload() },
                     NativeTray.Item("Settings folder") { openFolder() },
                     NativeTray.Item(null),
@@ -121,8 +132,8 @@ fun main(args: Array<String>) {
             // menu), a template image in the macOS menu bar. AWT's tray, in color, only without either.
             val tray: NativeTray? = remember {
                 when (Platform.os) {
-                    "linux" -> SniTray.create(items) { visible = true }
-                    "macos" -> MacTray.create(items) { visible = true }
+                    "linux" -> SniTray.create(items) { show() }
+                    "macos" -> MacTray.create(items) { show() }
                     else -> null
                 }
             }
@@ -133,7 +144,7 @@ fun main(args: Array<String>) {
                 Tray(
                     icon = remember(connected) { BitmapPainter(AppIcon.tray(64, connected).toComposeImageBitmap()) },
                     tooltip = if (connected) "Deck: connected" else "Deck: not connected",
-                    onAction = { visible = true },
+                    onAction = { show() },
                     menu = { items.forEach { if (it.label == null) Separator() else Item(it.label, onClick = it.onClick) } },
                 )
             }
@@ -149,23 +160,88 @@ fun main(args: Array<String>) {
             icon = remember { BitmapPainter(AppIcon.app(256).toComposeImageBitmap()) },
         ) {
             window.minimumSize = java.awt.Dimension(960, 600)
-            App(hub)
+            LaunchedEffect(front) { if (front > 0) bringToFront(window, state) }
+            val info = fitFor
+            LaunchedEffect(info, visible) {
+                val key = info?.let { it.screenW to it.screenH }
+                if (info != null && visible && window.isShowing && key != fitted) { fitted = key; fitEditor(window, state, info) }
+            }
+            App(hub) { fitFor = it }
         }
     }
 }
 
+/**
+ * Shows the window in front of other apps' windows, not just open behind them. On Linux a window
+ * manager may refuse a plain toFront, so it's briefly made always on top.
+ */
+private fun bringToFront(window: java.awt.Window, state: WindowState) {
+    state.isMinimized = false
+    java.awt.EventQueue.invokeLater {
+        if (Platform.os == "macos") runCatching {
+            val d = java.awt.Desktop.getDesktop()
+            if (d.isSupported(java.awt.Desktop.Action.APP_REQUEST_FOREGROUND)) d.requestForeground(true)
+        } else {
+            window.isAlwaysOnTop = true
+            window.toFront()
+            window.isAlwaysOnTop = false
+        }
+        window.toFront()
+        window.requestFocus()
+    }
+}
+
+/**
+ * Sizes the window so the editor fits around the deck screen with nothing to spare: the deck at
+ * its own size, or smaller to fit this screen. The sizes are the editor's own (Editor.kt): the top
+ * bar, the inspector beside the deck, the page bar and the Add widget shelf under it.
+ */
+private fun fitEditor(window: java.awt.Window, state: WindowState, info: DeckInfo) {
+    if (state.placement != WindowPlacement.Floating || info.screenW <= 0 || info.screenH <= 0) return
+    val chromeW = 24 + 16 + 380 + 16
+    val chromeH = 64 + 8 + 8 + 48 + 12 + 300 + 16
+    val gc = window.graphicsConfiguration ?: return
+    val screen = gc.bounds
+    val ins = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc)
+    val frame = window.insets
+    val frameW = frame.left + frame.right
+    val frameH = frame.top + frame.bottom
+    val margin = 32
+    val availW = screen.width - ins.left - ins.right - margin * 2
+    val availH = screen.height - ins.top - ins.bottom - margin * 2
+    val scale = minOf(1f, (availW - frameW - chromeW).toFloat() / info.screenW, (availH - frameH - chromeH).toFloat() / info.screenH)
+    val w = (chromeW + info.screenW * scale + frameW).toInt().coerceAtLeast(window.minimumSize.width)
+    val h = (chromeH + info.screenH * scale + frameH).toInt().coerceAtLeast(window.minimumSize.height)
+    state.size = DpSize(w.dp, h.dp)
+    // Keep it on this screen: move it in if it now runs past an edge.
+    val left = screen.x + ins.left
+    val top = screen.y + ins.top
+    val x = window.x.coerceIn(left, maxOf(left, left + availW + margin * 2 - w))
+    val y = window.y.coerceIn(top, maxOf(top, top + availH + margin * 2 - h))
+    if (x != window.x || y != window.y) state.position = WindowPosition(x.dp, y.dp)
+}
+
 @Composable
-private fun App(hub: Hub) {
+private fun App(hub: Hub, onEditing: (DeckInfo?) -> Unit = {}) {
     val nav = remember { AppNav() }
     var selectedDeck by remember { mutableStateOf<String?>(null) }
     val deck = hub.decks.find { it.id == selectedDeck } ?: hub.decks.firstOrNull()
     val editor = remember(deck?.id) { EditorState() }
     // The window wears the connected deck's Home colors.
     val look = deck?.layout?.home?.toLook() ?: DEFAULT_LOOK
+    // Shown once. Desktops paired before the wizard existed skip it.
+    var onboarding by remember { mutableStateOf(!hub.config.onboarded && hub.config.decks.isEmpty()) }
+    LaunchedEffect(Unit) { if (!onboarding && !hub.config.onboarded) hub.updateConfig { it.copy(onboarded = true) } }
+    val info = deck?.info
+    LaunchedEffect(onboarding, info?.screenW, info?.screenH, deck?.id) { onEditing(if (onboarding) null else info) }
 
     DeckTheme(look, deck?.info?.systemSeed ?: 0, deck?.info?.roundedText == true) {
         CompositionLocalProvider(LocalAppNav provides nav) {
-            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            if (onboarding) OnboardingScreen(hub) { id ->
+                onboarding = false
+                if (id != null) selectedDeck = id
+                nav.show(Tab.DECK)
+            } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 TopBar(hub, nav, deck) { id ->
                     selectedDeck = id
                     if (nav.addingDeck) nav.show(Tab.DECK)
