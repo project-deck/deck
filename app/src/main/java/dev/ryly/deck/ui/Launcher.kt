@@ -175,6 +175,9 @@ fun LauncherScreen(vm: MainViewModel) {
         return ok
     }
     fun focusRecentAt(targetIndex: Int) {
+        // Read live: this also runs from the focus layer's restore callback, which can hold an
+        // older composition's helpers (see restoreHomeFocus).
+        val recents = vm.recents
         val total = recents.size + 1
         if (targetIndex !in 0 until total) return
         val key = if (targetIndex < recents.size) recents[targetIndex].key else "all"
@@ -249,6 +252,10 @@ fun LauncherScreen(vm: MainViewModel) {
         focusRecentAt(0)
     }
     fun restoreHomeFocus(): Boolean {
+        // Read live, not the composition's `recents`: rememberUpdatedState(::restoreHomeFocus)
+        // below can keep the reference from the first composition, when Recents was still empty,
+        // and the last tile then isn't found (focus went to the notifications icon instead).
+        val recents = vm.recents
         if (focusButton()) return true
         return when (val target = lastHomeFocus) {
             HomeFocus.Notifications -> runCatching { notifFocus.requestFocus() }.getOrDefault(false)
