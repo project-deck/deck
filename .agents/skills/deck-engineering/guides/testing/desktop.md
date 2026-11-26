@@ -6,12 +6,21 @@ Test offscreen only. A test must never open a window in the user's GNOME session
 
 ```sh
 ./deck run desktop         # build and run in the foreground (stops a running one first)
-./deck install desktop     # install for this user (menu entry, login autostart) and start it. Linux only
+./deck install desktop     # install for this user (menu entry, login autostart) and start it. Linux and macOS
 ./deck stop desktop        # quit it
 ./deck uninstall desktop   # remove what install added (pairing in ~/.config/deck-desktop stays)
 ```
 
 `--type release` builds the minified desktop app (`desktop/build/compose/binaries/main-release/`).
+
+## macOS
+
+- The build is `Deck.app` (`desktop/build/compose/binaries/main/app/Deck.app`, launcher `Contents/MacOS/Deck`). Install puts it in `~/Applications` with a LaunchAgent (`~/Library/LaunchAgents/dev.ryly.deck.desktop.plist`) for login.
+- Settings live in `~/Library/Application Support/deck-desktop`.
+- Packaging needs a full JDK 21 with `jpackage` from a vendor such as Corretto or Temurin. Android Studio's JBR has no `jpackage`, and Compose refuses Homebrew's `openjdk`. `./deck` finds a JDK with `/usr/libexec/java_home -v 21+`.
+- Keystrokes and media keys need Accessibility. macOS gives it to the app that started Deck: the terminal for `./deck run desktop`, Deck.app when opened from Finder or `./deck install`.
+- Now Playing state and seeking need `media-control` (Homebrew). Without it, play/pause, next and previous are sent as media keys.
+- Backends are in `sys/Mac*.kt`. For a read-only check of one, a throwaway `main` run with `java -cp "desktop/build/libs/desktop.jar:Deck.app/Contents/app/*"` is enough; delete it afterwards.
 
 ## Offscreen snapshots
 
@@ -30,6 +39,7 @@ Only one instance can hold port 47811, so a test run replaces the user's app. Re
 
 ```sh
 setsid nohup desktop/build/compose/binaries/main/app/Deck/bin/Deck >/dev/null 2>&1 &
+open -a ~/Applications/Deck.app --args --hidden   # macOS, if it was installed
 ```
 
 To find it, use `pgrep -x Deck`, never `pkill -f`.

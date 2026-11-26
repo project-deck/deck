@@ -324,6 +324,22 @@ private fun AiSetup(hub: Hub) {
         Switch(cfg.enabled, { hub.setAi(cfg.copy(enabled = it)) })
     }) {
         if (cfg.enabled) {
+            SwitchLine(
+                "Custom hub",
+                !cfg.auto,
+                description = if (cfg.auto) "Using your hub from T3 Code" else null,
+            ) { hub.setAi(cfg.copy(auto = !it)) }
+            if (!cfg.auto) {
+                val changed = url != cfg.url || key != cfg.key
+                OutlinedTextField(url, { url = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("CLIProxyAPI address") }, shape = RoundedCornerShape(20.dp))
+                OutlinedTextField(
+                    key, { key = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Management key") }, shape = RoundedCornerShape(20.dp),
+                    visualTransformation = PasswordVisualTransformation(),
+                    trailingIcon = if (changed && url.isNotBlank() && key.isNotBlank()) {
+                        { IconAction(Res.drawable.ic_check, "Save") { hub.setAi(cfg.copy(url = url, key = key)) } }
+                    } else null,
+                )
+            }
             ai.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (ai.accounts.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -337,22 +353,6 @@ private fun AiSetup(hub: Hub) {
                         DetailRow(aiProviderName(a.provider), a.error ?: a.email ?: a.windows.joinToString { it.title }.ifEmpty { null }, error = a.error != null) {}
                     }
                 }
-            }
-            SwitchLine(
-                "Use hub from T3 Code",
-                cfg.auto,
-                description = "Reads the CLIProxyAPI hub address and management key from T3 Code on this desktop. Turn off to enter your own.",
-            ) { hub.setAi(cfg.copy(auto = it)) }
-            if (!cfg.auto) {
-                val changed = url != cfg.url || key != cfg.key
-                OutlinedTextField(url, { url = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("CLIProxyAPI address") }, shape = RoundedCornerShape(20.dp))
-                OutlinedTextField(
-                    key, { key = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Management key") }, shape = RoundedCornerShape(20.dp),
-                    visualTransformation = PasswordVisualTransformation(),
-                    trailingIcon = if (changed && url.isNotBlank() && key.isNotBlank()) {
-                        { IconAction(Res.drawable.ic_check, "Save") { hub.setAi(cfg.copy(url = url, key = key)) } }
-                    } else null,
-                )
             }
         }
     }

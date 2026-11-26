@@ -33,7 +33,7 @@ public class Deck {
 
               ./deck run [app]        build, install and open it (desktop: run it here, in the foreground)
               ./deck install [app]    build and install it, without opening it
-                                      (desktop: install it for this user, Linux only)
+                                      (desktop: install it for this user, Linux and macOS)
               ./deck build [app]      build it only
               ./deck uninstall [app]  remove it from the device, with its data (desktop: from this computer)
               ./deck logs [app]       follow its log on the device (Ctrl+C stops)
@@ -57,7 +57,8 @@ public class Deck {
               --no-build              install or run the last build, without building
               --no-setup              keep the device's settings as they are. Without it, install and run
                                       grant the app's permissions and make it the default: Deck the Home
-                                      app, Deck Keyboard the keyboard (desktop: the app menu and autostart).
+                                      app, Deck Keyboard the keyboard (desktop: the app menu and autostart;
+                                      on macOS, start at login).
                                       With it, only a default the app already was is kept, as an update
                                       can undo it.
               --clear-data            delete the app's data before installing (asks first)
@@ -387,12 +388,12 @@ public class Deck {
 
     static void desktop(String command, Options o) throws Exception {
         if (o.onto != null) throw new Fail("--onto is for the Android apps; the desktop app runs on this computer");
-        if (o.clearData) throw new Fail("--clear-data is for the Android apps (the desktop app keeps its pairing in ~/.config/deck-desktop)");
+        if (o.clearData) throw new Fail("--clear-data is for the Android apps (the desktop app keeps its pairing in " + DESKTOP_CONFIG + ")");
         if (command.equals("logs")) throw new Fail("the desktop app logs to the terminal: use ./deck run desktop");
         if (command.equals("stop")) { stopDesktop(); return; }
         if (command.equals("uninstall")) { uninstallDesktop(); return; }
-        if (command.equals("install") && (WINDOWS || MAC)) {
-            throw new Fail("install desktop is Linux only for now; use ./deck run desktop");
+        if (command.equals("install") && WINDOWS) {
+            throw new Fail("install desktop is Linux and macOS only for now; use deck.cmd run desktop");
         }
 
         boolean release = o.release();
@@ -413,7 +414,10 @@ public class Deck {
                 step(verbs("running") + " " + app("the desktop app") + " " + paint(DIM, "(Ctrl+C quits)"));
                 exec(List.of(bin.toString()));
             }
-            case "install" -> installDesktop(dist.resolve("Deck"), o.setup);
+            case "install" -> {
+                if (MAC) installMacDesktop(dist.resolve("Deck.app"), o.setup);
+                else installDesktop(dist.resolve("Deck"), o.setup);
+            }
             default -> throw new IllegalStateException(command);
         }
     }
@@ -428,6 +432,58 @@ public class Deck {
     static final Path DESKTOP_FILE = DATA.resolve("applications/dev.ryly.deck.desktop");
     static final Path ICON_FILE = DATA.resolve("icons/hicolor/scalable/apps/dev.ryly.deck.svg");
     static final Path AUTOSTART_FILE = xdg("XDG_CONFIG_HOME", ".config").resolve("autostart/dev.ryly.deck.desktop");
+    static final String DESKTOP_CONFIG = MAC ? "~/Library/Application Support/deck-desktop" : "~/.config/deck-desktop";
+
+    // macOS: the app in ~/Applications (Launchpad and Spotlight find it) and a LaunchAgent to start it at login.
+    static final Path MAC_APP = Path.of(System.getProperty("user.home"), "Applications/Deck.app");
+    static final String MAC_AGENT_LABEL = "dev.ryly.deck.desktop";
+    static final Path MAC_AGENT = Path.of(System.getProperty("user.home"), "Library/LaunchAgents/" + MAC_AGENT_LABEL + ".plist");
+
+    // With setup off, start at login is updated only if it's there.
+    static void installMacDesktop(Path app, boolean setup) throws Exception {
+        boolean autostart = setup || Files.exists(MAC_AGENT);
+        if (dryRun) {
+            System.out.println("+ install " + app + " to " + MAC_APP + (autostart ? ", start at login" : "") + ", then start it");
+            return;
+        }
+        stopDesktop();
+        deleteTree(MAC_APP);
+        Files.createDirectories(MAC_APP.getParent());
+        // ditto keeps the bundle's symlinks, permissions and signature.
+        runOrFail(List.of("ditto", app.toString(), MAC_APP.toString()), "copying the app failed");
+        if (autostart) {
+            Files.createDirectories(MAC_AGENT.getParent());
+            // Started through `open`, so macOS sees Deck.app itself (its own Accessibility entry).
+            Files.writeString(MAC_AGENT, """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                    <plist version="1.0">
+                    <dict>
+                        <key>Label</key>
+                        <string>%s</string>
+                        <key>ProgramArguments</key>
+                        <array>
+                            <string>/usr/bin/open</string>
+                            <string>-a</string>
+                            <string>%s</string>
+                            <string>--args</string>
+                            <string>--hidden</string>
+                        </array>
+                        <key>RunAtLoad</key>
+                        <true/>
+                    </dict>
+                    </plist>
+                    """.formatted(MAC_AGENT_LABEL, MAC_APP));
+        }
+        runOrFail(List.of("open", MAC_APP.toString()), "starting the app failed");
+        System.out.println("Installed to " + MAC_APP + " and started."
+                + (autostart ? " It starts at login (in the menu bar)." : ""));
+    }
+
+    static void runOrFail(List<String> cmd, String failure) throws Exception {
+        Process p = new ProcessBuilder(cmd).inheritIO().redirectInput(ProcessBuilder.Redirect.from(nullFile())).start();
+        if (p.waitFor() != 0) throw new Fail(failure + " (" + String.join(" ", cmd) + ")");
+    }
 
     // With setup off, the app menu entry and autostart are updated only if they're there.
     static void installDesktop(Path app, boolean setup) throws Exception {
@@ -477,7 +533,18 @@ public class Deck {
     }
 
     static void uninstallDesktop() throws Exception {
-        if (WINDOWS || MAC) throw new Fail("uninstall desktop is Linux only; nothing was installed here");
+        if (WINDOWS) throw new Fail("uninstall desktop is Linux and macOS only; nothing was installed here");
+        if (MAC) {
+            if (dryRun) {
+                System.out.println("+ remove " + MAC_APP + ", " + MAC_AGENT);
+                return;
+            }
+            stopDesktop();
+            deleteTree(MAC_APP);
+            Files.deleteIfExists(MAC_AGENT);
+            System.out.println("Removed. Pairing and commands are kept in " + DESKTOP_CONFIG + ".");
+            return;
+        }
         if (dryRun) {
             System.out.println("+ remove " + INSTALL_DIR + ", " + DESKTOP_FILE + ", " + ICON_FILE + ", " + AUTOSTART_FILE);
             return;
@@ -485,7 +552,7 @@ public class Deck {
         stopDesktop();
         deleteTree(INSTALL_DIR);
         for (Path p : List.of(DESKTOP_FILE, ICON_FILE, AUTOSTART_FILE)) Files.deleteIfExists(p);
-        System.out.println("Removed. Pairing and commands are kept in ~/.config/deck-desktop.");
+        System.out.println("Removed. Pairing and commands are kept in " + DESKTOP_CONFIG + ".");
     }
 
     // The desktop app's launcher is named Deck (Deck.exe on Windows), in any install.

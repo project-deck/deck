@@ -22,6 +22,17 @@ data class LaunchResult(val code: Int?, val stderr: String)
 object HostExec {
     val inFlatpak: Boolean = File("/.flatpak-info").exists()
 
+    /**
+     * Added to PATH for what we run on macOS: an app opened from Finder or at login gets only
+     * /usr/bin:/bin:/usr/sbin:/sbin, without Homebrew's tools.
+     */
+    val EXTRA_PATH: List<String> = if (Platform.os == "macos") listOf("/opt/homebrew/bin", "/usr/local/bin") else emptyList()
+
+    private val path: String? = System.getenv("PATH").orEmpty().split(File.pathSeparator).let { dirs ->
+        val missing = EXTRA_PATH.filter { it !in dirs }
+        if (missing.isEmpty()) null else (dirs.filter { it.isNotEmpty() } + missing).joinToString(File.pathSeparator)
+    }
+
     /** Output kept per stream; anything past this is read and dropped. */
     private const val MAX_OUTPUT = 1 shl 20
 
@@ -124,7 +135,12 @@ object HostExec {
                 ProcessBuilder(full)
                     .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
                     .redirectOutput(stdout)
-                    .apply { if (!inFlatpak) environment().putAll(env) }
+                    .apply {
+                        if (!inFlatpak) {
+                            path?.let { environment()["PATH"] = it }
+                            environment().putAll(env)
+                        }
+                    }
                     .start(),
             )
         } catch (e: Exception) {

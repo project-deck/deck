@@ -1,5 +1,6 @@
 package dev.ryly.deck.desktop.link
 
+import dev.ryly.deck.desktop.sys.Platform
 import dev.ryly.deck.protocol.CommandDto
 import dev.ryly.deck.protocol.DEFAULT_PORT
 import kotlinx.serialization.Serializable
@@ -40,10 +41,15 @@ private fun defaultName(): String =
 
 fun sha256Hex(s: String): String = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
-/** `$XDG_CONFIG_HOME/deck-desktop` (Flatpak maps this into the sandbox). */
+/**
+ * `$XDG_CONFIG_HOME/deck-desktop` (Flatpak maps this into the sandbox), or on macOS
+ * `~/Library/Application Support/deck-desktop`.
+ */
 object Paths {
     val dir: File by lazy {
-        val base = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: (System.getProperty("user.home") + "/.config")
+        val home = System.getProperty("user.home")
+        val base = if (Platform.os == "macos") "$home/Library/Application Support"
+        else System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "$home/.config"
         File(base, "deck-desktop").apply { mkdirs(); restrict(this, dir = true) }
     }
 

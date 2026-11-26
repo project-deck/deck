@@ -43,7 +43,11 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "dev.ryly.deck.desktop.MainKt"
-        jvmArgs += listOf("-Dorg.slf4j.simpleLogger.defaultLogLevel=warn")
+        jvmArgs += listOf(
+            "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn",
+            // macOS: the title bar follows the system's light or dark mode (ignored elsewhere).
+            "-Dapple.awt.application.appearance=system",
+        )
         nativeDistributions {
             // Linux: `createDistributable` makes a plain app folder (bin/Deck) for now; see
             // docs/desktop.md for the Flatpak plan. No installer formats on purpose.
@@ -51,6 +55,14 @@ compose.desktop {
             packageVersion = "0.1.0"
             description = "Desktop companion for the Deck macro pad"
             modules("java.naming", "jdk.unsupported", "java.management", "jdk.security.auth", "java.net.http")
+            // macOS: `createDistributable` makes Deck.app. No installer formats here either.
+            macOS {
+                bundleID = "dev.ryly.deck.desktop"
+                dockName = "Deck"
+                // jpackage rejects a version starting with 0 on macOS.
+                packageVersion = "1.0.0"
+                iconFile.set(project.file("icon.icns"))
+            }
         }
     }
 }

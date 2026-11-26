@@ -14,6 +14,8 @@ import org.freedesktop.dbus.interfaces.Properties
 import org.freedesktop.dbus.messages.DBusSignal
 import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
+import dev.ryly.deck.desktop.link.Paths
+import java.io.File
 import javax.swing.SwingUtilities
 
 /**
@@ -21,17 +23,23 @@ import javax.swing.SwingUtilities
  * so the shell draws the menu itself (GNOME's AppIndicator extension, KDE, ...). AWT's XEmbed
  * tray menu is a Swing popup that doesn't look or behave like the system's.
  *
+ * The icon is the monochrome tray glyph as a symbolic icon, which the shell recolors to match the
+ * panel ([AppIcon.traySymbolicSvg]). Shells that can't load it by name fall back to the pixmaps,
+ * the glyph on a green or red square.
+ *
  * Menu clicks and activation run on the Swing thread (Compose's main thread).
  */
-class SniTray private constructor(private val conn: DBusConnection, private val items: List<Item>, private val onActivate: () -> Unit) {
-    /** A menu entry; [label] null makes a separator. */
-    class Item(val label: String?, val onClick: () -> Unit = {})
-
+class SniTray private constructor(
+    private val conn: DBusConnection,
+    private val items: List<NativeTray.Item>,
+    private val onActivate: () -> Unit,
+    private val iconDir: File?,
+) : NativeTray {
     @Volatile private var connected = false
     private val item = ItemObj()
     private val menu = MenuObj()
 
-    var isConnected: Boolean
+    override var isConnected: Boolean
         get() = connected
         set(v) {
             if (v == connected) return
@@ -42,7 +50,7 @@ class SniTray private constructor(private val conn: DBusConnection, private val 
             }
         }
 
-    fun close() { runCatching { conn.close() } }
+    override fun close() { runCatching { conn.close() } }
 
     companion object {
         private const val ITEM_PATH = "/StatusNotifierItem"
@@ -51,10 +59,10 @@ class SniTray private constructor(private val conn: DBusConnection, private val 
         private const val MENU = "com.canonical.dbusmenu"
 
         /** Registers with the shell's StatusNotifierWatcher; null when there is none (fall back to AWT). */
-        fun create(items: List<Item>, onActivate: () -> Unit): SniTray? = runCatching {
+        fun create(items: List<NativeTray.Item>, onActivate: () -> Unit): SniTray? = runCatching {
             val conn = DBusConnectionBuilder.forSessionBus().build()
             try {
-                val tray = SniTray(conn, items, onActivate)
+                val tray = SniTray(conn, items, onActivate, writeIcons())
                 val name = "org.kde.StatusNotifierItem-${ProcessHandle.current().pid()}-1"
                 conn.requestBusName(name)
                 conn.exportObject(ITEM_PATH, tray.item)
@@ -67,6 +75,26 @@ class SniTray private constructor(private val conn: DBusConnection, private val 
                 throw e
             }
         }.onFailure { System.err.println("Tray: no StatusNotifierWatcher (${it.message}); using the AWT tray") }.getOrNull()
+
+        private fun iconName(connected: Boolean) = "dev.ryly.deck-tray-${if (connected) "connected" else "disconnected"}-symbolic"
+
+        /**
+         * Writes the symbolic icons where the shell can read them: in the settings folder (a host
+         * path even in the Flatpak), both as a theme (hicolor/scalable/status) and unthemed at the
+         * top, since shells search IconThemePath either way. Null if they can't be written.
+         */
+        private fun writeIcons(): File? = runCatching {
+            val dir = File(Paths.dir, "tray-icons")
+            val themed = File(dir, "hicolor/scalable/status").apply { mkdirs() }
+            for (connected in listOf(true, false)) {
+                val svg = AppIcon.traySymbolicSvg(connected)
+                for (d in listOf(dir, themed)) {
+                    val f = File(d, iconName(connected) + ".svg")
+                    if (!f.isFile || f.readText() != svg) f.writeText(svg)
+                }
+            }
+            dir
+        }.onFailure { System.err.println("Tray: can't write the icons (${it.message}); using pixmaps") }.getOrNull()
 
         private fun pixmaps(connected: Boolean) = listOf(22, 32, 48, 64).map { size ->
             val img = AppIcon.tray(size, connected)
@@ -97,7 +125,8 @@ class SniTray private constructor(private val conn: DBusConnection, private val 
                 "Id" to Variant("dev.ryly.deck"),
                 "Title" to Variant("Deck"),
                 "Status" to Variant("Active"),
-                "IconName" to Variant(""),
+                "IconName" to Variant(if (iconDir != null) iconName(connected) else ""),
+                "IconThemePath" to Variant(iconDir?.path ?: ""),
                 "IconPixmap" to Variant(pixmaps(connected), "a(iiay)"),
                 "ToolTip" to Variant(ToolTip("", emptyList(), title, ""), "(sa(iiay)ss)"),
                 "ItemIsMenu" to Variant(false),

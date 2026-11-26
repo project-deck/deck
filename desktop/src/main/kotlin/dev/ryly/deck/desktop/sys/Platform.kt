@@ -4,7 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Picks the OS backends. Linux is the only one implemented; elsewhere actions do nothing. */
+/** Picks the OS backends: Linux and macOS. Elsewhere actions do nothing. */
 object Platform {
     /** "linux", "windows", "macos" or the raw os.name lowercased. */
     val os: String = System.getProperty("os.name").orEmpty().lowercase().let {
@@ -16,11 +16,35 @@ object Platform {
         }
     }
 
-    fun audio(): AudioBackend = if (os == "linux") PulseAudio() else NoAudio
+    fun audio(): AudioBackend = when (os) {
+        "linux" -> PulseAudio()
+        "macos" -> MacAudio()
+        else -> NoAudio
+    }
 
-    fun keys(): KeyBackend = if (os == "linux") UinputKeyboard() else NoKeys(os)
+    fun keys(): KeyBackend = when (os) {
+        "linux" -> UinputKeyboard()
+        "macos" -> MacKeyboard()
+        else -> NoKeys(os)
+    }
 
-    fun media(): MediaBackend = if (os == "linux") MprisMedia() else NoMedia
+    fun media(): MediaBackend = when (os) {
+        "linux" -> MprisMedia()
+        "macos" -> MacMedia()
+        else -> NoMedia
+    }
+
+    /** Opens a folder or URL in the user's default app. Best effort. */
+    fun open(target: String) {
+        if (os == "macos") { runCatching { ProcessBuilder("open", target).start() }; return }
+        // URLs try AWT first (it knows the desktop's browser); folders go straight to xdg-open.
+        val viaAwt = "://" in target && runCatching {
+            val d = java.awt.Desktop.getDesktop()
+            if (!d.isSupported(java.awt.Desktop.Action.BROWSE)) error("unsupported")
+            d.browse(java.net.URI(target))
+        }.isSuccess
+        if (!viaAwt) runCatching { ProcessBuilder("xdg-open", target).start() }
+    }
 
     private object NoAudio : AudioBackend {
         override val sink: StateFlow<AudioLevel?> = MutableStateFlow(null)

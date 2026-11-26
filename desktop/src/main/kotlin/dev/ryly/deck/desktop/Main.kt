@@ -38,6 +38,9 @@ import androidx.compose.ui.window.rememberWindowState
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.desktop.link.Paths
 import dev.ryly.deck.desktop.sys.AppIcon
+import dev.ryly.deck.desktop.sys.Platform
+import dev.ryly.deck.desktop.sys.MacTray
+import dev.ryly.deck.desktop.sys.NativeTray
 import dev.ryly.deck.desktop.sys.SniTray
 import dev.ryly.deck.desktop.ui.AddDeckScreen
 import dev.ryly.deck.desktop.ui.AppNav
@@ -84,26 +87,48 @@ fun main(args: Array<String>) {
         // draws the deck too.
         LaunchedEffect(visible) { hub.watching = visible || snapshot != null }
 
+        // macOS: clicking the Dock icon brings the window back, and Quit (Cmd+Q, the Dock menu, logging
+        // out) stops the hub first so held keys are let go.
+        if (Platform.os == "macos" && snapshot == null) DisposableEffect(Unit) {
+            runCatching {
+                val d = java.awt.Desktop.getDesktop()
+                if (d.isSupported(java.awt.Desktop.Action.APP_EVENT_REOPENED)) {
+                    d.addAppEventListener(java.awt.desktop.AppReopenedListener { visible = true })
+                }
+                if (d.isSupported(java.awt.Desktop.Action.APP_QUIT_HANDLER)) {
+                    d.setQuitHandler { _, response -> hub.stop(); response.performQuit() }
+                }
+            }
+            onDispose {}
+        }
+
         // A deck asking to pair brings the window back.
         LaunchedEffect(hub.attention) { if (hub.attention > 0 && snapshot == null) visible = true }
 
         if (snapshot == null) {
             val connected = hub.decks.isNotEmpty()
-            fun openFolder() = runCatching { ProcessBuilder("xdg-open", Paths.dir.path).start() }
+            fun openFolder() = Platform.open(Paths.dir.path)
             val items = remember {
                 listOf(
-                    SniTray.Item("Open") { visible = true },
-                    SniTray.Item("Reload") { hub.reload() },
-                    SniTray.Item("Settings folder") { openFolder() },
-                    SniTray.Item(null),
-                    SniTray.Item("Quit") { quit() },
+                    NativeTray.Item("Open") { visible = true },
+                    NativeTray.Item("Reload") { hub.reload() },
+                    NativeTray.Item("Settings folder") { openFolder() },
+                    NativeTray.Item(null),
+                    NativeTray.Item("Quit") { quit() },
                 )
             }
-            // A native StatusNotifierItem (the shell draws the menu); AWT's tray only without one.
-            val sni = remember { SniTray.create(items) { visible = true } }
-            DisposableEffect(sni) { onDispose { sni?.close() } }
-            if (sni != null) {
-                LaunchedEffect(connected) { sni.isConnected = connected }
+            // A monochrome icon the system colors: a StatusNotifierItem on Linux (the shell draws the
+            // menu), a template image in the macOS menu bar. AWT's tray, in color, only without either.
+            val tray: NativeTray? = remember {
+                when (Platform.os) {
+                    "linux" -> SniTray.create(items) { visible = true }
+                    "macos" -> MacTray.create(items) { visible = true }
+                    else -> null
+                }
+            }
+            DisposableEffect(tray) { onDispose { tray?.close() } }
+            if (tray != null) {
+                LaunchedEffect(connected) { tray.isConnected = connected }
             } else {
                 Tray(
                     icon = remember(connected) { BitmapPainter(AppIcon.tray(64, connected).toComposeImageBitmap()) },

@@ -41,8 +41,10 @@ class AdbReverse {
 
     private suspend fun findAdb(): String? {
         if (HostExec.run("adb", "version").code == 0) return "adb"
-        return listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"), System.getProperty("user.home") + "/Android/Sdk")
-            .map { "$it/platform-tools/adb" }
+        val home = System.getProperty("user.home")
+        val sdks = listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"), "$home/Android/Sdk", "$home/Library/Android/sdk")
+        // An app started from Finder has no Homebrew on its PATH (HostExec.EXTRA_PATH).
+        return (sdks.map { "$it/platform-tools/adb" } + HostExec.EXTRA_PATH.map { "$it/adb" })
             .firstOrNull { File(it).canExecute() }
     }
 }

@@ -2,8 +2,13 @@
 # Deck's dev tool. Run ./deck help. The tool is scripts/deck/*.java, compiled to build/deck-tool
 # when a file changes. Uses the same Java as ./gradlew: JAVA_HOME, else java on PATH.
 root=$(cd "$(dirname "$0")" && pwd)
+# macOS: /usr/bin/java is a stub even with no JDK installed, so ask java_home for a real one
+# (exported, so Gradle uses the same JDK).
+if [ -z "$JAVA_HOME" ] && [ "$(uname -s)" = Darwin ] && home=$(/usr/libexec/java_home -v 21+ 2>/dev/null); then
+    export JAVA_HOME="$home"
+fi
 if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then bin="$JAVA_HOME/bin/"; else bin=""; fi
-command -v "${bin}javac" >/dev/null 2>&1 || { echo "deck: no JDK found. Install JDK 17 or newer, or set JAVA_HOME." >&2; exit 1; }
+"${bin}javac" -version >/dev/null 2>&1 || { echo "deck: no JDK found. Install JDK 21 or newer, or set JAVA_HOME." >&2; exit 1; }
 src="$root/scripts/deck" out="$root/build/deck-tool"
 if [ ! -f "$out/Deck.class" ] || [ -n "$(find "$src" -name '*.java' -newer "$out/Deck.class" | head -n 1)" ]; then
     rm -rf "$out"

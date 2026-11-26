@@ -302,14 +302,7 @@ private suspend fun browserSignIn(base: String): Pair<String, String> = withCont
     }
 }
 
-private fun openBrowser(url: String) {
-    val viaAwt = runCatching {
-        val d = java.awt.Desktop.getDesktop()
-        if (!d.isSupported(java.awt.Desktop.Action.BROWSE)) error("unsupported")
-        d.browse(URI(url))
-    }.isSuccess
-    if (!viaAwt) ProcessBuilder("xdg-open", url).start()
-}
+private fun openBrowser(url: String) = dev.ryly.deck.desktop.sys.Platform.open(url)
 
 // --- widget settings ---------------------------------------------------------------------------
 

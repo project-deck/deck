@@ -410,9 +410,11 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
         private val settingsFiles: List<File> get() {
             val home = System.getProperty("user.home")
             val config = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "$home/.config"
+            val file = "obs-studio/plugin_config/obs-websocket/config.json"
             return listOf(
-                File(config, "obs-studio/plugin_config/obs-websocket/config.json"),
-                File(home, ".var/app/com.obsproject.Studio/config/obs-studio/plugin_config/obs-websocket/config.json"),
+                File(config, file),
+                File(home, ".var/app/com.obsproject.Studio/config/$file"),
+                File(home, "Library/Application Support/$file"), // macOS
             ).filter { it.isFile }.sortedByDescending { it.lastModified() }
         }
 

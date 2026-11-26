@@ -28,6 +28,7 @@ Each setting is one row and one focus stop: its name on the left, its current va
 - **Icons mark links, never settings.** Only links and shortcuts get an icon on the left: rows that take you out of Settings, to another app or Android settings (Set Deck as home app). A row that changes something here is a setting and has no icon, even when it opens a popup, a picker or its own screen (Hidden apps). The icon is how people tell the two apart.
 - **Reuse the components** in `SettingsScreen.kt` (`SettingRow` and the rows built on it) and `Pickers.kt`. The desktop uses the same kinds of row, with the same look.
 - **`ChoiceRow`** shows the value and opens the options popup (`ChoicePopup.kt`); a color row opens the same popup as swatches. The inspector's inline color swatches still predate these rules; switch them when you work on them.
+- **Turning a switch on adds; turning it off removes.** Never reveal settings by turning a switch off. Off is the simple default (auto-detect, built-in), and on is the more involved option ("Custom hub" on shows the address fields). The more switches are on, the more the app does and the more settings show.
 - **Live preview:** when a setting changes something visible (brightness, colors), show the change while it's being adjusted, not after.
 - **Descriptions:** most settings have none ([copy](../style/copy.md)).
 
