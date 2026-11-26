@@ -7,6 +7,8 @@ description: |
 
 # Deck design
 
+These guides cover DeckTV (`tv/`) too. Rules only for a TV say so ("On a TV (DeckTV)").
+
 Small guides. Before writing UI code, read `principles` and every guide that matches the task, and check the result against them before you call it done. When a guide disagrees with the code, the guide wins.
 
 ## Where a rule lives

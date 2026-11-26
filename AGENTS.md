@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Deck: an Android home app that turns a handheld or tablet into a stream deck, plus a desktop companion. Kotlin, Compose Multiplatform, one Gradle build (`app/`, `desktop/`, `shared/core/`, `shared/ui/`).
+Deck: an Android home app that turns a handheld or tablet into a stream deck, plus a desktop companion. Kotlin, Compose Multiplatform, one Gradle build (`app/`, `desktop/`, `keyboard/`, `tv/`, `shared/core/`, `shared/ui/`).
 
-**You are working on the user's live devices:** the deck, their desktop session, OBS and Home Assistant are in real use. Read [safety](.agents/skills/deck-engineering/guides/workflow/safety.md) before touching any of them.
+**You are working on the user's live devices:** the deck, the TV, their desktop session, OBS and Home Assistant are in real use. Read [safety](.agents/skills/deck-engineering/guides/workflow/safety.md) before touching any of them.
 
-Build, install and run the apps with `./deck` from the repo root (`./deck help`; how to use it on the deck: [deck-device](.agents/skills/deck-engineering/guides/testing/deck-device.md#build-and-install)).
+Build, install and run the apps with `./deck` from the repo root (`./deck help`; how to use it on the deck: [deck-device](.agents/skills/deck-engineering/guides/testing/deck-device.md#build-and-install), on the TV: [tv-device](.agents/skills/deck-engineering/guides/testing/tv-device.md#build-and-install)).
 
 ## Terms
 
@@ -16,6 +16,8 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **Desktop**: the desktop companion app (`desktop/`). **A desktop** is one PC running it, paired with the deck. Always say "desktop" in UI text and docs; code can keep `PC` (`PC_VOLUME`).
 - **Docked**: the deck is on USB power. Docking switches to Deck mode.
 - **Deck Keyboard**: the separate, gamepad-first keyboard app (`keyboard/`, `dev.ryly.deck.keyboard`). It covers the screen and types into its own text field.
+- **DeckTV**: the separate launcher app for Google TV (`tv/`, `dev.ryly.deck.tv`), built on Deck's design and `shared/ui`. A proof of concept for now.
+- **the TV**: the Google TV device running DeckTV (the test one is an Onn 4K Plus on the user's real TV).
 
 **Screens on the deck**
 - **Home** or **Launcher** (the same thing): the console-style home screen (code: `Screen.LAUNCHER`, `Launcher.kt`). It has the status bar, Recents, and the Quick bar.
@@ -47,6 +49,15 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 - **Web widget**: a widget whose state comes from an **endpoint** (a URL that returns state JSON) and whose actions are HTTP requests.
 - **Plugin**: an HTTP server with a manifest that lists web widgets.
 - **Secret**: a token stored only on the deck, used as `{secret:name}`.
+
+**DeckTV**
+
+DeckTV uses Deck's words where the idea is the same (Home, Quick bar, Edit mode, Blank, popup, focus ring).
+- **Home** (on DeckTV): the screen DeckTV opens on: the Quick bar (Wi-Fi, Settings) and clock on top, and a 4-column grid of **tiles** below. A tile is an app's 16:9 **banner**, or its icon and name on its icon's color.
+- **+ tile**: the last tile on Home. Opens **Add apps**, every app, to pick which are on Home.
+- **All apps** button and **Hidden apps**: the button under Home's tiles. Pressed, it turns into the Hidden apps divider, with every app that isn't on Home below it.
+- **Edit mode** (on DeckTV): moving Home's tiles with the d-pad. OK picks a tile up and puts it down.
+- **Home button service**: `HomeService`, the accessibility service that opens DeckTV on the Home button and over Google TV's own home screen. Google TV won't let another app be the Home app.
 
 **UI parts**
 - **Panel** or **popup** (the same thing): a modal over the current screen.

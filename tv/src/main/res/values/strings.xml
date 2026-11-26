@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">DeckTV</string>
+    <string name="accessibility_label">DeckTV Home button</string>
+    <string name="accessibility_description">Opens DeckTV when you press Home, in place of the Google TV home screen.</string>
+</resources>

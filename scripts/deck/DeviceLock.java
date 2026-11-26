@@ -1,10 +1,12 @@
 // Agents take turns on the deck (the test device) with this lock: ./deck lock acquire|release|status.
+// The TV (DeckTV's test device) has a lock of its own: ./deck lock ... --tv.
 //
 // You are identified by $DECK_LOCK_OWNER, else $T3CODE_THREAD_ID, else $CLAUDE_CODE_SESSION_ID.
 // A hold expires DECK_LOCK_TTL seconds (default 20 min) after the last acquire, so a crashed agent
 // can't keep the device. A waiter keeps its place in the queue for 60 s after its last attempt.
 //
-// State, in DECK_LOCK_DIR (default: $XDG_RUNTIME_DIR or the temp dir, then deck-device-lock):
+// State, in DECK_LOCK_DIR (default: $XDG_RUNTIME_DIR or the temp dir, then deck-device-lock, or
+// decktv-device-lock for the TV; DECK_LOCK_DIR gets -tv added for the TV):
 //   holder        owner, acquired, renewed, note (tab separated, seconds since 1970)
 //   queue/<t>.<owner>  one ticket per waiter; t orders them, the file's time keeps it alive
 //   mutex         locked while the state changes, so two agents never change it at once
@@ -27,11 +29,15 @@ final class DeviceLock {
 
     final Path dir, holder, queue;
     final long ttl;
+    /** The device it's for, in messages: "the deck" or "the TV". */
+    final String device;
 
-    DeviceLock() throws IOException {
+    DeviceLock(boolean tv) throws IOException {
         String base = Deck.firstSet(System.getenv("XDG_RUNTIME_DIR"), System.getProperty("java.io.tmpdir"));
         String given = System.getenv("DECK_LOCK_DIR");
-        dir = given != null && !given.isEmpty() ? Path.of(given) : Path.of(base, "deck-device-lock");
+        device = tv ? "the TV" : "the deck";
+        dir = given != null && !given.isEmpty() ? Path.of(given + (tv ? "-tv" : ""))
+                : Path.of(base, tv ? "decktv-device-lock" : "deck-device-lock");
         holder = dir.resolve("holder");
         queue = dir.resolve("queue");
         ttl = Long.parseLong(Deck.firstSet(System.getenv("DECK_LOCK_TTL"), "1200"));
@@ -47,7 +53,7 @@ final class DeviceLock {
 
     // ./deck lock <acquire|release|status>
     static void command(String action, Deck.Options o) throws Exception {
-        DeviceLock lock = new DeviceLock();
+        DeviceLock lock = new DeviceLock(o.tv);
         switch (action == null ? "status" : action) {
             case "status" -> System.out.print(lock.locked(lock::status));
             case "acquire" -> {
@@ -70,7 +76,7 @@ final class DeviceLock {
         boolean queued = wait > 0;
         while (true) {
             if (locked(() -> tryTake(who, note == null ? "" : note, queued))) {
-                System.out.println("device-lock: the deck is yours (" + who + ")");
+                System.out.println("device-lock: " + device + " is yours (" + who + ")");
                 return true;
             }
             if (now() >= deadline) {

@@ -38,6 +38,10 @@ kotlin {
             api("androidx.graphics:graphics-shapes:1.1.0")
             api("com.materialkolor:material-kolor:5.0.1")
         }
+        // BackHandler, for the shared popup (Overlay).
+        androidMain.dependencies {
+            implementation("androidx.activity:activity-compose:1.13.0")
+        }
     }
 }
 

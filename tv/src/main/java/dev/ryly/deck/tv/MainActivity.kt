@@ -1,0 +1,129 @@
+package dev.ryly.deck.tv
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.compositionContext
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private lateinit var state: TvState
+    private var lastInput = SystemClock.uptimeMillis()
+    private var swallowKey = -1
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val home = HomeOrder(this)
+        val apps = TvApps(this, lifecycleScope, onChange = home::sync)
+        state = TvState(apps, home)
+        apps.start()
+
+        // In-app motion runs at normal speed, whatever the system's animation scale.
+        val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(FixedMotionDurationScale, lifecycle)
+        window.decorView.compositionContext = recomposer
+        setContent(parent = recomposer) { TvRoot(state) }
+
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { watchIdle() } }
+    }
+
+    override fun onDestroy() {
+        state.apps.stop()
+        super.onDestroy()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        state.blank = false
+    }
+
+    /** Blanks the screen after [BLANK_AFTER_MS] without input, while DeckTV is on screen. */
+    private suspend fun watchIdle() {
+        lastInput = SystemClock.uptimeMillis()
+        while (true) {
+            val left = BLANK_AFTER_MS - (SystemClock.uptimeMillis() - lastInput)
+            if (left > 0) {
+                delay(left)
+                continue
+            }
+            state.blank = true
+            snapshotFlow { state.blank }.first { !it }
+            lastInput = SystemClock.uptimeMillis()
+        }
+    }
+
+    /**
+     * The Home button. On DeckTV it goes back to Home's first tile; from another app it just comes
+     * back. DeckTV may be paused by then: Google's home screen can open for a moment first.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        lastInput = SystemClock.uptimeMillis()
+        val onDeckTv = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            intent.getBooleanExtra(HomeService.EXTRA_FROM_DECKTV, false)
+        when {
+            state.blank -> state.blank = false
+            onDeckTv -> state.goHome()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        lastInput = SystemClock.uptimeMillis()
+        // The press that wakes the blank screen only wakes it.
+        if (event.action == KeyEvent.ACTION_DOWN && state.blank) {
+            state.blank = false
+            swallowKey = event.keyCode
+            return true
+        }
+        if (event.keyCode == swallowKey) {
+            if (event.action == KeyEvent.ACTION_UP) swallowKey = -1
+            return true
+        }
+        // Holding OK repeats key-downs. Compose's long press uses a timer, and if it opens a popup
+        // the repeats would land on its first item. Drop them.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && event.keyCode in CONFIRM_KEYS) return true
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A -> super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_DPAD_CENTER))
+            KeyEvent.KEYCODE_BUTTON_B -> super.dispatchKeyEvent(remap(event, KeyEvent.KEYCODE_BACK))
+            else -> super.dispatchKeyEvent(event)
+        }
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        lastInput = SystemClock.uptimeMillis()
+        if (state.blank) {
+            state.blank = false
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun remap(e: KeyEvent, code: Int) = KeyEvent(
+        e.downTime, e.eventTime, e.action, code, e.repeatCount, e.metaState,
+        e.deviceId, e.scanCode, e.flags, e.source,
+    )
+
+    private companion object {
+        const val BLANK_AFTER_MS = 60_000L
+
+        val FixedMotionDurationScale = object : MotionDurationScale {
+            override val scaleFactor: Float = 1f
+        }
+
+        val CONFIRM_KEYS = setOf(
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MENU,
+        )
+    }
+}

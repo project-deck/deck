@@ -20,6 +20,8 @@ include(":app")
 include(":desktop")
 // Deck Keyboard: standalone gamepad-first keyboard (input method)
 include(":keyboard")
+// DeckTV: a launcher for Google TV, with Deck's design
+include(":tv")
 // Shared by the deck and the desktop (Kotlin Multiplatform: Android + JVM)
 include(":shared:core") // deck model + layout rules, wire protocol (no UI)
 include(":shared:ui")   // theme, widget drawing, grid geometry, icons and font (Compose)

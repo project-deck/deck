@@ -45,11 +45,12 @@ public class Deck {
               ./deck lock [status]    who's testing on the deck. Agents take turns with:
                 ./deck lock acquire [--wait SECS] [--note TEXT]   take it, or renew your hold
                 ./deck lock release [--force]                     give it back
+                                      --tv: the TV's lock instead (DeckTV's test device)
               ./deck bench [runs] [x y]   measure the edit-mode animation (Deck mode open, x y on a gap).
                                       --frames lists every frame
               ./deck glyphs ICONS.JSON    regenerate the widget glyphs from scripts/glyphs.txt
 
-            Apps: deck (the default), keyboard, desktop
+            Apps: deck (the default), keyboard, tv (DeckTV), desktop
 
             Options
               -t, --type dev|release  build type (default: dev)
@@ -57,7 +58,8 @@ public class Deck {
               --no-build              install or run the last build, without building
               --no-setup              keep the device's settings as they are. Without it, install and run
                                       grant the app's permissions and make it the default: Deck the Home
-                                      app, Deck Keyboard the keyboard (desktop: the app menu and autostart;
+                                      app, Deck Keyboard the keyboard, DeckTV's Home button on (its
+                                      accessibility service) (desktop: the app menu and autostart;
                                       on macOS, start at login).
                                       With it, only a default the app already was is kept, as an update
                                       can undo it.
@@ -68,6 +70,7 @@ public class Deck {
             DEVICE is any of: the model's initials (rp5, p10p), the device or product name
             (kona, blazer), the start of either (b), or the adb serial. ./deck devices shows them.
             DECK_DEVICE sets the device the same way, for one terminal.
+            tv goes onto Google TV devices only: the one connected, unless --onto names one.
             On Windows, use deck.cmd instead of ./deck.""";
 
     static final String OS = System.getProperty("os.name").toLowerCase(Locale.ROOT);
@@ -95,6 +98,7 @@ public class Deck {
     enum App {
         DECK("deck", ":app", "app", "Deck", "dev.ryly.deck"),
         KEYBOARD("keyboard", ":keyboard", "keyboard", "Deck Keyboard", "dev.ryly.deck.keyboard"),
+        TV("tv", ":tv", "tv", "DeckTV", "dev.ryly.deck.tv"),
         DESKTOP("desktop", ":desktop", "desktop", "the desktop app", null);
 
         final String id, module, dir, title, pkg;
@@ -105,13 +109,13 @@ public class Deck {
 
         static App of(String s) {
             for (App a : values()) if (a.id.equals(s)) return a;
-            throw new Fail("unknown app '" + s + "': use deck, keyboard or desktop");
+            throw new Fail("unknown app '" + s + "': use deck, keyboard, tv or desktop");
         }
     }
 
     static final class Options {
         String type = "dev", onto, note;
-        boolean build = true, setup = true, clearData, yes, force, frames;
+        boolean build = true, setup = true, clearData, yes, force, frames, tv;
         int lockWait;
 
         boolean release() { return type.equals("release"); }
@@ -137,6 +141,7 @@ public class Deck {
                 case "--note" -> o.note = value != null ? value : valueAfter(args, ++i, arg);
                 case "--force" -> o.force = true;
                 case "--frames" -> o.frames = true;
+                case "--tv" -> o.tv = true;
                 case "-n", "--dry-run" -> dryRun = true;
                 case "-h", "--help" -> words.add(0, "help");
                 default -> {
@@ -216,13 +221,13 @@ public class Deck {
         if (command.equals("stop")) throw new Fail("stop is for the desktop app only");
         if (command.equals("logs")) { logs(app, o); return; }
         // Find the devices first, so a missing device or a question doesn't wait for the build.
-        List<Device> devices = command.equals("build") ? List.of() : targets(o.onto);
+        List<Device> devices = command.equals("build") ? List.of() : app == App.TV ? tvTargets(o.onto) : targets(o.onto);
         if (command.equals("uninstall")) { uninstall(app, devices, o); return; }
         if (o.clearData) {
             List<Device> installed = devices.stream().filter(d -> installed(d, app)).toList();
             if (!installed.isEmpty()) {
                 confirm(o, "Delete all of " + app(app.title) + "'s data on " + names(installed)
-                        + (app == App.DECK ? " (its layout, settings and pairings)" : "") + "?");
+                        + (app == App.DECK ? " (its layout, settings and pairings)" : app == App.TV ? " (its Home order)" : "") + "?");
             }
         }
 
@@ -230,7 +235,7 @@ public class Deck {
         List<String> doing = new ArrayList<>();
         if (o.build) doing.add("building");
         if (!devices.isEmpty()) doing.add("installing");
-        if (command.equals("run") && app == App.DECK) doing.add("opening");
+        if (command.equals("run") && (app == App.DECK || app == App.TV)) doing.add("opening");
         if (!doing.isEmpty()) {
             step(verbs(doing.toArray(String[]::new)) + " " + what + (devices.isEmpty() ? "" : " onto " + names(devices)));
         }
@@ -245,7 +250,7 @@ public class Deck {
             return;
         }
 
-        takeDeviceLock("install " + app.id + " " + o.type);
+        takeDeviceLock("install " + app.id + " " + o.type, app == App.TV);
         for (Device d : devices) installOnto(app, d, apk, command.equals("run"), o);
     }
 
@@ -256,6 +261,7 @@ public class Deck {
         String imes = app == App.KEYBOARD ? secure(d, "enabled_input_methods") : "";
         boolean wasEnabled = wasInstalled && imes.contains(IME);
         boolean wasKeyboard = wasInstalled && secure(d, "default_input_method").equals(IME);
+        boolean wasHomeButton = app == App.TV && wasInstalled && accessibilityServices(d).contains(TV_HOME_SERVICE);
 
         if (o.clearData && wasInstalled) {
             step(verbs("deleting") + " " + app(app.title) + "'s data on " + device(d));
@@ -263,13 +269,19 @@ public class Deck {
         }
 
         step(verbs("installing") + " onto " + device(d));
-        List<String> install = new ArrayList<>(List.of("install", "-r"));
+        // DeckTV with its baseline profile, so it's compiled as a Play Store install is. Without it,
+        // an adb install runs uncompiled at first and drops frames while it scrolls.
+        Path profile = app == App.TV ? baselineProfile(apk, d) : null;
+        List<String> install = new ArrayList<>(List.of(profile != null ? "install-multiple" : "install", "-r"));
         if (o.setup) install.add("-g"); // grant the permissions it asks for
         install.add(apk.toString());
+        if (profile != null) install.add(profile.toString());
         Result r = execShowing(adbArgs(d, install.toArray(String[]::new)));
         if (!dryRun && (r.code != 0 || !r.out.contains("Success"))) throw new Fail(installHint(app, d, r.out));
 
-        if (app == App.DECK) {
+        if (app == App.TV) {
+            setUpTv(d, open, o.setup || wasHomeButton, wasHomeButton);
+        } else if (app == App.DECK) {
             if ((o.setup || wasHome) && (dryRun || !isHome(d))) {
                 step(verbs(wasHome ? "keeping" : "making") + " " + app("Deck") + " the Home app" + ifUndone(wasHome));
                 Result set = execShowing(adbArgs(d, "shell", "cmd", "package", "set-home-activity", app.pkg + "/.MainActivity"));
@@ -291,6 +303,85 @@ public class Deck {
                 step(verbs("keeping") + " " + app("Deck Keyboard") + " on in the device's keyboards" + ifUndone(true));
                 enableIme(d);
             }
+        }
+    }
+
+    // ---- DeckTV ----
+
+    static final String TV_HOME_SERVICE = "dev.ryly.deck.tv/dev.ryly.deck.tv.HomeService";
+
+    // Google TV keeps its own launcher as the Home app (with it off, its setup app's recovery screen
+    // takes Home), so DeckTV's Home button is an accessibility service that opens it instead
+    // (tv/.../HomeService.kt). Never turn off Google's launcher or setup app to try otherwise.
+    static void setUpTv(Device d, boolean open, boolean homeButton, boolean was) throws Exception {
+        // Force-stopping DeckTV (and clearing its data) turns its service off, so this puts it back.
+        if (homeButton && (dryRun || !accessibilityServices(d).contains(TV_HOME_SERVICE))) {
+            step(verbs(was ? "keeping" : "turning on") + " " + app("DeckTV") + "'s Home button " + paint(DIM, "(its accessibility service)") + ifUndone(was));
+            List<String> all = new ArrayList<>(Stream.of(accessibilityServices(d).split(":"))
+                    .filter(x -> !x.isEmpty() && !x.equals(TV_HOME_SERVICE)).toList());
+            all.add(TV_HOME_SERVICE);
+            exec(adbArgs(d, "shell", "settings", "put", "secure", "enabled_accessibility_services", String.join(":", all)));
+            exec(adbArgs(d, "shell", "settings", "put", "secure", "accessibility_enabled", "1"));
+        }
+        if (open) {
+            step(verbs("opening") + " " + app("DeckTV"));
+            // As Home, the way its Home button opens it, so there's only ever one.
+            exec(adbArgs(d, "shell", "am", "start", "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.HOME", "-n", App.TV.pkg + "/.MainActivity"));
+        }
+    }
+
+    static final java.util.regex.Pattern PROFILE = java.util.regex.Pattern.compile(
+            "\"minApi\"\\s*:\\s*(\\d+)\\s*,\\s*\"maxApi\"\\s*:\\s*(\\d+)\\s*,\\s*\"baselineProfiles\"\\s*:\\s*\\[\\s*\"([^\"]+)\"");
+
+    // The build's baseline profile (.dm) for this device's Android version, from the build's
+    // output-metadata.json; null if there's none.
+    static Path baselineProfile(Path apk, Device d) {
+        try {
+            Path meta = apk.resolveSibling("output-metadata.json");
+            if (!Files.isRegularFile(meta)) return null;
+            int api = Integer.parseInt(adbOutput(d, "shell", "getprop", "ro.build.version.sdk").trim());
+            java.util.regex.Matcher m = PROFILE.matcher(Files.readString(meta));
+            while (m.find()) {
+                if (api >= Integer.parseInt(m.group(1)) && api <= Long.parseLong(m.group(2))) {
+                    Path dm = apk.resolveSibling(m.group(3));
+                    return Files.isRegularFile(dm) ? dm : null;
+                }
+            }
+        } catch (Exception e) {
+            // No profile: a plain install still works.
+        }
+        return null;
+    }
+
+    // The enabled accessibility services, colon separated ("" for none; Android says "null").
+    static String accessibilityServices(Device d) throws Exception {
+        String s = secure(d, "enabled_accessibility_services");
+        return s.equals("null") ? "" : s;
+    }
+
+    // DeckTV goes onto Google TV (Android TV) devices only: on the deck, its Home button service
+    // would take over the deck's Home button. --onto or DECK_DEVICE picks one, else the one connected.
+    static List<Device> tvTargets(String onto) throws Exception {
+        String query = onto != null ? onto : firstSet(System.getenv("DECK_DEVICE"), System.getenv("DECK_SERIAL"));
+        List<Device> chosen;
+        if (query != null) {
+            chosen = targets(onto);
+        } else {
+            List<Device> all = devices();
+            chosen = physical(all.stream().filter(Device::ready).filter(Deck::isTv).toList());
+            if (chosen.isEmpty()) throw new Fail("no Google TV device is connected. Connect one over Wi-Fi (adb pair, then adb connect), or use --onto.\n\n" + table(all, null));
+            if (chosen.size() > 1) throw new Fail("several Google TV devices are connected; choose one with --onto.\n\n" + table(chosen, null));
+        }
+        for (Device d : chosen) if (!isTv(d)) throw new Fail(d.name() + " isn't a Google TV device; DeckTV only goes onto TVs");
+        return chosen;
+    }
+
+    static boolean isTv(Device d) {
+        try {
+            return adbOutput(d, "shell", "pm", "has-feature", "android.software.leanback").trim().equals("true");
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -327,7 +418,7 @@ public class Deck {
             return;
         }
         confirm(o, "Remove " + app(app.title) + " and all its data from " + names(installed) + "?");
-        takeDeviceLock("uninstall " + app.id);
+        takeDeviceLock("uninstall " + app.id, app == App.TV);
         for (Device d : installed) {
             step(verbs("removing") + " " + app(app.title) + " from " + device(d));
             exec(adbArgs(d, "uninstall", app.pkg));
@@ -884,16 +975,19 @@ public class Deck {
 
     // An agent waits for its turn before changing the device. Without an agent identity (you, in a
     // terminal), it just warns.
-    static void takeDeviceLock(String note) throws Exception {
+    static void takeDeviceLock(String note) throws Exception { takeDeviceLock(note, false); }
+
+    // [tv]: the TV's lock, for DeckTV, instead of the deck's.
+    static void takeDeviceLock(String note, boolean tv) throws Exception {
         if (dryRun) return;
-        DeviceLock lock = new DeviceLock();
+        DeviceLock lock = new DeviceLock(tv);
         String owner = DeviceLock.owner();
         if (owner != null) {
             int wait = Bench.number(firstSet(System.getenv("DECK_LOCK_WAIT"), "540"));
-            if (!lock.acquire(owner, wait, note)) throw new Fail("the deck is busy; try again");
+            if (!lock.acquire(owner, wait, note)) throw new Fail(lock.device + " is busy; try again");
         } else {
             String status = lock.locked(lock::status);
-            if (status.startsWith("held")) warn("note: an agent is testing on the deck (" + status.lines().findFirst().orElse("") + ")");
+            if (status.startsWith("held")) warn("note: an agent is testing on " + lock.device + " (" + status.lines().findFirst().orElse("") + ")");
         }
     }
 

@@ -31,6 +31,8 @@ Use `./deck` from the repo root (`deck.cmd` on Windows). `./deck help` lists eve
 ./deck run --dry-run           # show the device and commands, without building or installing
 ```
 
+DeckTV (`./deck run tv`) goes onto the TV, not the deck: [tv-device](tv-device.md).
+
 - Don't test `debug` builds on the device. Compose debug builds are much slower.
 - **Which device:** `./deck` installs on the default device, which the user chooses with `./deck pick`. It's kept in `.deck.properties` in the main checkout, so worktrees share it. Never run `./deck pick` yourself: it changes the user's default.
 - `--onto <name>` (or `DECK_DEVICE`) installs on another device for one command. A name is the model's initials (`rp5`), the device name (`kona`), or the start of either. If no default is set and several devices are connected, `./deck` stops and lists them: ask the user which device to use.

@@ -1,7 +1,7 @@
 ---
 name: deck-engineering
 description: |
-  How to work on Deck: planning, safety on the user's live devices, testing on the deck and desktop, architecture, protocol, and Compose pitfalls. Read FIRST before planning a feature, touching the device or desktop session, testing, or changing shared code, the protocol, or settings storage.
+  How to work on Deck: planning, safety on the user's live devices, testing on the deck, the TV and desktop, architecture, protocol, and Compose pitfalls. Read FIRST before planning a feature, touching the device or desktop session, testing, or changing shared code, the protocol, or settings storage.
 ---
 
 # Deck engineering
@@ -21,6 +21,7 @@ Small guides, one topic each. Read the ones that match the task. When the user g
 | Guide | Read when |
 |---|---|
 | [deck-device](guides/testing/deck-device.md) | Installing or testing on the deck |
+| [tv-device](guides/testing/tv-device.md) | Installing or testing DeckTV on the TV |
 | [desktop](guides/testing/desktop.md) | Testing the desktop app |
 | [integrations](guides/testing/integrations.md) | Testing web widgets, plugins, Home Assistant, OBS |
 | [performance](guides/testing/performance.md) | Animation smoothness, frame drops, slow screens |
