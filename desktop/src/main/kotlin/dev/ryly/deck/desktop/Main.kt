@@ -58,6 +58,7 @@ import dev.ryly.deck.desktop.ui.IntegrationsScreen
 import dev.ryly.deck.desktop.ui.LocalAppNav
 import dev.ryly.deck.desktop.ui.OnboardingScreen
 import dev.ryly.deck.desktop.ui.SettingsScreen
+import dev.ryly.deck.desktop.ui.SetupDialog
 import dev.ryly.deck.desktop.ui.Tab
 import dev.ryly.deck.desktop.ui.TopBar
 import dev.ryly.deck.protocol.DeckInfo
@@ -263,6 +264,7 @@ private fun App(hub: Hub, onEditing: (DeckInfo?) -> Unit = {}) {
                 }
             }
         }
+        hub.setupOpen?.let { id -> SetupDialog(hub, id) { hub.setupOpen = null } }
         hub.pairing.firstOrNull()?.let { req ->
             AlertDialog(
                 onDismissRequest = {},

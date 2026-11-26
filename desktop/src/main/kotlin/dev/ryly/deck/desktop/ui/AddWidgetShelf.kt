@@ -391,6 +391,10 @@ fun AddWidgetShelf(
                                                 if (s.showHeader) s.title else null,
                                                 Modifier.onPlaced { anchors[s.key] = it },
                                             ) {
+                                                // This desktop's widgets that won't work yet: set that up first.
+                                                if (s.src == hub.config.pcId) hub.setupNeeds.forEach { n ->
+                                                    ActionCard(n.title, "Not set up on this desktop", Res.drawable.ic_g_warning, "Set up") { hub.openSetup(n.id) }
+                                                }
                                                 s.groups.forEach { g ->
                                                     val block = remember(g.types) {
                                                         val sizes = g.types.map { it.previewSize }

@@ -73,6 +73,9 @@ import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
+import dev.ryly.deck.link.LinkStatus
+import dev.ryly.deck.protocol.forType
+import dev.ryly.deck.ui.common.SetupNotice
 import dev.ryly.deck.protocol.KeyNames
 import dev.ryly.deck.protocol.ObsState
 import dev.ryly.deck.protocol.ObsTimer
@@ -374,6 +377,10 @@ private fun RemoteFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
             if (pcs.isEmpty()) Text("Pair a desktop in Settings", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Choice(pcs.map { it.pc.id to it.pc.name }, w.src.orEmpty()) { set(w.withOpt("src", it)) }
         }
+    }
+    // Won't work until something is set up on that desktop: the button opens it there.
+    if (conn != null && conn.status == LinkStatus.ONLINE) conn.setup.forType(w.type.name)?.let { n ->
+        SetupNotice(n, conn.pc.name) { vm.link.openSetup(conn.pc.id, n.id) }
     }
     when (w.type) {
         WidgetType.PC_COMMAND -> Field("Command") {

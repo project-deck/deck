@@ -33,7 +33,9 @@ class MacMedia : MediaBackend {
     private val _state = MutableStateFlow(MediaState())
     override val state: StateFlow<MediaState> = _state.asStateFlow()
 
-    private val tool: String? by lazy { findTool() }
+    @Volatile private var tool: String? = findTool()
+    private val _missing = MutableStateFlow(tool == null)
+    override val needsTool: StateFlow<Boolean> = _missing.asStateFlow()
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Now Playing as last streamed: the keys of [KEYS] only (the artwork is large and unused). */
@@ -54,6 +56,19 @@ class MacMedia : MediaBackend {
         started = true
         this.scope = scope
         val bin = tool ?: run { System.err.println("Media: media-control not found; playback keys only"); return }
+        startLoops(bin)
+    }
+
+    /** Looks for media-control again (just installed) and starts reading Now Playing if it's there now. */
+    override fun retry() {
+        if (tool != null || !started) return
+        val bin = findTool() ?: return
+        tool = bin
+        _missing.value = false
+        startLoops(bin)
+    }
+
+    private fun startLoops(bin: String) {
         scope.launch { streamLoop(bin) }
         scope.launch { tickLoop() }
         scope.launch { seekLoop(bin) }

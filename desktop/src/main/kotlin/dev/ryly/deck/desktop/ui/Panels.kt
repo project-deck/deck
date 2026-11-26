@@ -92,6 +92,8 @@ import dev.ryly.deck.protocol.toLook
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.GLYPHS
 import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.SetupNotice
+import dev.ryly.deck.protocol.forType
 import dev.ryly.deck.ui.common.aiProviderIcon
 import dev.ryly.deck.ui.common.badgeGlyph
 import dev.ryly.deck.ui.common.defaultBadgeGlyph
@@ -168,6 +170,10 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
     val ai by hub.ai.state.collectAsState()
 
     PanelColumn(t.title, onClose = { st.selected = null }) {
+        // Won't work until something is set up here (keyboard access, media-control).
+        if (w.src == hub.config.pcId) hub.setupNeeds.forType(t.name)?.let { n ->
+            SetupNotice(n, "this desktop") { hub.openSetup(n.id) }
+        }
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
             LocalText("Text", w.id, w.label, 40, placeholder = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
         }

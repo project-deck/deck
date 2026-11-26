@@ -1,5 +1,7 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.link.LinkStatus
+import dev.ryly.deck.ui.common.SetupNotice
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -288,6 +290,10 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                             // A source that is just one group of the same name (Basics) needs no header of its own.
                             val single = groups.size == 1 && groups[0].name == s.title
                             if (!single) SourceHeader(s.icon, s.title, Modifier.onPlaced { anchors[s.key] = it })
+                            // A desktop whose widgets won't all work yet: set that up there first.
+                            vm.link.pc(s.src)?.takeIf { it.status == LinkStatus.ONLINE }?.let { conn ->
+                                conn.setup.forEach { n -> SetupNotice(n, conn.pc.name) { vm.link.openSetup(conn.pc.id, n.id) } }
+                            }
                             if (s.connect) {
                                 ShapeAction(
                                     Res.drawable.ic_home, "Connect", RoundedCornerShape(20.dp),

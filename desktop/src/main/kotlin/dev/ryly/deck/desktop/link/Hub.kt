@@ -42,6 +42,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -130,8 +132,15 @@ class Hub(private val scope: CoroutineScope) {
     val pairing = mutableStateListOf<PairRequest>()
     val log = mutableStateListOf<LogEntry>()
     var serverProblem by mutableStateOf<String?>(null); private set
-    /** Bumped when the window should come to the front (a deck wants to pair). */
+    /** Bumped when the window should come to the front (a deck wants to pair or asks for setup). */
     var attention by mutableStateOf(0); private set
+    /** What still needs setting up here ([neededSetup]), as decks are told. */
+    var setupNeeds by mutableStateOf<List<dev.ryly.deck.protocol.SetupNeed>>(emptyList()); private set
+    /** The setup being walked through ([SetupIds]), shown as a popup over the window. */
+    var setupOpen by mutableStateOf<String?>(null)
+
+    /** Shows the setup for [id] in front of everything (from the editor, or a deck asking). */
+    fun openSetup(id: String) { setupOpen = id; attention++ }
 
     /**
      * The window is open: decks keep their widgets live so the editor shows them as they are
@@ -168,6 +177,12 @@ class Hub(private val scope: CoroutineScope) {
         scope.launch { obs.levels.collect { l -> decks.toList().filter { it.active }.forEach { it.post(PcMsg.ObsLevels(l)) } } }
         ai.start()
         scope.launch { ai.state.collect { broadcast(PcMsg.Ai(it)) } }
+        scope.launch {
+            combine(keys.problem, media.needsTool) { p, m -> neededSetup(p, m) }.distinctUntilChanged().collect {
+                withContext(Dispatchers.Main) { setupNeeds = it }
+                broadcast(PcMsg.Setup(it))
+            }
+        }
         startServer()
         mdns.start(scope, config.name, config.port, config.pcId, tls.fingerprint)
         if (config.adbReverse) adb.start(scope, config.port)
@@ -321,6 +336,7 @@ class Hub(private val scope: CoroutineScope) {
         media.state.value.let { sendMsg(PcMsg.State(StateKeys.MEDIA, it.progress, it.playing, it.durationMs)) }
         sendMsg(PcMsg.Obs(obs.state.value.sent(nowMs())))
         sendMsg(PcMsg.Ai(ai.state.value))
+        sendMsg(PcMsg.Setup(setupNeeds))
         if (watching) sendMsg(PcMsg.Watching(true))
         withContext(Dispatchers.Main) {
             decks.removeAll { it.id == conn.id }
@@ -401,6 +417,7 @@ class Hub(private val scope: CoroutineScope) {
                 val key = m.instanceId ?: conn.ha.allInstances.firstOrNull()?.id ?: dev.ryly.deck.web.HA_DEFAULT_ID
                 conn.haEntitiesByInstance = conn.haEntitiesByInstance + (key to m)
             }
+            is DeckMsg.OpenSetup -> withContext(Dispatchers.Main) { openSetup(m.id) }
             is DeckMsg.Hello -> {}
         }
     }

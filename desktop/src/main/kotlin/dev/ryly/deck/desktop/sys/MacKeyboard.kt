@@ -37,6 +37,10 @@ class MacKeyboard : KeyBackend {
         submit { checkAccess(prompt = false) }
     }
 
+    override fun requestAccess() {
+        submit { cg?.CGRequestPostEventAccess(); checkAccess(prompt = false) }
+    }
+
     override fun press(combo: String) {
         val keys = parse(combo) ?: return
         submit { if (checkAccess()) keys.forEach { down(it); pause(STEP_MS) } }

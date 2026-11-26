@@ -31,8 +31,11 @@ interface KeyBackend {
     /** Null when ready, otherwise why keystrokes can't be sent (shown in the desktop UI). */
     val problem: StateFlow<String?>
 
-    /** Opens the device. Safe to call again after a failure (retries). */
+    /** Opens the device. Safe to call again after a failure (retries), and re-checks access. */
     fun start()
+
+    /** Asks the OS for access where it has a prompt for it (macOS adds Deck to Accessibility). */
+    fun requestAccess() {}
 
     /**
      * [combo] uses protocol KeyNames ("ctrl+shift+m"). [press] holds modifiers then keys down,
@@ -55,6 +58,10 @@ data class MediaState(val playing: Boolean = false, val positionMs: Long = 0L, v
 
 interface MediaBackend {
     val state: StateFlow<MediaState>
+    /** True while a helper tool for Now Playing is missing (macOS: media-control). */
+    val needsTool: StateFlow<Boolean> get() = NO_SETUP
+    /** Looks for the helper tool again, after it was installed. */
+    fun retry() {}
     fun start(scope: CoroutineScope)
     fun playPause()
     fun next()
@@ -62,3 +69,5 @@ interface MediaBackend {
     /** Seeks to [fraction] (0..1) of the current track's duration. */
     fun seek(fraction: Float)
 }
+
+private val NO_SETUP: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)

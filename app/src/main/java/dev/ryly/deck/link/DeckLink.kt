@@ -71,6 +71,8 @@ class PcConn(pc: PairedPc) {
     var ai by mutableStateOf(dev.ryly.deck.protocol.AiState()); internal set
     /** The desktop's window is open ([PcMsg.Watching]): its editor shows the deck's widgets live. */
     var watching by mutableStateOf(false); internal set
+    /** What still needs setting up on the desktop before some of its widgets work ([PcMsg.Setup]). */
+    var setup by mutableStateOf<List<dev.ryly.deck.protocol.SetupNeed>>(emptyList()); internal set
     internal var socket: WebSocket? = null
     internal var job: Job? = null
     internal val kick = Channel<Unit>(Channel.CONFLATED)
@@ -237,6 +239,12 @@ class DeckLink(
         }
     }
 
+    /** Asks the desktop to show its window and walk through setting up [id] ([dev.ryly.deck.protocol.SetupNeed.id]). */
+    fun openSetup(pcId: String, id: String) {
+        val c = pc(pcId) ?: return
+        send(c, DeckMsg.OpenSetup(id))
+    }
+
     fun saveCommand(pcId: String, cmd: CommandDto) {
         val c = pc(pcId) ?: return
         c.commands = c.commands.filter { it.id != cmd.id } + cmd
@@ -363,6 +371,7 @@ class DeckLink(
                         is PcMsg.Obs -> c.obs = m.state.received(System.currentTimeMillis())
                         is PcMsg.ObsLevels -> c.obsLevels = m.levels
                         is PcMsg.Ai -> c.ai = m.state
+                        is PcMsg.Setup -> c.setup = m.needs
                         is PcMsg.Watching -> c.watching = m.on
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
                         is PcMsg.Edit -> onEdit(m.op)

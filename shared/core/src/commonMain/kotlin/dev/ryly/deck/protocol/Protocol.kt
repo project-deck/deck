@@ -119,6 +119,10 @@ sealed interface DeckMsg {
     /** Home Assistant's entities, answering [PcMsg.HaListEntities] ([error] if they couldn't be fetched). Hidden and config entities are left out. */
     @Serializable @SerialName("ha.entities")
     data class HaEntities(val entities: List<HaEntity> = emptyList(), val error: String? = null, val instanceId: String? = null) : DeckMsg
+
+    /** Asks the desktop to come to the front and walk the user through setting up [id] ([SetupNeed.id]). */
+    @Serializable @SerialName("setup.open")
+    data class OpenSetup(val id: String) : DeckMsg
 }
 
 @Serializable
@@ -239,7 +243,29 @@ sealed interface PcMsg {
     /** AI usage read from a CLIProxyAPI hub (see Ai.kt), sent on connect and after each read. */
     @Serializable @SerialName("ai")
     data class Ai(val state: AiState = AiState()) : PcMsg
+
+    /** What still needs setting up on the desktop, sent on connect and when it changes (empty: nothing). */
+    @Serializable @SerialName("setup")
+    data class Setup(val needs: List<SetupNeed> = emptyList()) : PcMsg
 }
+
+/**
+ * Something on a desktop that has to be set up before some of its widgets work, such as
+ * Accessibility access on macOS for keystrokes. The desktop decides which widget [types] it holds
+ * back, so the deck needs no per-OS rules.
+ */
+@Serializable
+data class SetupNeed(
+    /** Stable id the deck sends back in [DeckMsg.OpenSetup] ("keys", "media"). */
+    val id: String,
+    /** What it's for, as a short name ("Keystrokes"). */
+    val title: String,
+    /** [dev.ryly.deck.data.WidgetType] names that don't work until it's set up. */
+    val types: List<String> = emptyList(),
+)
+
+/** The first setup a widget of [type] (a WidgetType name) still needs on its desktop, if any. */
+fun List<SetupNeed>.forType(type: String): SetupNeed? = firstOrNull { type in it.types }
 
 @Serializable
 sealed interface EditOp {
