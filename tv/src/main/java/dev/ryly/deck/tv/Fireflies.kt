@@ -121,29 +121,29 @@ private class FireflyPalette(
 private val PALETTE_WARM = FireflyPalette(
     halos = intArrayOf(0xB8F028, 0xCCF438, 0xA4E42C),
     cores = intArrayOf(0xF8FFD4, 0xFCFFE0, 0xEEFFCC),
-    horizonR = 11f, horizonG = 24f, horizonB = 30f,
-    hillR = 4f, hillG = 9f, hillB = 11f,
+    horizonR = 14f, horizonG = 30f, horizonB = 38f,
+    hillR = 5f, hillG = 11f, hillB = 14f,
 )
 
 private val PALETTE_GOLD = FireflyPalette(
     halos = intArrayOf(0xFFB424, 0xFFC838, 0xF59A1C),
     cores = intArrayOf(0xFFF3CC, 0xFFF8DC, 0xFFE8B8),
-    horizonR = 17f, horizonG = 16f, horizonB = 28f,
-    hillR = 6f, hillG = 6f, hillB = 10f,
+    horizonR = 22f, horizonG = 19f, horizonB = 34f,
+    hillR = 8f, hillG = 7f, hillB = 13f,
 )
 
 private val PALETTE_COOL = FireflyPalette(
     halos = intArrayOf(0x30E4C4, 0x48D8F0, 0x3CF0A8),
     cores = intArrayOf(0xD8FFF8, 0xE0F8FF, 0xDCFFEC),
-    horizonR = 8f, horizonG = 18f, horizonB = 32f,
-    hillR = 3f, hillG = 7f, hillB = 12f,
+    horizonR = 10f, horizonG = 23f, horizonB = 40f,
+    hillR = 4f, hillG = 9f, hillB = 15f,
 )
 
 private val PALETTE_MIXED = FireflyPalette(
     halos = intArrayOf(0xC2F230, 0xFFB828, 0x38E4C8),
     cores = intArrayOf(0xF8FFD8, 0xFFF4CE, 0xDCFFF8),
-    horizonR = 11f, horizonG = 21f, horizonB = 30f,
-    hillR = 4f, hillG = 8f, hillB = 11f,
+    horizonR = 14f, horizonG = 26f, horizonB = 38f,
+    hillR = 5f, hillG = 10f, hillB = 14f,
 )
 
 private fun FireflyColor.palette(): FireflyPalette = when (this) {
@@ -558,9 +558,9 @@ private class FireflySim {
             val depth = fDepth[i]
             val px = fx[i] * w
             val py = fy[i] * h
-            val r = (18f + 32f * depth) * fSize[i] * (0.72f + 0.36f * pulse) * scale
-            val depthBright = 0.50f + 0.50f * depth
-            val alpha = (0.58f * pulse * depthBright * brightness).coerceIn(0f, 1f)
+            val r = (22f + 36f * depth) * fSize[i] * (0.72f + 0.36f * pulse) * scale
+            val depthBright = 0.55f + 0.45f * depth
+            val alpha = (0.74f * pulse * depthBright * brightness).coerceIn(0f, 1f)
             val argb = ((alpha * 255f).toInt() shl 24) or pal.halos[fColorSlot[i]]
 
             writeQuad(drawn, px, py, r, argb)
@@ -587,9 +587,9 @@ private class FireflySim {
             val depth = fDepth[i]
             val px = fx[i] * w
             val py = fy[i] * h
-            val r = (4.2f + 5.8f * depth) * fSize[i] * (0.65f + 0.45f * pulse) * scale
-            val depthBright = 0.58f + 0.42f * depth
-            val alpha = (0.96f * pulse.pow(1.25f) * depthBright * brightness).coerceIn(0f, 1f)
+            val r = (5.0f + 6.5f * depth) * fSize[i] * (0.68f + 0.44f * pulse) * scale
+            val depthBright = 0.62f + 0.38f * depth
+            val alpha = (1.0f * pulse.pow(1.05f) * depthBright * brightness).coerceIn(0f, 1f)
             val argb = ((alpha * 255f).toInt() shl 24) or pal.cores[fColorSlot[i]]
 
             writeQuad(drawn, px, py, r, argb)
