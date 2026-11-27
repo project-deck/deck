@@ -2,25 +2,25 @@
 
 # Deck
 
-A Steam ***Deck*** like launcher for your games and Stream ***Deck*** like control panel for your PC and smart home.
+A Steam ***Deck***-like launcher for your games and a Stream ***Deck***-like control panel for your desktop and smart home.
 
-## Why should I use Deck?
+## Why use Deck?
 
-While handheld consoles are fun they just sit around most of the time. Deck allows you to turn [any Android 13+ device](docs/link/to/compatibility-and-access-levels) into a control panel for you're pc, stream, smart home, or [whatever else](docs/link/to/custom-widgets-guide).
+Handheld consoles are fun, but most of the time they just sit around. Deck turns [any Android 13+ device](docs/access-levels.md) into a control panel for your desktop, stream, smart home, or [whatever else](docs/plugins.md).
 
-## What Deck does? - The Ecosystem
+## What Deck does
 
-The Deck app is really two separate parts that you can choose from:
+The Deck app has two parts you can use together or on their own:
 
-1. **Controller friendly app launcher**
-2. **Infinity customizable control panel**
+1. **Controller-friendly app launcher.** Browse and launch your games and apps with a gamepad or touch.
+2. **Infinitely customizable control panel.** Control your desktop, OBS, Home Assistant, or custom web widgets.
 
-You can install the Deck app onto any Android 13+ device.
+You can install Deck on any Android 13+ device.
 
-## Getting Started
+## Getting started
 
-**See [getting started](docs/getting-started.md).**
+See [Getting started](docs/getting-started.md).
 
 ## Legal
 
-This project is not affiliated with Steam Deck, Stream Deck, or Android. The trademarks belong to their respective owners.
+This project is not affiliated with Steam Deck, Stream Deck, or Android. All trademarks belong to their respective owners.

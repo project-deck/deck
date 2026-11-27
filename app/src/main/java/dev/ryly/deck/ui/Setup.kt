@@ -268,7 +268,7 @@ private fun ShizukuRow(vm: MainViewModel) {
     }
 }
 
-private const val SHIZUKU_URL = "https://shizuku.rikka.app/"
+private const val SHIZUKU_URL = "https://github.com/thedjchi/Shizuku/releases"
 
 /** The current [AccessLevel]: its name, and a meter with one step per level. */
 @Composable

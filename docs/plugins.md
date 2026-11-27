@@ -4,7 +4,7 @@
 
 ## Secrets
 
-A manifest can't name a secret. When a widget is added, Deck drops any `{secret:name}` from the manifest's `url`, `headers`, `onPress` and `onValue`, and ignores option defaults that start with `secret:`.
+A manifest can't name a secret. When you add a widget, Deck drops any `{secret:name}` from the manifest's `url`, `headers`, `onPress` and `onValue`, and ignores option defaults that start with `secret:`.
 
 To use a token, give the widget an option of type `secret` and use it as `{key}`:
 
