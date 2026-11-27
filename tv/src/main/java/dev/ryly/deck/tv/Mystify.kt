@@ -66,7 +66,7 @@ fun Mystify(o: MystifyOptions, modifier: Modifier = Modifier) {
 private const val STEP = 1f / 60f
 private const val MAX_SHAPES = 3
 private const val MAX_SIDES = 6
-private const val MAX_ECHOES = 28
+private const val MAX_ECHOES = 18
 private const val MAX_HISTORY = 160
 private const val MAX_SEGMENTS = MAX_SHAPES * MAX_SIDES * MAX_ECHOES
 
@@ -84,19 +84,19 @@ private const val EDGE_MARGIN = 26f
 private fun MystifyTrails.echoCount(style: MystifyStyle): Int = when (style) {
     MystifyStyle.CLASSIC -> when (this) {
         MystifyTrails.SHORT -> 6
-        MystifyTrails.MEDIUM -> 12
-        MystifyTrails.LONG -> 20
+        MystifyTrails.MEDIUM -> 11
+        MystifyTrails.LONG -> 16
     }
     MystifyStyle.GLOW -> when (this) {
-        MystifyTrails.SHORT -> 10
-        MystifyTrails.MEDIUM -> 18
-        MystifyTrails.LONG -> 28
+        MystifyTrails.SHORT -> 8
+        MystifyTrails.MEDIUM -> 12
+        MystifyTrails.LONG -> 18
     }
 }
 
 private fun MystifyStyle.echoStride(): Int = when (this) {
-    MystifyStyle.CLASSIC -> 7
-    MystifyStyle.GLOW -> 4
+    MystifyStyle.CLASSIC -> 8
+    MystifyStyle.GLOW -> 6
 }
 
 /**
@@ -117,8 +117,8 @@ private val CLASSIC_LINE_SHADER: BitmapShader by lazy {
  */
 private val GLOW_LINE_SHADER: BitmapShader by lazy {
     lineShader { r ->
-        val core = 0.85f * (1f - smooth((r - 0.08f) / 0.14f))
-        val bloom = 0.55f * exp(-r * r * 4.2f) * (1f - smooth((r - 0.55f) / 0.45f))
+        val core = 0.85f * (1f - smooth((r - 0.12f) / 0.16f))
+        val bloom = 0.58f * exp(-r * r * 3.4f) * (1f - smooth((r - 0.62f) / 0.38f))
         min(1f, core + bloom)
     }
 }
@@ -316,7 +316,7 @@ private class MystifySim {
         val style = o.style
         val echoes = o.trails.echoCount(style).coerceIn(1, MAX_ECHOES)
         val stride = style.echoStride()
-        val halfW = (if (style == MystifyStyle.CLASSIC) 6.5f else 18f) * scale
+        val halfW = (if (style == MystifyStyle.CLASSIC) 5.5f else 11.5f) * scale
 
         var seg = 0
         for (s in 0 until shapeCount) {
@@ -339,7 +339,7 @@ private class MystifySim {
                     white = if (e == 0) 0.38f else 0.14f * t.pow(2f)
                 } else {
                     val curve = 0.06f + 0.94f * t.pow(1.5f)
-                    alpha = (curve * 0.34f * o.brightness).coerceIn(0f, 1f)
+                    alpha = (curve * 0.42f * o.brightness).coerceIn(0f, 1f)
                     white = if (e == 0) 0.28f else 0.10f * t.pow(2f)
                 }
                 val argb = tint(poly.histRgb[idx], white, alpha)
