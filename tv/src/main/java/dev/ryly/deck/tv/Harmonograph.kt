@@ -539,9 +539,7 @@ private class FigureSlot {
     var hueSpan = 70f
     var dualHueOffset = 140f
 
-    // Gentle center offset (in screen fractions) and slow continuous drift/rotation.
-    var offsetX = 0f
-    var offsetY = 0f
+    // Slow continuous drift around the screen center and gentle rotation so nothing burns in.
     var baseAngleDeg = 0f
     var rotSpeedDeg = 1.0f
     var driftFreqX = 0.09f
@@ -563,12 +561,10 @@ private class FigureSlot {
         hueSpan = 55f + Random.nextFloat() * 65f
         dualHueOffset = if (Random.nextBoolean()) 125f + Random.nextFloat() * 55f else -(125f + Random.nextFloat() * 55f)
 
-        offsetX = (Random.nextFloat() * 2f - 1f) * 0.12f
-        offsetY = (Random.nextFloat() * 2f - 1f) * 0.035f
         baseAngleDeg = Random.nextFloat() * 360f
         rotSpeedDeg = (if (Random.nextBoolean()) 1f else -1f) * (0.75f + Random.nextFloat() * 0.75f)
-        driftFreqX = 0.07f + Random.nextFloat() * 0.05f
-        driftFreqY = 0.06f + Random.nextFloat() * 0.05f
+        driftFreqX = 0.09f + Random.nextFloat() * 0.05f
+        driftFreqY = 0.07f + Random.nextFloat() * 0.05f
         driftPhase = Random.nextFloat() * TWO_PI
 
         holdDuration = 3.8f + Random.nextFloat() * 1.4f
@@ -677,8 +673,8 @@ private class FigureSlot {
             SlotPhase.FADING, SlotPhase.IDLE -> 0f
         }
 
-        val cx = w * 0.5f + offsetX * w + sin(age * driftFreqX + driftPhase) * 20f * scale
-        val cy = h * 0.5f + offsetY * h + cos(age * driftFreqY + driftPhase * 1.3f) * 14f * scale
+        val cx = w * 0.5f + sin(age * driftFreqX + driftPhase) * 34f * scale
+        val cy = h * 0.5f + cos(age * driftFreqY + driftPhase * 1.3f) * 22f * scale
         val angle = baseAngleDeg + age * rotSpeedDeg
 
         canvas.save()
@@ -726,7 +722,7 @@ private class HarmonographSim {
         if (width == w && height == h) return
         w = width
         h = height
-        val r = min(w * 0.36f, h * 0.41f)
+        val r = min(w * 0.36f, h * 0.43f)
         rx = r
         ry = r
     }
