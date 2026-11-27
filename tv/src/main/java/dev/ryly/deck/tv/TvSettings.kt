@@ -26,13 +26,14 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield, Bubbles or Pendulum wave, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
+    PENDULUM_WAVE("Pendulum wave"),
     SYSTEM("Google TV"),
 }
 
@@ -130,6 +131,34 @@ data class BubbleOptions(
     }
 }
 
+/** How the Pendulum wave screen saver draws the pendulums: glowing orbs, connected wave ribbons, or hanging strings. */
+enum class PendulumStyle(val label: String) { ORBS("Orbs"), WAVE("Wave"), STRINGS("Strings") }
+
+/** Color palette for the Pendulum wave screen saver. */
+enum class PendulumColor(val label: String) {
+    SPECTRUM("Spectrum"),
+    OCEAN("Ocean"),
+    WARM("Warm"),
+    WHITE("White"),
+}
+
+/** How fast the pendulums swing in the Pendulum wave screen saver. */
+enum class PendulumSpeed(val label: String) { SLOW("Slow"), MEDIUM("Medium"), FAST("Fast") }
+
+/** The Pendulum wave screen saver's options: style, color palette, pendulum count, speed, and brightness over pure black. */
+data class PendulumOptions(
+    val style: PendulumStyle = PendulumStyle.ORBS,
+    val color: PendulumColor = PendulumColor.SPECTRUM,
+    val count: Int = 18,
+    val speed: PendulumSpeed = PendulumSpeed.MEDIUM,
+    val brightness: Float = 0.8f,
+) {
+    companion object {
+        /** The choices for [count]. */
+        val COUNTS = listOf(12, 18, 24)
+    }
+}
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -196,6 +225,17 @@ class TvSettings(context: Context) {
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
             brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
             dim = prefs.getBoolean(BUBBLES_DIM, false),
+        ),
+    )
+        private set
+
+    var pendulum by mutableStateOf(
+        PendulumOptions(
+            style = prefs.getString(PENDULUM_STYLE, null)?.let { n -> PendulumStyle.entries.firstOrNull { it.name == n } } ?: PendulumStyle.ORBS,
+            color = prefs.getString(PENDULUM_COLOR, null)?.let { n -> PendulumColor.entries.firstOrNull { it.name == n } } ?: PendulumColor.SPECTRUM,
+            count = prefs.getInt(PENDULUM_COUNT, PendulumOptions().count).takeIf { it in PendulumOptions.COUNTS } ?: PendulumOptions().count,
+            speed = prefs.getString(PENDULUM_SPEED, null)?.let { n -> PendulumSpeed.entries.firstOrNull { it.name == n } } ?: PendulumSpeed.MEDIUM,
+            brightness = prefs.getFloat(PENDULUM_BRIGHTNESS, PendulumOptions().brightness),
         ),
     )
         private set
@@ -279,6 +319,15 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updatePendulum(o: PendulumOptions) {
+        pendulum = o
+        prefs.edit()
+            .putString(PENDULUM_STYLE, o.style.name).putString(PENDULUM_COLOR, o.color.name)
+            .putInt(PENDULUM_COUNT, o.count).putString(PENDULUM_SPEED, o.speed.name)
+            .putFloat(PENDULUM_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -325,6 +374,11 @@ class TvSettings(context: Context) {
         private const val BUBBLES_SIZE = "bubbles_size"
         private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
         private const val BUBBLES_DIM = "bubbles_dim"
+        private const val PENDULUM_STYLE = "pendulum_style"
+        private const val PENDULUM_COLOR = "pendulum_color"
+        private const val PENDULUM_COUNT = "pendulum_count"
+        private const val PENDULUM_SPEED = "pendulum_speed"
+        private const val PENDULUM_BRIGHTNESS = "pendulum_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
