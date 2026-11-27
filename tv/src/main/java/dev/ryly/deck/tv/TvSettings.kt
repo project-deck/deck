@@ -26,13 +26,14 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield, Bubbles or Snowfall, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
+    SNOWFALL("Snowfall"),
     SYSTEM("Google TV"),
 }
 
@@ -130,6 +131,35 @@ data class BubbleOptions(
     }
 }
 
+/** What sits behind the snow in the Snowfall screen saver. */
+enum class SnowfallScene(val label: String) {
+    TREELINE("Treeline"),
+    NIGHT_SKY("Night sky"),
+    PURE_BLACK("Pure black"),
+}
+
+/** How much snow falls at once in the Snowfall screen saver. */
+enum class SnowfallAmount(val label: String) {
+    LIGHT("Light"),
+    MEDIUM("Medium"),
+    HEAVY("Heavy"),
+}
+
+/** How strongly the wind pushes snow across the screen in the Snowfall screen saver. */
+enum class SnowfallWind(val label: String) {
+    CALM("Calm"),
+    BREEZE("Breeze"),
+    BLUSTERY("Blustery"),
+}
+
+/** The Snowfall screen saver's options: backdrop scene, snow amount, wind, and overall brightness. */
+data class SnowfallOptions(
+    val scene: SnowfallScene = SnowfallScene.TREELINE,
+    val amount: SnowfallAmount = SnowfallAmount.MEDIUM,
+    val wind: SnowfallWind = SnowfallWind.BREEZE,
+    val brightness: Float = 0.8f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -196,6 +226,16 @@ class TvSettings(context: Context) {
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
             brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
             dim = prefs.getBoolean(BUBBLES_DIM, false),
+        ),
+    )
+        private set
+
+    var snowfall by mutableStateOf(
+        SnowfallOptions(
+            scene = prefs.getString(SNOWFALL_SCENE, null)?.let { n -> SnowfallScene.entries.firstOrNull { it.name == n } } ?: SnowfallScene.TREELINE,
+            amount = prefs.getString(SNOWFALL_AMOUNT, null)?.let { n -> SnowfallAmount.entries.firstOrNull { it.name == n } } ?: SnowfallAmount.MEDIUM,
+            wind = prefs.getString(SNOWFALL_WIND, null)?.let { n -> SnowfallWind.entries.firstOrNull { it.name == n } } ?: SnowfallWind.BREEZE,
+            brightness = prefs.getFloat(SNOWFALL_BRIGHTNESS, SnowfallOptions().brightness),
         ),
     )
         private set
@@ -279,6 +319,14 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateSnowfall(o: SnowfallOptions) {
+        snowfall = o
+        prefs.edit()
+            .putString(SNOWFALL_SCENE, o.scene.name).putString(SNOWFALL_AMOUNT, o.amount.name)
+            .putString(SNOWFALL_WIND, o.wind.name).putFloat(SNOWFALL_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -325,6 +373,10 @@ class TvSettings(context: Context) {
         private const val BUBBLES_SIZE = "bubbles_size"
         private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
         private const val BUBBLES_DIM = "bubbles_dim"
+        private const val SNOWFALL_SCENE = "snowfall_scene"
+        private const val SNOWFALL_AMOUNT = "snowfall_amount"
+        private const val SNOWFALL_WIND = "snowfall_wind"
+        private const val SNOWFALL_BRIGHTNESS = "snowfall_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
