@@ -49,24 +49,12 @@ DeckTV (`./deck run tv`) goes onto the TV, not the deck: [tv-device](tv-device.m
 
 ## Vibration
 
-The deck (Retroid Pocket 5) has an **ERM motor** on the PM8150B haptics block, driven by the `vendor.qti.hardware.vibrator` HAL. Found on 2026-11-23 while Deck Keyboard's vibration did nothing:
+The deck (Retroid Pocket 5) has an ERM motor with **no vibration strengths**, whatever `hasAmplitudeControl()` says:
 
-- It reports `AMPLITUDE_CONTROL` and the effects CLICK, DOUBLE_CLICK, TICK, THUD, POP and HEAVY_CLICK, but no primitives (`dumpsys vibrator_manager`).
-- **Short or weak one-shots aren't felt.** `createOneShot` of 12 to 26 ms, at any amplitude, plays (the history says `finished`) but doesn't spin the motor up. Plain one-shots run at the default 1.7 V (`qcom,vmax-mv`), and amplitude scales that down.
-- **Every predefined effect is the same pulse**: 8 samples at 10 ms and 3.2 V, about 80 ms (`wf_0` to `wf_5` in the device tree). That's what you feel from `EFFECT_CLICK` and `performHapticFeedback`. TICK and HEAVY_CLICK feel the same as CLICK.
-- So this device has **no vibration strengths**. Don't trust `hasAmplitudeControl()` to mean "levels work". Deck Keyboard offers a strength slider only when `areAllPrimitivesSupported(PRIMITIVE_CLICK)` is true, and plays `EFFECT_CLICK` otherwise (`keyboard/.../Feedback.kt`).
-
-Checking a device:
-
-```sh
-adb -s <serial> shell dumpsys vibrator_manager | grep -A1 mVibratorControllers   # capabilities, effects, primitives
-adb -s <serial> shell dumpsys vibrator_manager | grep "opPkg: <package>"          # what an app played, and its status
-adb -s <serial> shell 'cat /proc/bus/input/devices | grep -A5 hapt'               # the haptics input device
-d=/sys/firmware/devicetree/base/soc/qcom,spmi@c440000/qcom,pm8150b@3/qcom,haptics@c000
-adb -s <serial> shell "cat $d/qcom,actuator-type; ls $d"                         # erm or lra, and the wf_N effects
-```
-
-You can't feel a vibration over adb. A `finished` status only means it played, not that it was felt, so ask the user.
+- Short or weak one-shots (`createOneShot` under about 30 ms, at any amplitude) play but aren't felt.
+- Every predefined effect (CLICK, TICK, HEAVY_CLICK...) is the same 80 ms pulse.
+- So offer a strength only when `areAllPrimitivesSupported(PRIMITIVE_CLICK)` is true, and play `EFFECT_CLICK` otherwise (`keyboard/.../Feedback.kt`).
+- `adb -s <serial> shell dumpsys vibrator_manager` shows a device's effects and primitives, and what each app played. A `finished` status only means it played, not that it was felt: ask the user.
 
 ## Back up and restore the layout
 

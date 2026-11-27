@@ -3,8 +3,7 @@
 ## Deck
 
 - All UI state lives in `MainViewModel` as Compose `mutableStateOf` values. There's no navigation library: `Screen` plus a few flags (`allApps`, `panel`, `settingsOpen`) decide what's shown.
-- **Settings** are one `Settings` data class, stored as JSON in SharedPreferences (`settings.xml`, key `v1`). To add one, add the field with its default to `Settings`, then add it to **both** `SettingsStore.load` (read it with that default, so old installs keep working) and `SettingsStore.save`. Missing either one silently loses the value.
-- Settings for one screen belong in that screen's section of `SettingsScreen.kt`.
+- **Settings** are one `Settings` data class, stored as JSON in SharedPreferences (`settings.xml`, key `v1`). A new field goes in `Settings`, `SettingsStore.load` and `SettingsStore.save`, or the value is silently lost: follow [add-setting](../../../add-setting/SKILL.md).
 
 Stored files in `/data/data/dev.ryly.deck/shared_prefs/`:
 

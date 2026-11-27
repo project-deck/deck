@@ -7,5 +7,5 @@
 - **No flavor text or subtitles,** such as "Home: where your apps live".
 - **Status goes in icons and focus labels,** not extra text. The Wi-Fi icon shows the signal, and its focus label shows the network name.
 - **Empty screens get one short line** saying what the place is and how to start ("This page is empty" over "Long press to add widgets"), not a button or a tutorial.
-- **Unslop:** Use the Unslop skill when writing user facing prose or sentences.
 - **Use the terms in `AGENTS.md`.**
+- **Longer prose** (a description, an error, a setup step) gets checked against the [unslop](../../../unslop/SKILL.md) patterns.

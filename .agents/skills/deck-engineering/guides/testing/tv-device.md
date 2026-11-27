@@ -39,8 +39,8 @@ Google TV only lets its own launcher (`com.google.android.apps.tv.launcherx`) be
   adb -s <serial> shell settings put secure accessibility_enabled 1
   ```
   Keep any other services already in that list (it's colon separated).
-- `adb shell input keyevent KEYCODE_HOME` isn't seen by the service: Google's home screen opens for a moment first, then the service covers it. The real remote's Home button is caught, with no flash, and after a restart DeckTV shows with no flash either (the user checked, 2026-11-26). So judge Home by eye on the remote, not with adb.
-- What adb can and can't do about Home (tried 2026-11-26, on Android 14 without root):
+- `adb shell input keyevent KEYCODE_HOME` isn't seen by the service: Google's home screen opens for a moment first, then the service covers it. The real remote's Home button is caught with no flash, so judge Home by eye on the remote, not with adb.
+- What adb can and can't do about Home (Android 14, no root):
   - It can't turn off one part of a system app (`pm disable pkg/.Activity` fails: "Shell cannot change component state"). Only whole apps (`pm disable-user --user 0 <pkg>`).
   - The setup app also runs system updates (`SystemUpdateService`) and holds network-settings permission. Never turn it off.
   - Turning off Google's launcher (whole app) didn't touch Wi-Fi. Home then goes to the setup app's recovery screen, which tries to turn the launcher back on, can't, and closes without drawing anything. Google's launcher also runs the Dashboard, Google TV notifications, profiles, Gemini, Digital Wellbeing and "power on to last input", and all of those go with it.
@@ -55,14 +55,7 @@ Google TV only lets its own launcher (`com.google.android.apps.tv.launcherx`) be
 
 ## Google TV's panels
 
-DeckTV's Quick bar opens Google TV's own panels by intent action (`TvDevice.kt`), each listed in the manifest's `<queries>`. On the Onn 4K Plus:
-
-| Button | Action | Opens |
-|---|---|---|
-| Bluetooth | `com.android.tv.settings.CONNECTED_DEVICES` | Connected devices (pair remotes, gamepads, earbuds) |
-| Sound | `com.android.systemui.TV_MEDIA_OUTPUT_DIALOG` | Audio output |
-| Google Home | `com.google.android.libraries.tv.smarthome.intent.action.OPEN_SMART_HOME` | The Google Home panel |
-| Screen saver | `com.google.android.pano.action.SLEEP` | Starts Google TV's screen saver (TV Settings' "go to sleep" voice action) |
+DeckTV's Quick bar opens Google TV's own panels by intent action (`TvDevice.kt`), each listed in the manifest's `<queries>`.
 
 - `Settings.ACTION_BLUETOOTH_SETTINGS` resolves to nothing on Google TV, and `com.android.systemui/.Somnambulator` doesn't exist.
 - To look for others: `adb -s <serial> shell dumpsys package r activity`, then try one with `am start -W -a <action>` (Back closes it).

@@ -1,13 +1,5 @@
 # Sliders
 
-
-## Handles
-
-Big intractable and enabled sliders should show a handle. That's how the user can differentiate them from progress bars.
-
-
-## Direction
-
-When possible try to put sliders on the right side of the screen and/or vertical since that is the easiest way to use touch on them.
-
-Avoid making sliders in the same direction as scroll. For example on vertically scrolling settings list don't use vertical sliders.
+- **Show a handle** on every slider that can be dragged, so it can't be mistaken for a progress bar.
+- **Easy to reach by touch:** put sliders on the right side of the screen, or make them vertical, where that fits.
+- **Not along the scroll direction.** A vertically scrolling list (Settings) doesn't use vertical sliders.
