@@ -201,6 +201,7 @@ val GLYPHS: Map<String, DrawableResource> = linkedMapOf(
     "keyboard_command_key" to Res.drawable.ic_g_keyboard_command_key,
     "backspace" to Res.drawable.ic_g_backspace,
     "gesture" to Res.drawable.ic_g_gesture,
+    "bubble_chart" to Res.drawable.ic_g_bubble_chart,
     "android" to Res.drawable.ic_android,
     "title" to Res.drawable.ic_g_title,
     "text_fields" to Res.drawable.ic_g_text_fields,

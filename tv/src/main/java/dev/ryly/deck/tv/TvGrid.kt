@@ -165,6 +165,8 @@ fun TvGrid(
     val currentNav by rememberUpdatedState(nav)
     val first = keys.firstOrNull()
     var lastFocused by remember { mutableStateOf<String?>(null) }
+    // The cell with focus now; null while focus is outside the grid.
+    val focusedKey = remember { arrayOfNulls<String>(1) }
     val entryKey = lastFocused?.takeIf { it in keys && nav.rowOf[keys.indexOf(it)] >= 0 } ?: first
     // The column Up and Down keep to, past the full-width All apps row.
     val column = remember { intArrayOf(0) }
@@ -198,6 +200,18 @@ fun TvGrid(
     }
 
     fun focusKey(key: String) = currentKeys.indexOf(key).takeIf { it >= 0 }?.let(::focusAt) ?: false
+
+    // Reordered under focus (Recently opened, as DeckTV comes back): focus stays on its cell, so
+    // Up and Down follow it to its new column, and the grid follows it to its new row.
+    LaunchedEffect(nav) {
+        val k = lastFocused ?: return@LaunchedEffect
+        val i = keys.indexOf(k).takeIf { it >= 0 && nav.rowOf[it] >= 0 } ?: return@LaunchedEffect
+        if (cells[i] !is MoreCell) column[0] = nav.colOf[i]
+        if (focusedKey[0] != k) return@LaunchedEffect
+        withFrameNanos { }
+        if (grid.layoutInfo.visibleItemsInfo.any { it.index == i }) glideTo(i)
+        else grid.animateScrollToItem(nav.rows.getOrNull(nav.rowOf[i] - 1)?.first() ?: i)
+    }
 
     // The first tile, once there is one; after that focus stays where the user left it.
     LaunchedEffect(first != null) {
@@ -286,7 +300,11 @@ fun TvGrid(
                         .focusRequester(req(key))
                         .then(if (entry != null && key == entryKey) Modifier.focusRequester(entry) else Modifier)
                         .onFocusChanged {
-                            if (!it.hasFocus) return@onFocusChanged
+                            if (!it.hasFocus) {
+                                if (focusedKey[0] == key) focusedKey[0] = null
+                                return@onFocusChanged
+                            }
+                            focusedKey[0] = key
                             val waiting = pending[0]
                             if (waiting != null) {
                                 pending[0] = null

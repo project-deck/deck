@@ -23,5 +23,5 @@ chat mail call person group mood public language map location-on explore
 thermostat ac-unit local-fire-department water-drop eco pets coffee restaurant
 directions-car flight rocket-launch bug-report science build construction
 palette brush auto-awesome celebration trophy diamond casino extension
-record-voice-over stream sensors radio-button-checked stop-circle layers layers-clear slideshow landscape graphic-eq keyboard-command-key backspace gesture android
+record-voice-over stream sensors radio-button-checked stop-circle layers layers-clear slideshow landscape graphic-eq keyboard-command-key backspace gesture bubble-chart android
 title text-fields emoji-symbols label page-info format-color-reset do-not-touch

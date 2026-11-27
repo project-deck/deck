@@ -17,6 +17,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -31,11 +33,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -67,6 +71,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
 import dev.ryly.deck.res.Res
+import dev.ryly.deck.res.ic_g_auto_awesome
+import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
@@ -81,12 +87,13 @@ import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.SliderRow
 import dev.ryly.deck.ui.common.SwitchRow
 import dev.ryly.deck.ui.common.focusRing
+import dev.ryly.deck.ui.common.rememberShowAhead
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.DrawableResource
 import java.util.Locale
 import kotlin.random.Random
 
-// The screen savers: DeckTV's Clock (Ribbons is in Ribbons.kt, Fireplace is in Fireplace.kt), and the Screen savers screen that picks them and sets their
+// The screen savers: DeckTV's Clock (Ribbons is in Ribbons.kt, Fireplace is in Fireplace.kt, Starfield is in Starfield.kt, Bubbles is in Bubbles.kt), and the Screen savers screen that picks them and sets their
 // options over a full-screen preview.
 
 private val Saver.icon: DrawableResource
@@ -94,6 +101,8 @@ private val Saver.icon: DrawableResource
         Saver.CLOCK -> Res.drawable.ic_schedule
         Saver.RIBBONS -> Res.drawable.ic_g_gesture
         Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
+        Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
+        Saver.BUBBLES -> Res.drawable.ic_g_bubble_chart
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -138,8 +147,8 @@ private fun ClockFace(o: ClockOptions, color: Color, modifier: Modifier = Modifi
 }
 
 /**
- * DeckTV's own screen saver, [saver]: Clock, Ribbons or Fireplace. Any button wakes it (MainActivity), and
- * that press does nothing else.
+ * DeckTV's own screen saver, [saver]: Clock, Ribbons, Fireplace, Starfield or Bubbles. Any button wakes it
+ * (MainActivity), and that press does nothing else. Bubbles is see-through: DeckTV shows under it.
  */
 @Composable
 fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
@@ -147,6 +156,8 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
         when (saver) {
             Saver.RIBBONS -> Ribbons(s.ribbons)
             Saver.FIREPLACE -> Fireplace(s.fireplace)
+            Saver.STARFIELD -> Starfield(s.starfield)
+            Saver.BUBBLES -> Bubbles(s.bubbles)
             else -> ClockSaver(s.clock)
         }
     }
@@ -156,7 +167,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
 @Composable
 private fun ClockSaver(o: ClockOptions) {
     // A new random color each time it starts: this is forgotten while it's hidden.
-    val hue = remember { if (o.randomColor) Random.nextFloat() * 360f else o.hue }
+    val hue = remember { if (o.customColor) o.hue else Random.nextFloat() * 360f }
     var spot by remember { mutableStateOf(randomSpot()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -182,18 +193,18 @@ private fun randomSpot() = BiasAlignment(Random.nextFloat() * 2f - 1f, Random.ne
 
 /**
  * The Clock in the Screen savers screen: in the middle, or at the top while its options are open
- * under it. With Random color, it shows a new color every few seconds.
+ * under it. Without Custom color, it shows a new color every few seconds.
  */
 @Composable
 private fun ClockPreview(o: ClockOptions, top: Boolean) {
     var randomHue by remember { mutableFloatStateOf(Random.nextFloat() * 360f) }
-    LaunchedEffect(o.randomColor) {
-        while (o.randomColor) {
+    LaunchedEffect(o.customColor) {
+        while (!o.customColor) {
             delay(3000)
             randomHue = Random.nextFloat() * 360f
         }
     }
-    val tint by animateColorAsState(clockTint(if (o.randomColor) randomHue else o.hue), tween(800), label = "tint")
+    val tint by animateColorAsState(clockTint(if (o.customColor) o.hue else randomHue), tween(800), label = "tint")
     val y by animateFloatAsState(if (top) -1f else 0f, slow(), label = "y")
     Box(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = SIDE, vertical = TOP)) {
         ClockFace(o, tint.copy(alpha = o.brightness), Modifier.align(BiasAlignment(0f, y)))
@@ -216,20 +227,24 @@ private fun SystemPreview() {
 
 @Composable
 private fun ClockOptionsList(o: ClockOptions, change: (ClockOptions) -> Unit) {
-    // Random color comes first: it turns the Color slider off.
-    Translucent { SwitchRow("Random color", o.randomColor) { change(o.copy(randomColor = it)) } }
-    Translucent {
-        HueRow(
-            o.hue.coerceIn(WHITE_START, HUE_MAX),
-            title = "Color",
-            range = WHITE_START..HUE_MAX,
-            track = CLOCK_TRACK,
-            enabled = !o.randomColor,
-        ) { change(o.copy(hue = it)) }
-    }
+    ColorRows(o.customColor, o.hue, { change(o.copy(customColor = it)) }) { change(o.copy(hue = it)) }
     Translucent { SliderRow("Brightness", o.brightness, 0.1f..1f) { change(o.copy(brightness = it)) } }
     Translucent { ChoiceRow("Size", ClockSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
     Translucent { SwitchRow("Date", o.date) { change(o.copy(date = it)) } }
+}
+
+/**
+ * Custom color, and under it the Color slider while it's on: white (or clear) and then every hue.
+ * Off, the screen saver picks its colors at random.
+ */
+@Composable
+private fun ColorRows(custom: Boolean, hue: Float, setCustom: (Boolean) -> Unit, setHue: (Float) -> Unit) {
+    Translucent { SwitchRow("Custom color", custom, onChange = setCustom) }
+    if (custom) {
+        Translucent {
+            HueRow(hue.coerceIn(WHITE_START, HUE_MAX), title = "Color", range = WHITE_START..HUE_MAX, track = CLOCK_TRACK, onChange = setHue)
+        }
+    }
 }
 
 @Composable
@@ -247,6 +262,26 @@ private fun FireplaceOptionsList(o: FireplaceOptions, change: (FireplaceOptions)
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun StarfieldOptionsList(o: StarfieldOptions, change: (StarfieldOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", StarfieldStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Stars", StarfieldDensity.entries.map { it to it.label }, o.density) { change(o.copy(density = it)) } }
+    Translucent { ChoiceRow("Speed", StarfieldSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
+@Composable
+private fun BubbleOptionsList(o: BubbleOptions, change: (BubbleOptions) -> Unit) {
+    ColorRows(o.customColor, o.hue, { change(o.copy(customColor = it)) }) { change(o.copy(hue = it)) }
+    Translucent { ChoiceRow("Bubbles", BubbleOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
+    Translucent { ChoiceRow("Size", BubbleSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+    Translucent { SwitchRow("Dim screen", o.dim) { change(o.copy(dim = it)) } }
+}
+
+/** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
+private const val PREVIEW_FILL = 6f
+
 // --- Screen savers screen ------------------------------------------------------------------
 
 /**
@@ -263,6 +298,7 @@ fun SaversScreen(state: TvState) {
     var showOptions by remember { mutableStateOf(false) }
     val cards = remember { Saver.entries.associateWith { FocusRequester() } }
     val options = remember { FocusRequester() }
+    val rowScroll = rememberScrollState()
     val focusManager = LocalFocusManager.current
 
     // First, so the rows' own Back (leaving a slider) comes before it.
@@ -279,6 +315,8 @@ fun SaversScreen(state: TvState) {
                 Saver.CLOCK -> ClockPreview(s.clock, top = showOptions)
                 Saver.RIBBONS -> Ribbons(s.ribbons)
                 Saver.FIREPLACE -> Fireplace(s.fireplace)
+                Saver.STARFIELD -> Starfield(s.starfield)
+                Saver.BUBBLES -> Bubbles(s.bubbles, fillSeconds = PREVIEW_FILL)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -288,15 +326,17 @@ fun SaversScreen(state: TvState) {
             enter = slideInVertically(slow()) { -it } + fadeIn(slow()),
             exit = slideOutVertically(slow()) { -it } + fadeOut(slow()),
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = TOP, start = SIDE, end = SIDE, bottom = 24.dp)
-                    // Not while it slides away, or Up from the options could land on it.
-                    .focusProperties { onEnter = { if (showOptions) cancelFocusChange() } }
-                    .focusGroup(),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(SIDE + 24.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rowScroll)
+                        .padding(top = TOP, start = SIDE, end = SIDE, bottom = 24.dp)
+                        // Not while it slides away, or Up from the options could land on it.
+                        .focusProperties { onEnter = { if (showOptions) cancelFocusChange() } }
+                        .focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                     Saver.entries.forEach { saver ->
                         SaverCard(
                             saver,
@@ -341,6 +381,8 @@ fun SaversScreen(state: TvState) {
                     Saver.CLOCK -> ClockOptionsList(s.clock, s::updateClock)
                     Saver.RIBBONS -> RibbonOptionsList(s.ribbons, s::updateRibbons)
                     Saver.FIREPLACE -> FireplaceOptionsList(s.fireplace, s::updateFireplace)
+                    Saver.STARFIELD -> StarfieldOptionsList(s.starfield, s::updateStarfield)
+                    Saver.BUBBLES -> BubbleOptionsList(s.bubbles, s::updateBubbles)
                     Saver.SYSTEM -> {}
                 }
             }

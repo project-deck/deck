@@ -26,11 +26,13 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons or Fireplace, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
+    STARFIELD("Starfield"),
+    BUBBLES("Bubbles"),
     SYSTEM("Google TV"),
 }
 
@@ -42,12 +44,12 @@ enum class ClockSize(val label: String, val big: TextUnit, val small: TextUnit) 
 }
 
 /**
- * The Clock screen saver's options. [hue] below 0 is white; [randomColor] picks a new hue each
- * time it starts instead. [brightness] is how much of the color shows on the black.
+ * The Clock screen saver's options. With [customColor] it's [hue] (below 0 is white); without, it
+ * picks a new hue each time it starts. [brightness] is how much of the color shows on the black.
  */
 data class ClockOptions(
     val hue: Float = -20f,
-    val randomColor: Boolean = false,
+    val customColor: Boolean = true,
     val brightness: Float = 0.25f,
     val size: ClockSize = ClockSize.MEDIUM,
     val date: Boolean = false,
@@ -81,6 +83,53 @@ data class FireplaceOptions(
     val brightness: Float = 0.85f,
 )
 
+/** How the Starfield screen saver draws stars: classic small white dots, or light-speed streaks. */
+enum class StarfieldStyle(val label: String) { CLASSIC("Classic"), WARP("Warp") }
+
+/** How many stars appear at once in the Starfield screen saver. */
+enum class StarfieldDensity(val label: String, val count: Int) {
+    SPARSE("Sparse", 100),
+    MEDIUM("Medium", 220),
+    DENSE("Dense", 500),
+}
+
+/** How fast stars fly past in the Starfield screen saver. */
+enum class StarfieldSpeed(val label: String) { SLOW("Slow"), MEDIUM("Medium"), FAST("Fast") }
+
+/** The Starfield screen saver's options: style, density, speed, and overall brightness over pure black. */
+data class StarfieldOptions(
+    val style: StarfieldStyle = StarfieldStyle.CLASSIC,
+    val density: StarfieldDensity = StarfieldDensity.MEDIUM,
+    val speed: StarfieldSpeed = StarfieldSpeed.MEDIUM,
+    val brightness: Float = 0.9f,
+)
+
+/** How big the Bubbles screen saver's bubbles are, as a fraction of the screen's height. */
+enum class BubbleSize(val label: String, val radius: Float) {
+    SMALL("Small", 0.07f),
+    MEDIUM("Medium", 0.1f),
+    LARGE("Large", 0.14f),
+}
+
+/**
+ * The Bubbles screen saver's options. With [customColor] every bubble is [hue] (below 0 is clear);
+ * without, each has its own color, changing now and then.
+ */
+data class BubbleOptions(
+    val customColor: Boolean = false,
+    val hue: Float = 200f,
+    val count: Int = 10,
+    val size: BubbleSize = BubbleSize.MEDIUM,
+    val brightness: Float = 0.8f,
+    /** Darkens what's under the bubbles. */
+    val dim: Boolean = false,
+) {
+    companion object {
+        /** The choices for [count]. */
+        val COUNTS = listOf(5, 10, 15, 20)
+    }
+}
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -101,7 +150,8 @@ class TvSettings(context: Context) {
     var clock by mutableStateOf(
         ClockOptions(
             hue = prefs.getFloat(CLOCK_HUE, ClockOptions().hue),
-            randomColor = prefs.getBoolean(CLOCK_RANDOM, false),
+            // It was Random color, the other way round, before.
+            customColor = if (prefs.contains(CLOCK_CUSTOM)) prefs.getBoolean(CLOCK_CUSTOM, true) else !prefs.getBoolean(CLOCK_RANDOM, false),
             brightness = prefs.getFloat(CLOCK_BRIGHTNESS, 0.25f),
             size = prefs.getString(CLOCK_SIZE, null)?.let { n -> ClockSize.entries.firstOrNull { it.name == n } } ?: ClockSize.MEDIUM,
             date = prefs.getBoolean(CLOCK_DATE, false),
@@ -124,6 +174,28 @@ class TvSettings(context: Context) {
             color = prefs.getString(FIREPLACE_COLOR, null)?.let { n -> FireplaceColor.entries.firstOrNull { it.name == n } } ?: FireplaceColor.WARM,
             size = prefs.getString(FIREPLACE_SIZE, null)?.let { n -> FireplaceSize.entries.firstOrNull { it.name == n } } ?: FireplaceSize.MEDIUM,
             brightness = prefs.getFloat(FIREPLACE_BRIGHTNESS, FireplaceOptions().brightness),
+        ),
+    )
+        private set
+
+    var starfield by mutableStateOf(
+        StarfieldOptions(
+            style = prefs.getString(STARFIELD_STYLE, null)?.let { n -> StarfieldStyle.entries.firstOrNull { it.name == n } } ?: StarfieldStyle.CLASSIC,
+            density = prefs.getString(STARFIELD_DENSITY, null)?.let { n -> StarfieldDensity.entries.firstOrNull { it.name == n } } ?: StarfieldDensity.MEDIUM,
+            speed = prefs.getString(STARFIELD_SPEED, null)?.let { n -> StarfieldSpeed.entries.firstOrNull { it.name == n } } ?: StarfieldSpeed.MEDIUM,
+            brightness = prefs.getFloat(STARFIELD_BRIGHTNESS, StarfieldOptions().brightness),
+        ),
+    )
+        private set
+
+    var bubbles by mutableStateOf(
+        BubbleOptions(
+            customColor = prefs.getBoolean(BUBBLES_CUSTOM, BubbleOptions().customColor),
+            hue = prefs.getFloat(BUBBLES_HUE, BubbleOptions().hue),
+            count = prefs.getInt(BUBBLES_COUNT, BubbleOptions().count).takeIf { it in BubbleOptions.COUNTS } ?: BubbleOptions().count,
+            size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
+            brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
+            dim = prefs.getBoolean(BUBBLES_DIM, false),
         ),
     )
         private set
@@ -172,7 +244,7 @@ class TvSettings(context: Context) {
     fun updateClock(o: ClockOptions) {
         clock = o
         prefs.edit()
-            .putFloat(CLOCK_HUE, o.hue).putBoolean(CLOCK_RANDOM, o.randomColor).putFloat(CLOCK_BRIGHTNESS, o.brightness)
+            .putFloat(CLOCK_HUE, o.hue).putBoolean(CLOCK_CUSTOM, o.customColor).putFloat(CLOCK_BRIGHTNESS, o.brightness)
             .putString(CLOCK_SIZE, o.size.name).putBoolean(CLOCK_DATE, o.date)
             .apply()
     }
@@ -187,6 +259,23 @@ class TvSettings(context: Context) {
         prefs.edit()
             .putString(FIREPLACE_STYLE, o.style.name).putString(FIREPLACE_COLOR, o.color.name)
             .putString(FIREPLACE_SIZE, o.size.name).putFloat(FIREPLACE_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
+    fun updateStarfield(o: StarfieldOptions) {
+        starfield = o
+        prefs.edit()
+            .putString(STARFIELD_STYLE, o.style.name).putString(STARFIELD_DENSITY, o.density.name)
+            .putString(STARFIELD_SPEED, o.speed.name).putFloat(STARFIELD_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
+    fun updateBubbles(o: BubbleOptions) {
+        bubbles = o
+        prefs.edit()
+            .putBoolean(BUBBLES_CUSTOM, o.customColor).putFloat(BUBBLES_HUE, o.hue).putInt(BUBBLES_COUNT, o.count)
+            .putString(BUBBLES_SIZE, o.size.name).putFloat(BUBBLES_BRIGHTNESS, o.brightness)
+            .putBoolean(BUBBLES_DIM, o.dim)
             .apply()
     }
 
@@ -213,7 +302,9 @@ class TvSettings(context: Context) {
         private const val SAVER = "saver"
         private const val SAVERS = "savers"
         private const val CLOCK_HUE = "clock_hue"
+        /** Before Custom color: Random color, the other way round. Read once, into [CLOCK_CUSTOM]. */
         private const val CLOCK_RANDOM = "clock_random_color"
+        private const val CLOCK_CUSTOM = "clock_custom_color"
         private const val CLOCK_BRIGHTNESS = "clock_brightness"
         private const val CLOCK_SIZE = "clock_size"
         private const val CLOCK_DATE = "clock_date"
@@ -224,6 +315,16 @@ class TvSettings(context: Context) {
         private const val FIREPLACE_COLOR = "fireplace_color"
         private const val FIREPLACE_SIZE = "fireplace_size"
         private const val FIREPLACE_BRIGHTNESS = "fireplace_brightness"
+        private const val STARFIELD_STYLE = "starfield_style"
+        private const val STARFIELD_DENSITY = "starfield_density"
+        private const val STARFIELD_SPEED = "starfield_speed"
+        private const val STARFIELD_BRIGHTNESS = "starfield_brightness"
+        private const val BUBBLES_CUSTOM = "bubbles_custom_color"
+        private const val BUBBLES_HUE = "bubbles_hue"
+        private const val BUBBLES_COUNT = "bubbles_count"
+        private const val BUBBLES_SIZE = "bubbles_size"
+        private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
+        private const val BUBBLES_DIM = "bubbles_dim"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
