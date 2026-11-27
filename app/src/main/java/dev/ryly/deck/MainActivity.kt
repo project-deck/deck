@@ -449,7 +449,7 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_R1 -> { if (down) shoulder(+1); return true }
             // Start (+) is the wizard's Next. The deck is touch-only; Start does nothing there.
             KeyEvent.KEYCODE_BUTTON_START -> {
-                if (down && vm.onboarding && vm.panel == null && dev.ryly.deck.ui.openChoice == null) { vm.onGamepadKey(); vm.onboardingNextTick++ }
+                if (down && vm.onboarding && vm.panel == null && dev.ryly.deck.ui.common.openChoice == null) { vm.onGamepadKey(); vm.onboardingNextTick++ }
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_SELECT -> {

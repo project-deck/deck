@@ -1,4 +1,4 @@
-package dev.ryly.deck.ui
+package dev.ryly.deck.ui.common
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.res.*
-import dev.ryly.deck.ui.common.*
 import org.jetbrains.compose.resources.DrawableResource
 
 /** One option in a [ChoicePopup]. [color] (fill to check color) makes it a swatch. */
@@ -65,7 +64,7 @@ var openChoice by mutableStateOf<ChoicePopup?>(null)
 
 /** Opens a [ChoicePopup] from a row, and puts focus back on [row] when it closes. */
 class ChoiceOpener(val row: FocusRequester) {
-    internal var opened by mutableStateOf<ChoicePopup?>(null)
+    var opened by mutableStateOf<ChoicePopup?>(null)
     fun open(p: ChoicePopup) { opened = p; openChoice = p }
 }
 

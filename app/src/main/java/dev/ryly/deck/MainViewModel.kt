@@ -464,7 +464,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     val unloadable: Boolean
         get() = !allApps && !galleryOpen && !switcherOpen && !notificationsOpen && !settingsOpen && panel == null &&
-            !hiddenAppsOpen && !editing && pending == null && carry == null && dev.ryly.deck.ui.openChoice == null
+            !hiddenAppsOpen && !editing && pending == null && carry == null && dev.ryly.deck.ui.common.openChoice == null
 
     /**
      * Frees what loads again when shown: decoded app icons, Gallery thumbnails, App switcher

@@ -33,5 +33,5 @@ One Gradle build, Kotlin and Compose:
 | Widget drawing | `shared/ui/.../ui/common/Widgets.kt` |
 | Deck and desktop link | `app/.../link/DeckLink.kt`, `desktop/.../link/Hub.kt` |
 | Desktop editor | `desktop/.../ui/Editor.kt` |
-| DeckTV | `tv/.../TvState.kt` (what's on screen, Home's order and editing), `Screens.kt` (Home, Add apps, the options popup, Blank), `TvGrid.kt` (the tile grid, d-pad moves and scrolling), `Apps.kt` (installed apps and Home's saved order), `HomeService.kt` (the Home button), `MainActivity.kt` (keys and the idle blank) |
+| DeckTV | `tv/.../TvState.kt` (what's on screen, Home's order and editing), `Screens.kt` (Home and the options popup), `ScreenSavers.kt` (the Clock and the Screen savers screen), `Ribbons.kt` (the Ribbons screen saver), `Usage.kt` (last opened and time used, for Home's order), `TvGrid.kt` (the tile grid, d-pad moves and scrolling), `Apps.kt` (installed apps and Home's saved order), `HomeService.kt` (the Home button), `MainActivity.kt` (keys and the idle blank) |
 | Deck Keyboard | `keyboard/.../KeyboardService.kt` (input and the app's text), `KeyboardState.kt` (editing and focus), `Layout.kt` (the key grid), `Settings.kt` (settings and button bindings), `SettingsActivity.kt` (settings screen) |

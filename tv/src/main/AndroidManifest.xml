@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- Usage access, allowed in Setup: Home's Recently opened and Most used orders. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- The apps DeckTV lists: TV apps, and phone apps installed on the TV. And Google's home
          screen, which HomeService opens DeckTV over. -->
@@ -19,6 +24,14 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Google TV's panels, opened from the Quick bar (TvDevice.kt). -->
+        <intent><action android:name="com.android.tv.settings.CONNECTED_DEVICES" /></intent>
+        <intent><action android:name="android.settings.BLUETOOTH_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.SETTINGS" /></intent>
+        <intent><action android:name="com.android.systemui.TV_MEDIA_OUTPUT_DIALOG" /></intent>
+        <intent><action android:name="android.settings.SOUND_SETTINGS" /></intent>
+        <intent><action android:name="com.google.android.libraries.tv.smarthome.intent.action.OPEN_SMART_HOME" /></intent>
+        <intent><action android:name="com.google.android.pano.action.SLEEP" /></intent>
     </queries>
 
     <application

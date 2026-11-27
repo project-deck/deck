@@ -81,8 +81,6 @@ import androidx.compose.ui.zIndex
 import com.materialkolor.hct.Hct
 import com.materialkolor.palettes.TonalPalette
 import dev.ryly.deck.res.Res
-import dev.ryly.deck.res.ic_add
-import dev.ryly.deck.res.ic_check
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.focusRing
 import kotlinx.coroutines.delay
@@ -106,11 +104,6 @@ sealed interface Cell { val key: String }
 
 class AppCell(val app: TvApp) : Cell {
     override val key get() = app.pkg
-}
-
-/** Home's + tile, for Add apps. */
-data object AddCell : Cell {
-    override val key = ADD_KEY
 }
 
 /** Home's All apps button, a full row. Once [open], it's the Hidden apps divider, and can't be focused. */
@@ -141,7 +134,7 @@ private class Rows(cells: List<Cell>) {
 }
 
 /**
- * The 4-column grid of 16:9 app tiles, for Home and Add apps. Up and Down stay in their column;
+ * Home's 4-column grid of 16:9 app tiles. Up and Down stay in their column;
  * Up from the first row calls [onTopEdge]. While a tile is [lifted], the d-pad carries it
  * ([onMoveLifted]) instead of moving focus. [entry] focuses the cell that last had focus (or the
  * first one), for coming back from outside the grid.
@@ -158,8 +151,6 @@ fun TvGrid(
     modifier: Modifier = Modifier,
     focusTarget: FocusTarget? = null,
     lifted: String? = null,
-    dim: (TvApp) -> Boolean = { false },
-    checked: (TvApp) -> Boolean = { false },
     onMoveLifted: (Int) -> Unit = {},
     onTopEdge: () -> Unit = {},
     onFocused: (String) -> Unit = {},
@@ -313,18 +304,14 @@ fun TvGrid(
                     val item = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = placement)
                     when (cell) {
                         is MoreCell -> MoreRow(cell.open, { onClick(cell) }, item, focus)
-                        else -> {
-                            val app = (cell as? AppCell)?.app
-                            Tile(
-                                app = app,
-                                lifted = lifted != null && key == lifted,
-                                faded = (app != null && dim(app)) || (lifted != null && key != lifted),
-                                checked = app != null && checked(app),
-                                onClick = { onClick(cell) },
-                                onLongClick = app?.let { { onLongClick(it) } },
-                                modifier = item.then(focus),
-                            )
-                        }
+                        is AppCell -> Tile(
+                            app = cell.app,
+                            lifted = lifted != null && key == lifted,
+                            faded = lifted != null && key != lifted,
+                            onClick = { onClick(cell) },
+                            onLongClick = { onLongClick(cell.app) },
+                            modifier = item.then(focus),
+                        )
                     }
                 }
             }
@@ -417,12 +404,11 @@ private val GLIDE_ON = spring<Float>(dampingRatio = 1f, stiffness = 100f)
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Tile(
-    app: TvApp?,
+    app: TvApp,
     lifted: Boolean,
     faded: Boolean,
-    checked: Boolean,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)?,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -447,30 +433,13 @@ private fun Tile(
             .focusRing(focused, TILE_SHAPE, gap = 4.dp, width = 3.5.dp)
             .clip(TILE_SHAPE)
             .onKeyEvent {
-                if (onLongClick != null && it.key == Key.Menu && it.type == KeyEventType.KeyUp) { onLongClick(); true } else false
+                if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) { onLongClick(); true } else false
             }
             .combinedClickable(interaction, null, onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
-            if (app == null) AddArt() else TileArt(app, Modifier.fillMaxSize())
+            TileArt(app, Modifier.fillMaxSize())
         }
-        if (checked) Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(8.dp)
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary),
-            contentAlignment = Alignment.Center,
-        ) { Ico(Res.drawable.ic_check, tint = MaterialTheme.colorScheme.onPrimary, size = 18.dp) }
-    }
-}
-
-@Composable
-private fun AddArt() {
-    val c = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize().background(c.surfaceContainer), contentAlignment = Alignment.Center) {
-        Ico(Res.drawable.ic_add, tint = c.onSurfaceVariant, size = 32.dp)
     }
 }
 

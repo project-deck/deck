@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -49,7 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -63,32 +66,39 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.ryly.deck.data.Look
-import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_add
+import dev.ryly.deck.res.ic_bluetooth
+import dev.ryly.deck.res.ic_bluetooth_connected
+import dev.ryly.deck.res.ic_bluetooth_disabled
+import dev.ryly.deck.res.ic_g_headphones
+import dev.ryly.deck.res.ic_g_home_iot_device
+import dev.ryly.deck.res.ic_g_landscape
+import dev.ryly.deck.res.ic_g_volume_down
+import dev.ryly.deck.res.ic_sports_esports
+import dev.ryly.deck.res.ic_volume_off
+import dev.ryly.deck.res.ic_volume_up
 import dev.ryly.deck.res.ic_g_edit
 import dev.ryly.deck.res.ic_info
 import dev.ryly.deck.res.ic_remove
 import dev.ryly.deck.res.ic_settings
 import dev.ryly.deck.res.ic_wifi
 import dev.ryly.deck.ui.common.AppTheme
+import dev.ryly.deck.ui.common.ChoicePopupHost
+import dev.ryly.deck.ui.common.openChoice
 import dev.ryly.deck.ui.common.FocusLayer
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.MenuItem
 import dev.ryly.deck.ui.common.Overlay
 import dev.ryly.deck.ui.common.autoFocus
 import dev.ryly.deck.ui.common.focusRing
-import dev.ryly.deck.ui.common.hueSeed
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.DrawableResource
 import kotlin.random.Random
 
 /** Layout size: every TV is drawn as a 960 × 540 dp screen, whatever it reports. */
 private const val SCREEN_W = 960f
 private const val SCREEN_H = 540f
-
-/** Deck's look, until DeckTV has a theme setting. */
-private val LOOK = Look(seed = hueSeed(25f), theme = ThemeMode.DARK)
 
 /** Keeps the last non-null value, so a popup's content survives its exit animation. */
 private class Last<T> { var value: T? = null }
@@ -100,21 +110,31 @@ fun TvRoot(state: TvState) {
         Density(minOf(window.width / SCREEN_W, window.height / SCREEN_H), fontScale = 1f)
     } else LocalDensity.current
     CompositionLocalProvider(LocalDensity provides density) {
-        AppTheme(dark = true, look = LOOK, roundedText = false) {
+        AppTheme(dark = true, look = state.settings.look, roundedText = true) {
             val motion = MaterialTheme.motionScheme
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                FocusLayer(blocked = state.layer != Layer.HOME || state.options != null, Modifier.fillMaxSize()) {
+                val popup = state.options != null || openChoice != null || state.homeButtonHelp
+                FocusLayer(blocked = state.layer != Layer.HOME || popup, Modifier.fillMaxSize()) {
                     Home(state)
                 }
 
                 AnimatedVisibility(
-                    state.layer != Layer.HOME,
+                    state.layer == Layer.SETTINGS,
                     enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultEffectsSpec(), initialScale = 0.96f),
                     exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f),
                 ) {
-                    FocusLayer(blocked = state.layer == Layer.HOME || state.options != null, Modifier.fillMaxSize()) {
-                        AddAppsScreen(state)
+                    FocusLayer(blocked = state.layer != Layer.SETTINGS || popup || state.saversOpen, Modifier.fillMaxSize()) {
+                        SettingsScreen(state)
                     }
+                }
+
+                // Over Settings, which stays under it.
+                AnimatedVisibility(
+                    state.saversOpen,
+                    enter = fadeIn(motion.slowEffectsSpec()) + scaleIn(motion.slowEffectsSpec(), initialScale = 0.96f),
+                    exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultEffectsSpec(), targetScale = 0.96f),
+                ) {
+                    FocusLayer(blocked = !state.saversOpen || popup, Modifier.fillMaxSize()) { SaversScreen(state) }
                 }
 
                 val lastOptions = remember { Last<Options>() }
@@ -123,7 +143,11 @@ fun TvRoot(state: TvState) {
                     lastOptions.value?.let { OptionsPanel(state, it) }
                 }
 
-                Blank(state.blank)
+                Overlay(state.homeButtonHelp, onDismiss = { state.homeButtonHelp = false }) { HomeButtonHelp(state) }
+
+                ChoicePopupHost()
+
+                Blank(state.blank, state.blankSaver, state.settings)
             }
         }
     }
@@ -136,6 +160,18 @@ private fun Home(state: TvState) {
     val grid = rememberLazyGridState()
     val bar = remember { FocusRequester() }
     val gridEntry = remember { FocusRequester() }
+    // A new order, or an automatic one reshuffling, moves the tiles under the focused one, and the
+    // lazy grid keeps its scroll, so the focused row can end up under the Quick bar. Start again
+    // from the first tile. (Manual order only changes in edit mode, which keeps its own focus.)
+    val keys = state.homeApps.map { it.pkg }
+    val lastOrder = remember { arrayOf(state.order) }
+    LaunchedEffect(keys, state.order) {
+        val newOrder = state.order != lastOrder[0]
+        lastOrder[0] = state.order
+        if (state.order == AppOrder.MANUAL && !newOrder) return@LaunchedEffect
+        grid.scrollToItem(0)
+        keys.firstOrNull()?.let(state::focus)
+    }
     Box(Modifier.fillMaxSize()) {
         if (state.apps.loaded) TvGrid(
             cells = state.homeCells,
@@ -146,9 +182,8 @@ private fun Home(state: TvState) {
             onFocused = { state.focused = it },
             onClick = { cell ->
                 when (cell) {
-                    AddCell -> state.layer = Layer.ADD_APPS
                     is MoreCell -> state.openHidden()
-                    is AppCell -> if (state.editing) state.toggleLift(cell.app) else state.apps.launch(cell.app)
+                    is AppCell -> if (state.editing) state.toggleLift(cell.app) else state.launch(cell.app)
                 }
             },
             onLongClick = { app -> if (state.lifted == null) state.options = Options(app, Layer.HOME) },
@@ -156,7 +191,8 @@ private fun Home(state: TvState) {
             onTopEdge = { if (!state.editing) runCatching { bar.requestFocus() } },
         )
         val fast = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-        TopBar(grid) {
+        // No fade behind the bar, so the tiles stay in sight as they scroll under it.
+        TopBar(fade = false) {
             AnimatedContent(
                 state.editing to (state.lifted != null),
                 // Unclipped, so the Quick bar's focus ring shows in full.
@@ -182,14 +218,14 @@ private fun Home(state: TvState) {
 }
 
 /**
- * The bar over the top of a grid screen. A fade behind it hides the rows that scroll under it,
- * and shows only once the grid has scrolled, so it never covers the first row's focus ring.
+ * The bar over the top of a screen, with the clock on a pill at its end. With [fade], a fade
+ * behind it hides what scrolls under it (for a plain title); pass it only once the screen has
+ * scrolled, so it never covers the first row's focus ring.
  */
 @Composable
-private fun TopBar(grid: LazyGridState, content: @Composable () -> Unit) {
+private fun TopBar(fade: Boolean, content: @Composable () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val scrolled by remember { derivedStateOf { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 0 } }
-    val shade by animateFloatAsState(if (scrolled) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "shade")
+    val shade by animateFloatAsState(if (fade) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "shade")
     Box(
         Modifier
             .fillMaxWidth()
@@ -203,13 +239,45 @@ private fun TopBar(grid: LazyGridState, content: @Composable () -> Unit) {
     ) {
         content()
         Spacer(Modifier.weight(1f))
-        Clock()
+        // On a pill of the screen's own background (black with pure black), to stay readable over the tiles under it.
+        Box(
+            Modifier.height(48.dp).barPill(c.background).padding(horizontal = 18.dp),
+            contentAlignment = Alignment.Center,
+        ) { Clock() }
     }
 }
 
-/** Home's Quick bar: Wi-Fi, Settings. Down goes back to the tile it was reached from. */
+/**
+ * Home's Quick bar: the buttons Settings leaves on, then Settings. Down goes back to the tile it
+ * was reached from.
+ */
 @Composable
 private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester) {
+    val s = state.settings
+    val d = state.device
+    val buttons = buildList<Pair<List<DrawableResource>, () -> Unit>> {
+        if (s.shows(QuickButton.WIFI)) add(listOf(Res.drawable.ic_wifi) to { state.apps.open(Intent(Settings.ACTION_WIFI_SETTINGS)) })
+        if (s.shows(QuickButton.BLUETOOTH)) {
+            // Connected: earbuds or other Bluetooth audio, or a gamepad, which also shows beside it.
+            val icon = when {
+                !d.bluetoothOn -> Res.drawable.ic_bluetooth_disabled
+                d.bluetoothAudio || d.gamepad -> Res.drawable.ic_bluetooth_connected
+                else -> Res.drawable.ic_bluetooth
+            }
+            add(listOfNotNull(icon, Res.drawable.ic_sports_esports.takeIf { d.gamepad }) to { d.openBluetooth() })
+        }
+        if (s.shows(QuickButton.SOUND)) {
+            val volume = when {
+                d.volume <= 0f -> Res.drawable.ic_volume_off
+                d.volume < 0.5f -> Res.drawable.ic_g_volume_down
+                else -> Res.drawable.ic_volume_up
+            }
+            add(listOfNotNull(volume, Res.drawable.ic_g_headphones.takeIf { d.bluetoothAudio }) to { d.openSoundOutput() })
+        }
+        if (s.shows(QuickButton.GOOGLE_HOME) && d.googleHome != null) add(listOf(Res.drawable.ic_g_home_iot_device) to { d.openGoogleHome() })
+        if (s.shows(QuickButton.SCREEN_SAVER)) add(listOf(Res.drawable.ic_g_landscape) to state::startScreenSaver)
+        add(listOf(Res.drawable.ic_settings) to state::openSettings)
+    }
     Row(
         Modifier
             .onPreviewKeyEvent {
@@ -218,38 +286,64 @@ private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester
                 true
             }
             // Not clipped, so the buttons' focus rings can reach past the pill.
-            .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+            .barPill(MaterialTheme.colorScheme.surfaceContainer)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        QuickButton(Res.drawable.ic_wifi, Modifier.focusRequester(first)) { state.apps.open(Intent(Settings.ACTION_WIFI_SETTINGS)) }
-        QuickButton(Res.drawable.ic_settings) { state.apps.open(Intent(Settings.ACTION_SETTINGS)) }
+        buttons.forEachIndexed { i, (icons, onClick) ->
+            // Settings, last, says when setup isn't finished; it then opens on Setup.
+            val label = "Finish setup".takeIf { i == buttons.lastIndex && state.needsSetup }
+            BarButton(icons, if (i == 0) Modifier.focusRequester(first) else Modifier, label) { onClick() }
+        }
     }
 }
 
+/** A round Quick bar button, or a pill when it shows a second icon (what's connected) or a [label]. */
 @Composable
-private fun QuickButton(icon: org.jetbrains.compose.resources.DrawableResource, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun BarButton(icons: List<DrawableResource>, modifier: Modifier = Modifier, label: String? = null, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    Box(
+    Row(
         modifier
-            .size(40.dp)
+            .height(40.dp)
             .focusRing(focused, CircleShape, gap = 3.dp)
+            // Inside the ring: it clips to its bounds, which would cut the ring off.
+            .animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec())
             .clip(CircleShape)
-            .background(if (focused) c.secondaryContainer else Color.Transparent)
-            .clickable(interaction, null, onClick = onClick),
-        contentAlignment = Alignment.Center,
+            // A label asks for something, so it stands out without focus too.
+            .background(if (focused || label != null) c.secondaryContainer else Color.Transparent)
+            .clickable(interaction, null, onClick = onClick)
+            .padding(start = 9.dp, end = if (label != null) 14.dp else 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ico(icon, tint = if (focused) c.onSecondaryContainer else c.onSurfaceVariant, size = 22.dp)
+        val fg = if (focused || label != null) c.onSecondaryContainer else c.onSurfaceVariant
+        icons.forEach { Ico(it, tint = fg, size = 22.dp) }
+        if (label != null) Text(label, style = MaterialTheme.typography.labelLarge, color = fg)
     }
 }
 
-/** Button hints for edit mode: each button, then what it does. */
+/**
+ * A pill in the top bar: [color], over a soft shadow of the screen's background that sets it off
+ * from the tiles scrolling under it. The shadow stops short of the first row when Home is at the top.
+ */
 @Composable
-private fun Hints(vararg hints: Pair<String, String>) {
+private fun Modifier.barPill(color: Color): Modifier {
+    val bg = MaterialTheme.colorScheme.background
+    return dropShadow(CircleShape, Shadow(radius = 24.dp, color = bg.copy(alpha = 0.8f))).background(color, CircleShape)
+}
+
+/** Button hints (edit mode, Screen savers): each button, then what it does. */
+@Composable
+fun Hints(vararg hints: Pair<String, String>) {
     val c = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+    // On a pill like the Quick bar's, to stay readable over the tiles under it.
+    Row(
+        Modifier.height(48.dp).barPill(c.surfaceContainer).padding(start = 6.dp, end = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         hints.forEach { (button, action) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -263,42 +357,14 @@ private fun Hints(vararg hints: Pair<String, String>) {
     }
 }
 
-// --- Add apps ------------------------------------------------------------------------------
-
-/** Every app, to pick which are on Home. */
-@Composable
-private fun AddAppsScreen(state: TvState) {
-    val grid = rememberLazyGridState()
-    val c = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize().background(c.background)) {
-        val apps = state.allApps
-        if (state.apps.loaded && apps.isEmpty()) {
-            Text("No apps", Modifier.align(Alignment.Center), style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
-        } else TvGrid(
-            cells = apps.map(::AppCell),
-            grid = grid,
-            dim = { !state.isOnHome(it) },
-            checked = { state.isOnHome(it) },
-            onClick = { cell ->
-                val app = (cell as? AppCell)?.app ?: return@TvGrid
-                if (state.isOnHome(app)) state.home.remove(app.pkg) else state.home.add(app.pkg)
-            },
-            onLongClick = { state.options = Options(it, Layer.ADD_APPS) },
-        )
-        TopBar(grid) {
-            Text("Add apps", style = MaterialTheme.typography.headlineSmall)
-        }
-    }
-    BackHandler { state.layer = Layer.HOME }
-}
-
 // --- Options popup -------------------------------------------------------------------------
 
 @Composable
 private fun OptionsPanel(state: TvState, o: Options) {
     val app = o.app
     val first = Modifier.focusRequester(autoFocus())
-    val edit = o.from == Layer.HOME && !state.editing && state.isOnHome(app)
+    // Edit Home only moves tiles, so it goes with Manual order.
+    val edit = o.from == Layer.HOME && !state.editing && state.isOnHome(app) && state.order == AppOrder.MANUAL
     Column(Modifier.width(400.dp)) {
         Row(Modifier.padding(start = 18.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             TileArt(app, Modifier.size(96.dp, 54.dp).clip(RoundedCornerShape(10.dp)))
@@ -317,36 +383,3 @@ private fun OptionsPanel(state: TvState, o: Options) {
         }
     }
 }
-
-// --- Blank ---------------------------------------------------------------------------------
-
-/**
- * The idle screen: black, with a faint clock that moves every minute so it doesn't burn in.
- * Any button wakes it (MainActivity), and that press does nothing else.
- */
-@Composable
-private fun BoxScope.Blank(visible: Boolean) {
-    AnimatedVisibility(visible, enter = fadeIn(tween(1000)), exit = fadeOut(tween(200))) {
-        var spot by remember { mutableStateOf(randomSpot()) }
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(60_000 - System.currentTimeMillis() % 60_000)
-                spot = randomSpot()
-            }
-        }
-        Box(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = SIDE, vertical = TOP)) {
-            AnimatedContent(
-                spot,
-                Modifier.fillMaxSize(),
-                transitionSpec = { fadeIn(tween(1500)) togetherWith fadeOut(tween(1500)) },
-                label = "clock",
-            ) { s ->
-                Box(Modifier.fillMaxSize()) {
-                    Clock(Modifier.align(s), big = 44.sp, small = 22.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
-                }
-            }
-        }
-    }
-}
-
-private fun randomSpot() = BiasAlignment(Random.nextFloat() * 2f - 1f, Random.nextFloat() * 2f - 1f)

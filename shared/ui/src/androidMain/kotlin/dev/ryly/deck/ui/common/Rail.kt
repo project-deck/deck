@@ -1,4 +1,4 @@
-package dev.ryly.deck.ui
+package dev.ryly.deck.ui.common
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -41,7 +41,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.ryly.deck.ui.common.innerFocusRing
 import org.jetbrains.compose.resources.DrawableResource
 import kotlin.math.abs
 
@@ -50,18 +49,18 @@ import kotlin.math.abs
 // into view.
 
 /** A rail's scroll, and its visible box, which an opening entry scrolls its links into. */
-internal class RailState(val scroll: ScrollState, val margin: Dp) {
+class RailState(val scroll: ScrollState, val margin: Dp) {
     var viewport: LayoutCoordinates? = null
 }
 
 @Composable
-internal fun rememberRailState(margin: Dp = 28.dp): RailState {
+fun rememberRailState(margin: Dp = 28.dp): RailState {
     val scroll = rememberScrollState()
     return remember(scroll, margin) { RailState(scroll, margin) }
 }
 
 /** The rail's scrolling box. Put the rail's padding after it. */
-internal fun Modifier.rail(state: RailState): Modifier = onPlaced { state.viewport = it }.verticalScroll(state.scroll)
+fun Modifier.rail(state: RailState): Modifier = onPlaced { state.viewport = it }.verticalScroll(state.scroll)
 
 /** NavItem's height, and the gap a rail leaves between entries: room kept for the next entry. */
 private val ENTRY = 56.dp
@@ -73,7 +72,7 @@ private val ENTRY_GAP = 6.dp
  * as long as the entry itself stays in view.
  */
 @Composable
-internal fun RailEntry(
+fun RailEntry(
     rail: RailState,
     icon: DrawableResource,
     label: String,
@@ -154,7 +153,7 @@ private fun FollowOpening(rail: RailState, open: Boolean, entry: () -> LayoutCoo
 
 /** A group under an entry in a rail, lined up with the names above it. */
 @Composable
-internal fun RailLink(
+fun RailLink(
     text: String,
     current: Boolean,
     modifier: Modifier = Modifier,

@@ -31,7 +31,7 @@ Done when changing the value changes the behavior, and it survives an app restar
 
 ## 4. Add the row
 
-Add the row to the tab's section in `app/.../ui/SettingsScreen.kt`, using the existing row components (`SwitchRow`, `SettingRow` and those built on it). Hide it or gray it out per the rules in [settings](../deck-design/guides/components/settings.md#organization). Show the effect live if it's visible.
+Add the row to the tab's section in `app/.../ui/SettingsScreen.kt`, using the shared row components (`SwitchRow`, `SettingRow` and those built on it, in `shared/ui/.../common/Settings.kt`). DeckTV's settings are in `tv/.../SettingsScreen.kt` and `TvSettings.kt`. Hide it or gray it out per the rules in [settings](../deck-design/guides/components/settings.md#organization). Show the effect live if it's visible.
 
 Done when the row is in its group in the planned order, it's one focus stop, and A or a tap edits it.
 

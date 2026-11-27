@@ -8,7 +8,7 @@ movie videocam videocam-off live-tv tv cast screen-share photo-camera image subt
 brightness-low brightness-medium brightness-high brightness-auto brightness-6 contrast light-mode dark-mode nightlight
 wifi wifi-off bluetooth bluetooth-disabled lan router cable
 notifications notifications-off do-not-disturb-on do-not-disturb-off
-home dashboard apps widgets grid-view grid-on folder settings tune
+home home-iot-device dashboard apps widgets grid-view grid-on folder settings tune
 sports-esports videogame-asset stadia-controller desktop-windows computer laptop-chromebook desktop-mac phone-android tablet
 keyboard mouse touch-app terminal code memory storage
 fullscreen fullscreen-exit screenshot-monitor lock lock-open visibility visibility-off
@@ -23,5 +23,5 @@ chat mail call person group mood public language map location-on explore
 thermostat ac-unit local-fire-department water-drop eco pets coffee restaurant
 directions-car flight rocket-launch bug-report science build construction
 palette brush auto-awesome celebration trophy diamond casino extension
-record-voice-over stream sensors radio-button-checked stop-circle layers layers-clear slideshow graphic-eq keyboard-command-key backspace gesture android
+record-voice-over stream sensors radio-button-checked stop-circle layers layers-clear slideshow landscape graphic-eq keyboard-command-key backspace gesture android
 title text-fields emoji-symbols label page-info format-color-reset do-not-touch

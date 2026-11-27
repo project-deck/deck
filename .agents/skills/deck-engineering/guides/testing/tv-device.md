@@ -39,8 +39,35 @@ Google TV only lets its own launcher (`com.google.android.apps.tv.launcherx`) be
   adb -s <serial> shell settings put secure accessibility_enabled 1
   ```
   Keep any other services already in that list (it's colon separated).
-- `adb shell input keyevent KEYCODE_HOME` isn't seen by the service: Google's home screen opens for a moment first, then the service covers it. Whether the remote's Home button behaves the same is still unknown; ask the user to check by eye.
+- `adb shell input keyevent KEYCODE_HOME` isn't seen by the service: Google's home screen opens for a moment first, then the service covers it. The real remote's Home button is caught, with no flash, and after a restart DeckTV shows with no flash either (the user checked, 2026-11-26). So judge Home by eye on the remote, not with adb.
+- What adb can and can't do about Home (tried 2026-11-26, on Android 14 without root):
+  - It can't turn off one part of a system app (`pm disable pkg/.Activity` fails: "Shell cannot change component state"). Only whole apps (`pm disable-user --user 0 <pkg>`).
+  - The setup app also runs system updates (`SystemUpdateService`) and holds network-settings permission. Never turn it off.
+  - Turning off Google's launcher (whole app) didn't touch Wi-Fi. Home then goes to the setup app's recovery screen, which tries to turn the launcher back on, can't, and closes without drawing anything. Google's launcher also runs the Dashboard, Google TV notifications, profiles, Gemini, Digital Wellbeing and "power on to last input", and all of those go with it.
+  - DeckTV can't be a device owner (the kiosk way to force a Home app) while a Google account is signed in.
+  - DeckTV already holds the Home role (`cmd role get-role-holders android.app.role.HOME`), but higher-priority Home activities win anyway.
+- Before an experiment that could cut the TV off from adb, start a timer on the TV that undoes it unless you cancel it, so it recovers even if Wi-Fi drops:
+  ```sh
+  adb -s <serial> shell 'setsid nohup sh -c "sleep 300; [ -f /data/local/tmp/decktv-ok ] || pm enable <pkg>" >/dev/null 2>&1 < /dev/null &'
+  # done: adb -s <serial> shell touch /data/local/tmp/decktv-ok, then put things back yourself
+  ```
 - Start DeckTV as Home, the way the service does: `adb -s <serial> shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n dev.ryly.deck.tv/.MainActivity`.
+
+## Google TV's panels
+
+DeckTV's Quick bar opens Google TV's own panels by intent action (`TvDevice.kt`), each listed in the manifest's `<queries>`. On the Onn 4K Plus:
+
+| Button | Action | Opens |
+|---|---|---|
+| Bluetooth | `com.android.tv.settings.CONNECTED_DEVICES` | Connected devices (pair remotes, gamepads, earbuds) |
+| Sound | `com.android.systemui.TV_MEDIA_OUTPUT_DIALOG` | Audio output |
+| Google Home | `com.google.android.libraries.tv.smarthome.intent.action.OPEN_SMART_HOME` | The Google Home panel |
+| Screen saver | `com.google.android.pano.action.SLEEP` | Starts Google TV's screen saver (TV Settings' "go to sleep" voice action) |
+
+- `Settings.ACTION_BLUETOOTH_SETTINGS` resolves to nothing on Google TV, and `com.android.systemui/.Somnambulator` doesn't exist.
+- To look for others: `adb -s <serial> shell dumpsys package r activity`, then try one with `am start -W -a <action>` (Back closes it).
+- The remote is an external `JOYSTICK` input device, not a `GAMEPAD`, so a gamepad check must ask for `SOURCE_GAMEPAD`.
+- This box can't switch the TV's inputs: it's an HDMI output, sees no other HDMI-CEC devices, and apps can't send CEC. The remote's Input button does it by IR.
 
 ## Using the TV
 

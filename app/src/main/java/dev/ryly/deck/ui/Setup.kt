@@ -270,28 +270,6 @@ private fun ShizukuRow(vm: MainViewModel) {
 
 private const val SHIZUKU_URL = "https://shizuku.rikka.app/"
 
-/**
- * One kind of access. [on] null: a link with no status of its own. [icon] marks rows that open
- * Android settings (links); Root has none, since a tap asks su in Deck.
- */
-@Composable
-internal fun SetupRow(
-    icon: DrawableResource?,
-    title: String,
-    on: Boolean?,
-    description: String? = null,
-    missing: String = "Allow",
-    missingMuted: Boolean = false,
-    onClick: () -> Unit,
-) = SettingRow(title, description = description, icon = icon, onClick = onClick) {
-    val c = MaterialTheme.colorScheme
-    when (on) {
-        true -> Ico(Res.drawable.ic_check, tint = c.primary)
-        false -> Text(missing, style = MaterialTheme.typography.bodyLarge, color = if (missingMuted) c.onSurfaceVariant else c.primary)
-        null -> {}
-    }
-}
-
 /** The current [AccessLevel]: its name, and a meter with one step per level. */
 @Composable
 private fun LevelBar(level: AccessLevel) {

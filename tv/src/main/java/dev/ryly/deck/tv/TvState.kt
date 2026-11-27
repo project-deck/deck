@@ -4,9 +4,10 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.ryly.deck.ui.common.openChoice
 
 /** The full-screen layer on top. Home is always under the others. */
-enum class Layer { HOME, ADD_APPS }
+enum class Layer { HOME, SETTINGS }
 
 /** An app's options popup, and the layer it was opened from. */
 data class Options(val app: TvApp, val from: Layer)
@@ -14,17 +15,35 @@ data class Options(val app: TvApp, val from: Layer)
 /** A request to move focus to the cell for [key]; [n] makes a repeat request a new one. */
 data class FocusTarget(val key: String, val n: Int)
 
-/** Key of the + tile at the end of Home. */
-const val ADD_KEY = "+"
-
 /** Key of the All apps button under Home's apps, which turns into the Hidden apps divider. */
 const val MORE_KEY = "more"
 
 /** What's on screen, and Home's order. Lives as long as the activity. */
-class TvState(val apps: TvApps, val home: HomeOrder) {
+class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, val device: TvDevice, val usage: TvUsage) {
     var layer by mutableStateOf(Layer.HOME)
     var options by mutableStateOf<Options?>(null)
+    /** One of DeckTV's own screen savers is on, until any button wakes it. */
     var blank by mutableStateOf(false)
+
+    /** Which of DeckTV's own screen savers [blank] shows: Clock or Ribbons. */
+    var blankSaver by mutableStateOf(Saver.CLOCK)
+
+    /** Settings' selected tab. Settings opens on its first tab, or on Setup to finish it. */
+    var settingsTab by mutableStateOf(Tab.APPEARANCE)
+
+    /** Setup isn't finished: the Home button service is off, so Home goes to Google TV's home screen. */
+    val needsSetup get() = !device.homeButtonOn
+
+    /** The popup that says where the Home button service is in Accessibility, before opening it. */
+    var homeButtonHelp by mutableStateOf(false)
+
+    /** The Screen savers screen, over Settings, which stays under it so Back returns to the same row. */
+    var saversOpen by mutableStateOf(false)
+
+    fun openSettings() {
+        settingsTab = if (needsSetup) Tab.SETUP else Tab.APPEARANCE
+        layer = Layer.SETTINGS
+    }
 
     /** Edit mode: OK picks a tile up and puts it down, the d-pad carries it. */
     var editing by mutableStateOf(false)
@@ -45,21 +64,32 @@ class TvState(val apps: TvApps, val home: HomeOrder) {
 
     private val byPkg by derivedStateOf { apps.all.associateBy { it.pkg } }
 
-    /** Home's apps, in order. */
-    val homeApps by derivedStateOf { home.keys.mapNotNull { byPkg[it] } }
+    /** Home's order as it works now: the automatic ones need Usage access, else it's Manual. */
+    val order get() = if (usage.hasAccess) settings.order else AppOrder.MANUAL
 
-    /** Every app, by name. */
-    val allApps by derivedStateOf { apps.all.sortedBy { it.label.lowercase() } }
+    /** Home's apps, in [order]. Apps never opened or used keep their manual order, after the rest. */
+    val homeApps by derivedStateOf {
+        val manual = home.keys.mapNotNull { byPkg[it] }
+        when (order) {
+            AppOrder.MANUAL -> manual
+            AppOrder.RECENT -> usage.lastOpened.let { m -> manual.sortedByDescending { m[it.pkg] ?: 0L } }
+            AppOrder.MOST_USED -> usage.timeUsed.let { m -> manual.sortedByDescending { m[it.pkg] ?: 0L } }
+        }
+    }
 
-    /** The apps that aren't on Home, by name. */
-    val hiddenApps by derivedStateOf { home.keys.toSet().let { on -> allApps.filter { it.pkg !in on } } }
+    /** The apps that aren't on Home, most recently opened first, then by name. */
+    val hiddenApps by derivedStateOf {
+        val on = home.keys.toSet()
+        val last = usage.lastOpened
+        apps.all.filter { it.pkg !in on }
+            .sortedWith(compareByDescending<TvApp> { last[it.pkg] ?: 0L }.thenBy { it.label.lowercase() })
+    }
 
     /** Everything on Home, top to bottom. */
     val homeCells by derivedStateOf {
         val hidden = hiddenApps
         buildList<Cell> {
             homeApps.mapTo(this, ::AppCell)
-            add(AddCell)
             if (!editing && hidden.isNotEmpty()) {
                 add(MoreCell(showHidden))
                 if (showHidden) hidden.mapTo(this, ::AppCell)
@@ -68,6 +98,11 @@ class TvState(val apps: TvApps, val home: HomeOrder) {
     }
 
     fun isOnHome(app: TvApp) = app.pkg in home.keys
+
+    fun launch(app: TvApp) {
+        usage.opened(app.pkg)
+        apps.launch(app)
+    }
 
     /** Focuses [key]'s cell, in place of where a popup closing at the same time would put it. */
     fun focus(key: String) {
@@ -132,7 +167,7 @@ class TvState(val apps: TvApps, val home: HomeOrder) {
 
     /** Takes [app] off Home, and focuses the tile that took its place. */
     fun removeFromHome(app: TvApp) {
-        val next = neighbor(homeApps, app) ?: ADD_KEY
+        val next = neighbor(homeApps, app) ?: MORE_KEY
         if (lifted == app.pkg) lifted = null
         home.remove(app.pkg)
         closeOptions(next)
@@ -160,14 +195,25 @@ class TvState(val apps: TvApps, val home: HomeOrder) {
         return (list.getOrNull(i + 1) ?: list.getOrNull(i - 1))?.pkg
     }
 
+    /** Starts one of the screen savers picked in Settings, at random. DeckTV's Clock, if Google TV's won't start. */
+    fun startScreenSaver() {
+        val saver = settings.savers.random()
+        if (saver == Saver.SYSTEM && device.startSystemSaver()) return
+        blankSaver = if (saver == Saver.SYSTEM) Saver.CLOCK else saver
+        blank = true
+    }
+
     /** The Home button: closes everything back to Home's first tile. */
     fun goHome() {
         options = null
+        openChoice = null
+        homeButtonHelp = false
+        saversOpen = false
         if (lifted != null) cancelLift()
         editing = false
         showHidden = false
         val wasHome = layer == Layer.HOME
         layer = Layer.HOME
-        if (wasHome) focus(homeApps.firstOrNull()?.pkg ?: ADD_KEY)
+        if (wasHome) focus(homeApps.firstOrNull()?.pkg ?: MORE_KEY)
     }
 }

@@ -53,9 +53,13 @@ Use these words, with these meanings, in code, UI text, docs and replies. Add ne
 **DeckTV**
 
 DeckTV uses Deck's words where the idea is the same (Home, Quick bar, Edit mode, Blank, popup, focus ring).
-- **Home** (on DeckTV): the screen DeckTV opens on: the Quick bar (Wi-Fi, Settings) and clock on top, and a 4-column grid of **tiles** below. A tile is an app's 16:9 **banner**, or its icon and name on its icon's color.
-- **+ tile**: the last tile on Home. Opens **Add apps**, every app, to pick which are on Home.
-- **All apps** button and **Hidden apps**: the button under Home's tiles. Pressed, it turns into the Hidden apps divider, with every app that isn't on Home below it.
+- **Home** (on DeckTV): the screen DeckTV opens on: the Quick bar and clock on top, and a 4-column grid of **tiles** below. A tile is an app's 16:9 **banner**, or its icon and name on its icon's color.
+- **Quick bar** (on DeckTV): Wi-Fi, Bluetooth, Sound, Google Home, Screen saver and Settings. Bluetooth and Sound open Google TV's own panels (Connected devices, Audio output) and turn into pills showing what's connected (a gamepad, Bluetooth audio). Settings reads **Finish setup** while the Home button service is off, and then opens on Setup.
+- **Settings** (on DeckTV): DeckTV's own settings, built from Deck's (`SettingsShell`): Appearance (Deck's colors, always dark), Home, Screen saver, Setup and About tabs, and a TV settings link to Google TV's.
+- **Screen saver** (on DeckTV): DeckTV's **Clock** (the old Blank) or **Ribbons** (glowing ribbons that wander and twist, after Windows' one, as soft bands or thin-line **Aurora**), or Google TV's own, starting after a set time on DeckTV or from the Quick bar. With more than one picked, one starts at random each time.
+- **Screen savers screen** (on DeckTV): opened from Settings' Screen saver row. A row of screen savers at the top over a full-screen **preview** of the focused one. OK picks one; Down (hinted by a gear under the focused one) slides the row away and shows its **options**, see-through except the focused row (code: `SaversScreen`, `ScreenSavers.kt`).
+- **All apps** button and **Hidden apps**: the button under Home's tiles. Pressed, it turns into the Hidden apps divider, with every app that isn't on Home below it, most recently opened first. A hidden app's options add it to Home.
+- **Order** (on DeckTV): how Home's tiles are ordered, in Settings' Home tab: **Manual** (moved in Edit mode, the default), **Recently opened** or **Most used**. The last two need **Usage access**, in Setup.
 - **Edit mode** (on DeckTV): moving Home's tiles with the d-pad. OK picks a tile up and puts it down.
 - **Home button service**: `HomeService`, the accessibility service that opens DeckTV on the Home button and over Google TV's own home screen. Google TV won't let another app be the Home app.
 

@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -27,7 +28,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val home = HomeOrder(this)
         val apps = TvApps(this, lifecycleScope, onChange = home::sync)
-        state = TvState(apps, home)
+        state = TvState(apps, home, TvSettings(this), TvDevice(this), TvUsage(this, lifecycleScope))
         apps.start()
 
         // In-app motion runs at normal speed, whatever the system's animation scale.
@@ -36,6 +37,17 @@ class MainActivity : ComponentActivity() {
         setContent(parent = recomposer) { TvRoot(state) }
 
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { watchIdle() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        state.device.start()
+        state.usage.refresh()
+    }
+
+    override fun onStop() {
+        state.device.stop()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -48,16 +60,19 @@ class MainActivity : ComponentActivity() {
         state.blank = false
     }
 
-    /** Blanks the screen after [BLANK_AFTER_MS] without input, while DeckTV is on screen. */
-    private suspend fun watchIdle() {
+    /** Starts the screen saver after Settings' Start after without input, while DeckTV is on screen. */
+    private suspend fun watchIdle() = snapshotFlow { state.settings.saverAfter }.collectLatest { minutes ->
         lastInput = SystemClock.uptimeMillis()
+        if (minutes == 0) return@collectLatest
+        val after = minutes * 60_000L
         while (true) {
-            val left = BLANK_AFTER_MS - (SystemClock.uptimeMillis() - lastInput)
+            val left = after - (SystemClock.uptimeMillis() - lastInput)
             if (left > 0) {
                 delay(left)
                 continue
             }
-            state.blank = true
+            // Google TV's screen saver pauses DeckTV, which stops this; DeckTV's own waits to be woken.
+            state.startScreenSaver()
             snapshotFlow { state.blank }.first { !it }
             lastInput = SystemClock.uptimeMillis()
         }
@@ -115,8 +130,6 @@ class MainActivity : ComponentActivity() {
     )
 
     private companion object {
-        const val BLANK_AFTER_MS = 60_000L
-
         val FixedMotionDurationScale = object : MotionDurationScale {
             override val scaleFactor: Float = 1f
         }
