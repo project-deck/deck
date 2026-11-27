@@ -5,6 +5,9 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- Keeps Google TV's screen saver from starting over DeckTV's own (MainActivity). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Usage access, allowed in Setup: Home's Recently opened and Most used orders. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />

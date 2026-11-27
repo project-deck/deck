@@ -2,7 +2,9 @@ package dev.ryly.deck.tv
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
@@ -14,6 +16,8 @@ import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -36,7 +40,14 @@ class MainActivity : ComponentActivity() {
         window.decorView.compositionContext = recomposer
         setContent(parent = recomposer) { TvRoot(state) }
 
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { watchIdle() } }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                coroutineScope {
+                    launch { watchIdle() }
+                    launch { holdOffSystemSaver() }
+                }
+            }
+        }
     }
 
     override fun onStart() {
@@ -75,6 +86,36 @@ class MainActivity : ComponentActivity() {
             state.startScreenSaver()
             snapshotFlow { state.blank }.first { !it }
             lastInput = SystemClock.uptimeMillis()
+        }
+    }
+
+    /**
+     * While DeckTV's own screen saver shows, keeps Google TV's from starting over it, which it does
+     * after the TV's own idle time. Only until the TV's sleep time (its Energy setting), so the TV
+     * still turns off when it would have.
+     *
+     * A plain screen wake lock, not the window's keep-screen-on: releasing that one counts as input
+     * (ON_AFTER_RELEASE), which would start Google TV's screen saver instead of sleeping.
+     */
+    @Suppress("DEPRECATION")
+    private suspend fun holdOffSystemSaver() = snapshotFlow { state.blank }.collectLatest { blank ->
+        if (!blank) return@collectLatest
+        val lock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "DeckTV:screen saver")
+            .apply { setReferenceCounted(false) }
+        try {
+            val sleepAfter = runCatching { Settings.Secure.getLong(contentResolver, SLEEP_TIMEOUT) }.getOrDefault(-1L)
+            if (sleepAfter <= 0) {
+                lock.acquire()
+                awaitCancellation()
+            }
+            // A little past it: the TV may have seen input DeckTV didn't, and let go early, its own
+            // screen saver would show until then.
+            val left = lastInput + sleepAfter - SystemClock.uptimeMillis() + SLEEP_MARGIN
+            if (left > 0) lock.acquire(left)
+            awaitCancellation()
+        } finally {
+            if (lock.isHeld) lock.release()
         }
     }
 
@@ -130,6 +171,10 @@ class MainActivity : ComponentActivity() {
     )
 
     private companion object {
+        /** Settings.Secure.SLEEP_TIMEOUT (hidden, but readable): when the TV goes to sleep after no input. */
+        const val SLEEP_TIMEOUT = "sleep_timeout"
+        const val SLEEP_MARGIN = 5_000L
+
         val FixedMotionDurationScale = object : MotionDurationScale {
             override val scaleFactor: Float = 1f
         }
