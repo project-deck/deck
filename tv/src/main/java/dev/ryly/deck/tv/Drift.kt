@@ -252,10 +252,10 @@ private class DriftSim {
     private val gColor = FloatArray(GRID_SIZE)
     private val gSink = FloatArray(GRID_SIZE)
 
-    // Magnetic pole coordinates for Filings (4 poles: +1, -1, -1, +1).
+    // Magnetic pole coordinates for Filings (4 alternating poles around the orbit: +1, -1, +1, -1).
     private val poleX = FloatArray(4)
     private val poleY = FloatArray(4)
-    private val poleQ = floatArrayOf(1f, -1f, -1f, 1f)
+    private val poleQ = floatArrayOf(1f, -1f, 1f, -1f)
 
     // 2D RGB color lookup table: (colorIndex 0..63) × (sheenIndex 0..7).
     private val colorLut = IntArray(LUT_COLORS * LUT_SHEENS)
@@ -322,7 +322,7 @@ private class DriftSim {
         val moveScale = when (style) {
             DriftStyle.SILK -> 0.088f * rate
             DriftStyle.CURRENTS -> 0.105f * rate
-            DriftStyle.FILINGS -> 0.068f * rate
+            DriftStyle.FILINGS -> 0.042f * rate
         }
         val turnBlend = (dt * 7.5f).coerceIn(0.05f, 1f)
         val minX = -OVERSCAN * aspect
@@ -359,8 +359,8 @@ private class DriftSim {
             val vy = gVy[row0] * w00 + gVy[row0 + 1] * w10 + gVy[row1] * w01 + gVy[row1 + 1] * w11
             val sink = gSink[row0] * w00 + gSink[row0 + 1] * w10 + gSink[row1] * w01 + gSink[row1 + 1] * w11
 
-            // In Filings, gently recycle particles that arrive inside a magnetic pole eye.
-            if (style == DriftStyle.FILINGS && sink < 0.06f && age[i] > 0.6f) {
+            // In Filings, recycle smoothly once a needle fades into a magnetic pole eye so nothing clumps.
+            if (style == DriftStyle.FILINGS && sink < 0.12f) {
                 spawnParticle(i, initial = false, style = style)
                 continue
             }
@@ -415,7 +415,7 @@ private class DriftSim {
             val gy = (v.coerceIn(0f, 1f) * (GRID_H - 1)).toInt()
             val idx = gy * GRID_W + gx
             val acceptProb = if (style == DriftStyle.FILINGS) {
-                gSink[idx] * (0.06f + 0.94f * gCrest[idx])
+                if (gSink[idx] < 0.35f) 0f else gSink[idx] * (0.10f + 0.90f * gCrest[idx])
             } else {
                 0.08f + 0.92f * gCrest[idx]
             }
@@ -439,7 +439,7 @@ private class DriftSim {
             dirY[i] = sin(a)
         }
         speedMem[i] = spd
-        life[i] = 5.5f + Random.nextFloat() * 5.0f
+        life[i] = if (style == DriftStyle.FILINGS) 3.8f + Random.nextFloat() * 3.4f else 5.5f + Random.nextFloat() * 5.0f
         age[i] = if (initial) Random.nextFloat() * life[i] else 0f
         sizeMul[i] = 0.72f + Random.nextFloat() * 0.56f
         brightMul[i] = 0.72f + Random.nextFloat() * 0.28f
@@ -606,18 +606,18 @@ private class DriftSim {
         val t = time
         val halfA = aspect * 0.5f
 
-        // 4 balanced poles distributed across the full 16:9 frame on slow, non-repeating orbits.
-        poleX[0] = halfA + aspect * (-0.26f + 0.14f * cos(t * 0.071f) + 0.08f * sin(t * 0.043f))
-        poleY[0] = 0.5f + 0.24f * sin(t * 0.061f + 0.3f)
-
-        poleX[1] = halfA + aspect * (0.26f - 0.14f * cos(t * 0.067f + 0.8f) + 0.08f * sin(t * 0.051f))
-        poleY[1] = 0.5f - 0.24f * sin(t * 0.065f + 1.5f)
-
-        poleX[2] = halfA + aspect * (-0.06f + 0.24f * sin(t * 0.053f + 1.9f))
-        poleY[2] = 0.5f + 0.28f * cos(t * 0.073f + 0.7f)
-
-        poleX[3] = halfA + aspect * (0.06f - 0.24f * sin(t * 0.059f + 3.1f))
-        poleY[3] = 0.5f - 0.28f * cos(t * 0.069f + 2.2f)
+        // 4 alternating poles (+, -, +, -) in a slowly rotating, breathing quadrupole constellation
+        // so poles always stay well separated and arch smoothly across the full 16:9 canvas.
+        val rot = t * 0.045f + 0.25f * sin(t * 0.023f)
+        val rx = aspect * (0.28f + 0.04f * sin(t * 0.061f))
+        val ry = 0.26f + 0.04f * cos(t * 0.053f)
+        val driftX = aspect * 0.05f * sin(t * 0.037f)
+        val driftY = 0.04f * cos(t * 0.041f)
+        for (k in 0 until 4) {
+            val a = rot + k * (PI.toFloat() * 0.5f) + 0.14f * sin(t * 0.057f + k * 1.7f)
+            poleX[k] = halfA + driftX + rx * cos(a)
+            poleY[k] = 0.5f + driftY + ry * sin(a)
+        }
 
         val dx = aspect / (GRID_W - 1f)
         val dy = 1f / (GRID_H - 1f)
@@ -640,7 +640,7 @@ private class DriftSim {
                     val ddy = y - poleY[k]
                     val r2 = ddx * ddx + ddy * ddy
                     if (r2 < minR2) minR2 = r2
-                    val denom = r2 + 0.014f
+                    val denom = r2 + 0.018f
                     val q = poleQ[k]
                     bx += q * ddx / denom
                     by += q * ddy / denom
@@ -655,7 +655,7 @@ private class DriftSim {
 
                 val bMag = sqrt(bx * bx + by * by)
                 // Normalize drift speed so filings creep gracefully along arches without rocketing at poles.
-                val clampedSpeed = 0.55f + 0.70f * smooth((bMag - 0.30f) / 2.8f)
+                val clampedSpeed = 0.55f + 0.65f * smooth((bMag - 0.30f) / 2.8f)
                 if (bMag > 1e-4f) {
                     gVx[idx] = (bx / bMag) * clampedSpeed
                     gVy[idx] = (by / bMag) * clampedSpeed
@@ -664,16 +664,16 @@ private class DriftSim {
                     gVy[idx] = 0f
                 }
 
-                // Smooth dark eye right inside each pole core (r < 0.10).
+                // Wide smooth dark eye around each pole core so needles dissolve before converging.
                 val minR = sqrt(minR2)
-                val eyeMask = smooth((minR - 0.036f) / 0.075f)
+                val eyeMask = smooth((minR - 0.055f) / 0.125f)
                 gSink[idx] = eyeMask
 
                 // Distinct magnetic flux bands arching from North to South poles.
-                val band = 0.5f + 0.5f * cos(flux * 6f - t * 0.28f)
+                val band = 0.5f + 0.5f * cos(flux * 6f - t * 0.24f)
                 val bandSharp = band * band * (0.25f + 0.75f * band)
-                val reach = 0.32f + 0.68f * smooth((bMag - 0.14f) / 1.45f)
-                gCrest[idx] = (eyeMask * reach * (0.14f + 1.12f * bandSharp)).coerceIn(0f, 1f)
+                val reach = 0.35f + 0.65f * smooth((bMag - 0.14f) / 1.45f)
+                gCrest[idx] = (eyeMask * reach * (0.16f + 1.08f * bandSharp)).coerceIn(0f, 1f)
 
                 val potNorm = potential / (1.35f + abs(potential))
                 gColor[idx] = (0.5f + 0.48f * potNorm).coerceIn(0f, 1f)
