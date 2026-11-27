@@ -256,7 +256,16 @@ private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester
     val s = state.settings
     val d = state.device
     val buttons = buildList<Pair<List<DrawableResource>, () -> Unit>> {
-        if (s.shows(QuickButton.WIFI)) add(listOf(Res.drawable.ic_wifi) to { state.apps.open(Intent(Settings.ACTION_WIFI_SETTINGS)) })
+        if (s.shows(QuickButton.SCREEN_SAVER)) add(listOf(Res.drawable.ic_g_landscape) to state::startScreenSaver)
+        if (s.shows(QuickButton.GOOGLE_HOME) && d.googleHome != null) add(listOf(Res.drawable.ic_g_home_iot_device) to { d.openGoogleHome() })
+        if (s.shows(QuickButton.SOUND)) {
+            val volume = when {
+                d.volume <= 0f -> Res.drawable.ic_volume_off
+                d.volume < 0.5f -> Res.drawable.ic_g_volume_down
+                else -> Res.drawable.ic_volume_up
+            }
+            add(listOfNotNull(volume, Res.drawable.ic_g_headphones.takeIf { d.bluetoothAudio }) to { d.openSoundOutput() })
+        }
         if (s.shows(QuickButton.BLUETOOTH)) {
             // Connected: earbuds or other Bluetooth audio, or a gamepad, which also shows beside it.
             val icon = when {
@@ -266,16 +275,7 @@ private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester
             }
             add(listOfNotNull(icon, Res.drawable.ic_sports_esports.takeIf { d.gamepad }) to { d.openBluetooth() })
         }
-        if (s.shows(QuickButton.SOUND)) {
-            val volume = when {
-                d.volume <= 0f -> Res.drawable.ic_volume_off
-                d.volume < 0.5f -> Res.drawable.ic_g_volume_down
-                else -> Res.drawable.ic_volume_up
-            }
-            add(listOfNotNull(volume, Res.drawable.ic_g_headphones.takeIf { d.bluetoothAudio }) to { d.openSoundOutput() })
-        }
-        if (s.shows(QuickButton.GOOGLE_HOME) && d.googleHome != null) add(listOf(Res.drawable.ic_g_home_iot_device) to { d.openGoogleHome() })
-        if (s.shows(QuickButton.SCREEN_SAVER)) add(listOf(Res.drawable.ic_g_landscape) to state::startScreenSaver)
+        if (s.shows(QuickButton.WIFI)) add(listOf(Res.drawable.ic_wifi) to { state.apps.open(Intent(Settings.ACTION_WIFI_SETTINGS)) })
         add(listOf(Res.drawable.ic_settings) to state::openSettings)
     }
     Row(

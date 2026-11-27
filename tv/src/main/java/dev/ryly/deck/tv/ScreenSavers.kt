@@ -69,6 +69,7 @@ import com.materialkolor.hct.Hct
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_gesture
+import dev.ryly.deck.res.ic_g_local_fire_department
 import dev.ryly.deck.res.ic_g_tv
 import dev.ryly.deck.res.ic_schedule
 import dev.ryly.deck.res.ic_settings
@@ -85,13 +86,14 @@ import org.jetbrains.compose.resources.DrawableResource
 import java.util.Locale
 import kotlin.random.Random
 
-// The screen savers: DeckTV's Clock (Ribbons is in Ribbons.kt), and the Screen savers screen that picks them and sets their
+// The screen savers: DeckTV's Clock (Ribbons is in Ribbons.kt, Fireplace is in Fireplace.kt), and the Screen savers screen that picks them and sets their
 // options over a full-screen preview.
 
 private val Saver.icon: DrawableResource
     get() = when (this) {
         Saver.CLOCK -> Res.drawable.ic_schedule
         Saver.RIBBONS -> Res.drawable.ic_g_gesture
+        Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -136,13 +138,17 @@ private fun ClockFace(o: ClockOptions, color: Color, modifier: Modifier = Modifi
 }
 
 /**
- * DeckTV's own screen saver, [saver]: Clock or Ribbons. Any button wakes it (MainActivity), and
+ * DeckTV's own screen saver, [saver]: Clock, Ribbons or Fireplace. Any button wakes it (MainActivity), and
  * that press does nothing else.
  */
 @Composable
 fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
     AnimatedVisibility(visible, enter = fadeIn(tween(1000)), exit = fadeOut(tween(200))) {
-        if (saver == Saver.RIBBONS) Ribbons(s.ribbons) else ClockSaver(s.clock)
+        when (saver) {
+            Saver.RIBBONS -> Ribbons(s.ribbons)
+            Saver.FIREPLACE -> Fireplace(s.fireplace)
+            else -> ClockSaver(s.clock)
+        }
     }
 }
 
@@ -233,6 +239,14 @@ private fun RibbonOptionsList(o: RibbonOptions, change: (RibbonOptions) -> Unit)
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun FireplaceOptionsList(o: FireplaceOptions, change: (FireplaceOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", FireplaceStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Color", FireplaceColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
+    Translucent { ChoiceRow("Size", FireplaceSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 // --- Screen savers screen ------------------------------------------------------------------
 
 /**
@@ -264,6 +278,7 @@ fun SaversScreen(state: TvState) {
             when (saver) {
                 Saver.CLOCK -> ClockPreview(s.clock, top = showOptions)
                 Saver.RIBBONS -> Ribbons(s.ribbons)
+                Saver.FIREPLACE -> Fireplace(s.fireplace)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -325,6 +340,7 @@ fun SaversScreen(state: TvState) {
                 when (current) {
                     Saver.CLOCK -> ClockOptionsList(s.clock, s::updateClock)
                     Saver.RIBBONS -> RibbonOptionsList(s.ribbons, s::updateRibbons)
+                    Saver.FIREPLACE -> FireplaceOptionsList(s.fireplace, s::updateFireplace)
                     Saver.SYSTEM -> {}
                 }
             }

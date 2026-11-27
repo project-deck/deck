@@ -26,8 +26,13 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock or Ribbons, or Google TV's. */
-enum class Saver(val label: String) { CLOCK("Clock"), RIBBONS("Ribbons"), SYSTEM("Google TV") }
+/** A screen saver DeckTV can start: its own Clock, Ribbons or Fireplace, or Google TV's. */
+enum class Saver(val label: String) {
+    CLOCK("Clock"),
+    RIBBONS("Ribbons"),
+    FIREPLACE("Fireplace"),
+    SYSTEM("Google TV"),
+}
 
 /** The Clock screen saver's sizes: the time, and its AM/PM and date. */
 enum class ClockSize(val label: String, val big: TextUnit, val small: TextUnit) {
@@ -58,6 +63,23 @@ data class RibbonOptions(val style: RibbonStyle = RibbonStyle.GLOW, val count: I
         val COUNTS = listOf(2, 4, 6, 8)
     }
 }
+
+/** How the Fireplace screen saver draws the fire: layered flames, glowing heat lines, or a low ember bed. */
+enum class FireplaceStyle(val label: String) { FLAMES("Flames"), LINES("Lines"), EMBERS("Embers") }
+
+/** Color palette for the Fireplace screen saver. */
+enum class FireplaceColor(val label: String) { WARM("Warm"), RED("Red"), GOLD("Gold"), GREEN("Green"), BLUE("Blue") }
+
+/** Flame height and spark density for the Fireplace screen saver. */
+enum class FireplaceSize(val label: String) { LOW("Low"), MEDIUM("Medium"), HIGH("High") }
+
+/** The Fireplace screen saver's options: style, color palette, size, and overall brightness over pure black. */
+data class FireplaceOptions(
+    val style: FireplaceStyle = FireplaceStyle.FLAMES,
+    val color: FireplaceColor = FireplaceColor.WARM,
+    val size: FireplaceSize = FireplaceSize.MEDIUM,
+    val brightness: Float = 0.85f,
+)
 
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
@@ -92,6 +114,16 @@ class TvSettings(context: Context) {
             style = prefs.getString(RIBBON_STYLE, null)?.let { n -> RibbonStyle.entries.firstOrNull { it.name == n } } ?: RibbonStyle.GLOW,
             count = prefs.getInt(RIBBON_COUNT, RibbonOptions().count),
             brightness = prefs.getFloat(RIBBON_BRIGHTNESS, RibbonOptions().brightness),
+        ),
+    )
+        private set
+
+    var fireplace by mutableStateOf(
+        FireplaceOptions(
+            style = prefs.getString(FIREPLACE_STYLE, null)?.let { n -> FireplaceStyle.entries.firstOrNull { it.name == n } } ?: FireplaceStyle.FLAMES,
+            color = prefs.getString(FIREPLACE_COLOR, null)?.let { n -> FireplaceColor.entries.firstOrNull { it.name == n } } ?: FireplaceColor.WARM,
+            size = prefs.getString(FIREPLACE_SIZE, null)?.let { n -> FireplaceSize.entries.firstOrNull { it.name == n } } ?: FireplaceSize.MEDIUM,
+            brightness = prefs.getFloat(FIREPLACE_BRIGHTNESS, FireplaceOptions().brightness),
         ),
     )
         private set
@@ -150,6 +182,14 @@ class TvSettings(context: Context) {
         prefs.edit().putString(RIBBON_STYLE, o.style.name).putInt(RIBBON_COUNT, o.count).putFloat(RIBBON_BRIGHTNESS, o.brightness).apply()
     }
 
+    fun updateFireplace(o: FireplaceOptions) {
+        fireplace = o
+        prefs.edit()
+            .putString(FIREPLACE_STYLE, o.style.name).putString(FIREPLACE_COLOR, o.color.name)
+            .putString(FIREPLACE_SIZE, o.size.name).putFloat(FIREPLACE_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -180,6 +220,10 @@ class TvSettings(context: Context) {
         private const val RIBBON_STYLE = "ribbon_style"
         private const val RIBBON_COUNT = "ribbon_count"
         private const val RIBBON_BRIGHTNESS = "ribbon_brightness"
+        private const val FIREPLACE_STYLE = "fireplace_style"
+        private const val FIREPLACE_COLOR = "fireplace_color"
+        private const val FIREPLACE_SIZE = "fireplace_size"
+        private const val FIREPLACE_BRIGHTNESS = "fireplace_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
