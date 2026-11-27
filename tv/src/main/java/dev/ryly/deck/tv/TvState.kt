@@ -25,7 +25,7 @@ class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, v
     /** One of DeckTV's own screen savers is on, until any button wakes it. */
     var blank by mutableStateOf(false)
 
-    /** Which of DeckTV's own screen savers [blank] shows: Clock, Ribbons, Fireplace, Starfield or Bubbles. */
+    /** Which of DeckTV's own screen savers [blank] shows: Clock, Ribbons, Fireplace, Starfield, Bubbles or Split-flap board. */
     var blankSaver by mutableStateOf(Saver.CLOCK)
 
     /** Settings' selected tab. Settings opens on its first tab, or on Setup to finish it. */
