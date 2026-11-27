@@ -1,8 +1,13 @@
 package dev.ryly.deck.tv
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas as NativeCanvas
+import android.graphics.ColorSpace
 import android.graphics.Paint
 import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.util.Half
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,12 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import java.nio.ShortBuffer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -31,10 +40,10 @@ import kotlin.random.Random
  * into one another like macOS and iOS wallpapers. Tuned to stay calm and dim enough for a dark
  * living room, with continuous slow motion across the whole frame so nothing burns in.
  *
- * Uses a single lean AGSL [RuntimeShader] with precomputed CPU node orbits, uniform-branched style
- * blending, gamma-2 linear light mixing, and full-resolution triangular-PDF Interleaved Gradient
- * Noise dithering to keep 1080p60 smooth on small TV GPUs with zero banding and zero per-frame
- * allocations.
+ * Renders the low-frequency color field at reduced resolution ([TEX_W] × [TEX_H]) into a reusable
+ * 16-bit half-float ([Bitmap.Config.RGBA_F16], sRGB) texture, then scales it up to full 1080p on
+ * the GPU with hardware bilinear filtering and dithering. This keeps 1080p60 smooth on small TV
+ * GPUs (Mali-G310) with zero per-frame allocations and no visible color banding.
  */
 @Composable
 fun MeshGradient(o: MeshGradientOptions, modifier: Modifier = Modifier) {
@@ -58,7 +67,11 @@ fun MeshGradient(o: MeshGradientOptions, modifier: Modifier = Modifier) {
 }
 
 private const val NODE_COUNT = 6
+private const val TEX_W = 64
+private const val TEX_H = 36
 private const val TWO_PI = (2.0 * PI).toFloat()
+private const val INV_PI = (1.0 / PI).toFloat()
+private const val HALF_ONE: Short = 0x3C00 // IEEE 754 half-float 1.0f
 
 /** Speed multiplier for each [MeshSpeed]. */
 private fun MeshSpeed.rate(): Float = when (this) {
@@ -68,7 +81,7 @@ private fun MeshSpeed.rate(): Float = when (this) {
 }
 
 /**
- * Six-node harmonized color palette in gamma-2 linear RGB, ordered around the orbital ring so every
+ * Six-node harmonized color palette in linear sRGB, ordered around the orbital ring so every
  * adjacent pair blends cleanly without passing through muddy gray. [glowNode0] lifts the shadow
  * anchor when [MeshStyle.GLOW] draws orbs directly over pure OLED black.
  */
@@ -89,7 +102,7 @@ private class MeshColors(
     val glowNode0 = toLinear(glowNode0Hex)
 
     companion object {
-        /** Converts an sRGB hex color into gamma-2 linear RGB (decoded by `sqrt` in the shader). */
+        /** Converts an sRGB hex color into gamma-2 linear RGB (decoded by `sqrt` when writing sRGB F16). */
         private fun toLinear(hex: Int): FloatArray {
             val r = ((hex ushr 16) and 0xFF) / 255f
             val g = ((hex ushr 8) and 0xFF) / 255f
@@ -134,111 +147,90 @@ private fun MeshPalette.fixedColors(): MeshColors = when (this) {
 }
 
 /**
- * Full-screen lean AGSL mesh gradient shader.
- *
- * Uses [Float] for screen coordinates, warp waves and IGN dithering (preventing precision striping
- * above 1024px) and `half` for color accumulation. Uniform-controlled branches skip unused styles
- * with zero GPU warp divergence once transitions settle.
+ * Fast, branch-minimal sine approximation accurate to ~0.001, keeping the reduced-resolution field
+ * render well under 1 ms per frame on low-power ARM cores.
  */
-private val MESH_SHADER_SRC = """
-    uniform float2 uRes;
-    uniform float4 uWarp;    // phaseA, phaseB, warpAmp, softness
-    uniform float4 uWave;    // phaseC, phaseD, wavesW, glowW
-    uniform float uBright;   // linear brightness multiplier
-    uniform float3 uBase;    // deep ambient shadow color (gamma-2 linear)
-    uniform float2 uPoints[6];
-    uniform float3 uColors[6];
+private fun fastSin(x: Float): Float {
+    var t = x * INV_PI
+    t -= kotlin.math.floor((t + 1f) * 0.5f) * 2f
+    val y = 4f * t * (1f - abs(t))
+    return y * (0.775f + 0.225f * abs(y))
+}
+
+private fun fastCos(x: Float): Float = fastSin(x + (PI * 0.5).toFloat())
+
+/**
+ * Minimal full-resolution AGSL upscale pass: bilinearly samples the 16-bit half-float field and
+ * applies triangular-PDF Interleaved Gradient Noise dithering so dark gradients have zero 8-bit
+ * banding while true OLED-black pixels remain untouched.
+ */
+private val DITHER_UPSCALE_SRC = """
+    uniform shader uTex;
+    uniform float2 uScale;
 
     half4 main(float2 fragCoord) {
-        float invHalfH = 2.0 / max(uRes.y, 1.0);
-        float2 uv = (fragCoord - uRes * 0.5) * invHalfH;
-
-        // Smooth low-frequency domain warp turns radial fields into broad flowing color tides.
-        float amp = uWarp.z;
-        float2 q = uv;
-        q.x += amp * (sin(uv.y * 1.45 + uWarp.x) + 0.50 * cos(uv.x * 1.05 - uv.y * 1.15 - uWarp.y));
-        q.y += amp * (cos(uv.x * 1.15 - uWarp.y) + 0.50 * sin(uv.y * 1.55 + uv.x * 0.85 + uWarp.x));
-
-        float wavesW = uWave.z;
-        float glowW = uWave.w;
-        half silk = half(1.0);
-
-        // Waves style: curved silk drapery folds with shadowed troughs and soft luminous crests.
-        if (wavesW > 0.001) {
-            float f1 = sin(q.x * 1.15 + q.y * 1.55 + uWave.x)
-                     + 0.45 * cos(q.x * 0.70 - q.y * 1.25 - uWave.y);
-            float f2 = cos(q.x * 0.95 - q.y * 1.10 + uWave.y * 0.80)
-                     + 0.40 * sin(q.x * 1.35 + q.y * 0.65 - uWave.x * 0.70);
-            q += float2(f1 * 0.25, f2 * 0.28) * wavesW;
-
-            float r = 0.5 + 0.5 * sin(f1 * 1.75 - f2 * 0.85 + uWave.x * 0.40);
-            float smoothR = r * r * (3.0 - 2.0 * r);
-            silk = mix(half(1.0), half(0.20 + 1.28 * smoothR), half(wavesW));
-        }
-
-        half3 lin = half3(0.0);
-
-        // Soft & Waves: continuous full-bleed mesh weighted by smooth inverse-quartic falloff.
-        if (glowW < 0.999) {
-            half s = half(uWarp.w);
-            half3 acc = half3(uBase) * half(0.06);
-            half wSum = half(0.06);
-
-            float2 d0 = q - uPoints[0]; half w0 = half(1.0) / (half(dot(d0, d0)) + s); w0 *= w0; acc += half3(uColors[0]) * w0; wSum += w0;
-            float2 d1 = q - uPoints[1]; half w1 = half(1.0) / (half(dot(d1, d1)) + s); w1 *= w1; acc += half3(uColors[1]) * w1; wSum += w1;
-            float2 d2 = q - uPoints[2]; half w2 = half(1.0) / (half(dot(d2, d2)) + s); w2 *= w2; acc += half3(uColors[2]) * w2; wSum += w2;
-            float2 d3 = q - uPoints[3]; half w3 = half(1.0) / (half(dot(d3, d3)) + s); w3 *= w3; acc += half3(uColors[3]) * w3; wSum += w3;
-            float2 d4 = q - uPoints[4]; half w4 = half(1.0) / (half(dot(d4, d4)) + s); w4 *= w4; acc += half3(uColors[4]) * w4; wSum += w4;
-            float2 d5 = q - uPoints[5]; half w5 = half(1.0) / (half(dot(d5, d5)) + s); w5 *= w5; acc += half3(uColors[5]) * w5; wSum += w5;
-
-            lin += (acc / wSum) * silk * half(1.0 - glowW);
-        }
-
-        // Glow: large luminous color clouds drifting and blending over pure OLED black.
-        if (glowW > 0.001) {
-            half invR2 = half(0.88);
-            half3 gAcc = half3(0.0);
-
-            float2 g0 = q - uPoints[0]; half a0 = max(half(0.0), half(1.0) - half(dot(g0, g0)) * invR2); a0 = a0 * a0 * a0; gAcc += half3(uColors[0]) * a0;
-            float2 g1 = q - uPoints[1]; half a1 = max(half(0.0), half(1.0) - half(dot(g1, g1)) * invR2); a1 = a1 * a1 * a1; gAcc += half3(uColors[1]) * a1;
-            float2 g2 = q - uPoints[2]; half a2 = max(half(0.0), half(1.0) - half(dot(g2, g2)) * invR2); a2 = a2 * a2 * a2; gAcc += half3(uColors[2]) * a2;
-            float2 g3 = q - uPoints[3]; half a3 = max(half(0.0), half(1.0) - half(dot(g3, g3)) * invR2); a3 = a3 * a3 * a3; gAcc += half3(uColors[3]) * a3;
-            float2 g4 = q - uPoints[4]; half a4 = max(half(0.0), half(1.0) - half(dot(g4, g4)) * invR2); a4 = a4 * a4 * a4; gAcc += half3(uColors[4]) * a4;
-            float2 g5 = q - uPoints[5]; half a5 = max(half(0.0), half(1.0) - half(dot(g5, g5)) * invR2); a5 = a5 * a5 * a5; gAcc += half3(uColors[5]) * a5;
-
-            half3 glow = gAcc / (half(1.0) + gAcc * half(0.65));
-            lin += glow * half(glowW);
-        }
-
-        // Gentle dark-room vignette keeps edges soft against the bezel.
-        float2 vuv = uv * float2(0.54, 0.70);
-        half vig = half(1.0) - half(0.16) * half(dot(vuv, vuv));
-        lin = max(half3(0.0), lin * half(uBright) * vig);
-
-        // Gamma-2 decode: sqrt(0) is exact 0 for pure OLED black, with zero NaN risk.
-        half3 srgb = sqrt(lin);
-
-        // Full-res triangular-PDF Interleaved Gradient Noise dither removes 8-bit banding
-        // while keeping true-black pixels untouched.
+        half3 srgb = uTex.eval(fragCoord * uScale).rgb;
         float n1 = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
         float n2 = fract(52.9829189 * fract(dot(fragCoord + float2(5.588238, 13.719231), float2(0.06711056, 0.00583715))));
         half dither = half((n1 + n2 - 1.0) / 255.0);
         half3 mask = min(srgb * half(255.0), half3(1.0));
-
         return half4(clamp(srgb + dither * mask, half3(0.0), half3(1.0)), half(1.0));
     }
 """.trimIndent()
 
 /**
- * CPU state and uniform buffers for [MeshGradient]. All buffers are allocated once at startup,
- * and option changes (palette, style, brightness) ease smoothly so live previews never snap.
+ * Precomputed reduced-resolution simulation and reusable `RGBA_F16` texture for [MeshGradient].
+ * Every array, buffer, shader, and bitmap is allocated once at startup.
  */
 private class MeshGradientSim(initial: MeshGradientOptions) {
-    private val shader = RuntimeShader(MESH_SHADER_SRC)
-    private val paint = Paint().apply { this.shader = this@MeshGradientSim.shader }
+    private val bitmap: Bitmap = Bitmap.createBitmap(
+        TEX_W,
+        TEX_H,
+        Bitmap.Config.RGBA_F16,
+        false,
+        ColorSpace.get(ColorSpace.Named.SRGB),
+    )
+    private val halfPixels = ShortArray(TEX_W * TEX_H * 4).also { arr ->
+        var idx = 3
+        while (idx < arr.size) {
+            arr[idx] = HALF_ONE
+            idx += 4
+        }
+    }
+    private val pixelBuffer: ShortBuffer = ShortBuffer.wrap(halfPixels)
+    private val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+        filterMode = BitmapShader.FILTER_MODE_LINEAR
+    }
+    private val upscaleShader = RuntimeShader(DITHER_UPSCALE_SRC).apply {
+        setInputShader("uTex", bitmapShader)
+    }
+    private val paint = Paint().apply {
+        isFilterBitmap = true
+        shader = upscaleShader
+    }
 
-    // Pre-allocated uniform arrays (zero per-frame allocations).
-    private val points = FloatArray(NODE_COUNT * 2)
+    // Precomputed aspect-corrected pixel centers and corner vignette for the 128×72 grid.
+    private val gridUvx = FloatArray(TEX_W) { x ->
+        ((x + 0.5f) - TEX_W * 0.5f) * (2f / TEX_H)
+    }
+    private val gridUvy = FloatArray(TEX_H) { y ->
+        ((y + 0.5f) - TEX_H * 0.5f) * (2f / TEX_H)
+    }
+    private val gridVig = FloatArray(TEX_W * TEX_H).also { out ->
+        for (y in 0 until TEX_H) {
+            val vy = gridUvy[y] * 0.70f
+            val vy2 = vy * vy
+            val row = y * TEX_W
+            for (x in 0 until TEX_W) {
+                val vx = gridUvx[x] * 0.54f
+                out[row + x] = 1f - 0.16f * (vx * vx + vy2)
+            }
+        }
+    }
+
+    // Pre-allocated node positions and palette buffers (zero per-frame allocations).
+    private val px = FloatArray(NODE_COUNT)
+    private val py = FloatArray(NODE_COUNT)
     private val colors = FloatArray(NODE_COUNT * 3)
     private val targetColors = FloatArray(NODE_COUNT * 3)
     private val base = FloatArray(3)
@@ -252,6 +244,7 @@ private class MeshGradientSim(initial: MeshGradientOptions) {
     private var wavesW = if (initial.style == MeshStyle.WAVES) 1f else 0f
     private var glowW = if (initial.style == MeshStyle.GLOW) 1f else 0f
     private var brightness = initial.brightness
+    private var dirty = true
 
     init {
         sampleTargetPalette(initial.palette, glowW)
@@ -284,6 +277,7 @@ private class MeshGradientSim(initial: MeshGradientOptions) {
         for (i in base.indices) base[i] += (targetBase[i] - base[i]) * colorEase
 
         updatePoints()
+        dirty = true
     }
 
     /** Populates [targetColors] and [targetBase] without allocating. */
@@ -301,7 +295,6 @@ private class MeshGradientSim(initial: MeshGradientOptions) {
         val idx = cyclePos.toInt() % n
         val next = (idx + 1) % n
         val frac = (cyclePos - cyclePos.toInt()).toFloat()
-        // Smooth cosine blend between curated stops.
         val t = (1f - cos(frac * PI.toFloat())) * 0.5f
         val a = CYCLE_STOPS[idx]
         val b = CYCLE_STOPS[next]
@@ -332,35 +325,138 @@ private class MeshGradientSim(initial: MeshGradientOptions) {
             val radial = (NODE_BASE_RAD[i] + 0.24 * cos(t * NODE_BREATH_FREQ[i] + NODE_PHASE[i] * 1.7)) * spread
             val driftX = 0.22 * sin(t * NODE_DRIFT_X[i] + NODE_PHASE[i] * 0.8)
             val driftY = 0.16 * cos(t * NODE_DRIFT_Y[i] + NODE_PHASE[i] * 1.3)
-            points[i * 2] = (cos(angle) * 1.18 * radial + driftX).toFloat()
-            points[i * 2 + 1] = (sin(angle) * 0.66 * radial + driftY).toFloat()
+            px[i] = (cos(angle) * 1.18 * radial + driftX).toFloat()
+            py[i] = (sin(angle) * 0.66 * radial + driftY).toFloat()
         }
     }
 
-    fun draw(canvas: NativeCanvas, width: Float, height: Float) {
-        if (width <= 0f || height <= 0f) return
+    /** Renders the smooth color field into the reusable 128×72 half-float bitmap. */
+    private fun renderField() {
         val t = orbitTime
         val phaseA = ((t * 0.13) % TWO_PI).toFloat()
         val phaseB = ((t * 0.103) % TWO_PI).toFloat()
         val phaseC = ((t * 0.165) % TWO_PI).toFloat()
         val phaseD = ((t * 0.119) % TWO_PI).toFloat()
 
-        // Smoothly interpolate warp amplitude and falloff softness across styles.
-        val warpAmp = 0.28f * (1f - glowW) + 0.26f * glowW + 0.06f * wavesW
-        val softness = 0.21f - 0.04f * wavesW
+        val wWaves = wavesW
+        val wGlow = glowW
+        val wMesh = 1f - wGlow
+        val doWaves = wWaves > 0.001f
+        val doMesh = wGlow < 0.999f
+        val doGlow = wGlow > 0.001f
 
+        val warpAmp = 0.28f * wMesh + 0.26f * wGlow + 0.06f * wWaves
+        val softness = 0.21f - 0.04f * wWaves
         // Perceptual brightness curve in gamma-2 linear space, tuned dim for dark living rooms.
-        val linearBright = brightness.pow(1.65f) * (0.86f + 0.24f * glowW)
+        val linBright = brightness.pow(1.65f) * (0.86f + 0.24f * wGlow)
 
-        shader.setFloatUniform("uRes", width, height)
-        shader.setFloatUniform("uWarp", phaseA, phaseB, warpAmp, softness)
-        shader.setFloatUniform("uWave", phaseC, phaseD, wavesW, glowW)
-        shader.setFloatUniform("uBright", linearBright)
-        shader.setFloatUniform("uBase", base)
-        shader.setFloatUniform("uPoints", points)
-        shader.setFloatUniform("uColors", colors)
-        // Re-binding ensures HWUI snapshots updated uniforms into this frame's display list.
-        paint.shader = shader
+        // Unpack node coords & colors into locals for tight inner loop on Cortex-A55.
+        val p0x = px[0]; val p0y = py[0]
+        val p1x = px[1]; val p1y = py[1]
+        val p2x = px[2]; val p2y = py[2]
+        val p3x = px[3]; val p3y = py[3]
+        val p4x = px[4]; val p4y = py[4]
+        val p5x = px[5]; val p5y = py[5]
+
+        val c0r = colors[0]; val c0g = colors[1]; val c0b = colors[2]
+        val c1r = colors[3]; val c1g = colors[4]; val c1b = colors[5]
+        val c2r = colors[6]; val c2g = colors[7]; val c2b = colors[8]
+        val c3r = colors[9]; val c3g = colors[10]; val c3b = colors[11]
+        val c4r = colors[12]; val c4g = colors[13]; val c4b = colors[14]
+        val c5r = colors[15]; val c5g = colors[16]; val c5b = colors[17]
+
+        val baseR = base[0] * 0.06f
+        val baseG = base[1] * 0.06f
+        val baseB = base[2] * 0.06f
+
+        val out = halfPixels
+        val vigArr = gridVig
+        val uvxArr = gridUvx
+        val uvyArr = gridUvy
+
+        var pixIdx = 0
+        var outIdx = 0
+        for (y in 0 until TEX_H) {
+            val uvy = uvyArr[y]
+            val sinY = fastSin(uvy * 1.45f + phaseA)
+            val uvy115 = uvy * 1.15f + phaseB
+            val uvy155 = uvy * 1.55f + phaseA
+            for (x in 0 until TEX_W) {
+                val uvx = uvxArr[x]
+                var qx = uvx + warpAmp * (sinY + 0.50f * fastCos(uvx * 1.05f - uvy115))
+                var qy = uvy + warpAmp * (fastCos(uvx * 1.15f - phaseB) + 0.50f * fastSin(uvy155 + uvx * 0.85f))
+
+                var silk = 1f
+                if (doWaves) {
+                    val f1 = fastSin(qx * 1.15f + qy * 1.55f + phaseC) + 0.45f * fastCos(qx * 0.70f - qy * 1.25f - phaseD)
+                    val f2 = fastCos(qx * 0.95f - qy * 1.10f + phaseD * 0.80f) + 0.40f * fastSin(qx * 1.35f + qy * 0.65f - phaseC * 0.70f)
+                    qx += f1 * 0.25f * wWaves
+                    qy += f2 * 0.28f * wWaves
+                    val r = 0.5f + 0.5f * fastSin(f1 * 1.75f - f2 * 0.85f + phaseC * 0.40f)
+                    val smoothR = r * r * (3f - 2f * r)
+                    silk = 1f + (0.20f + 1.28f * smoothR - 1f) * wWaves
+                }
+
+                var rLin = 0f
+                var gLin = 0f
+                var bLin = 0f
+
+                val d0x = qx - p0x; val d0y = qy - p0y; val d02 = d0x * d0x + d0y * d0y
+                val d1x = qx - p1x; val d1y = qy - p1y; val d12 = d1x * d1x + d1y * d1y
+                val d2x = qx - p2x; val d2y = qy - p2y; val d22 = d2x * d2x + d2y * d2y
+                val d3x = qx - p3x; val d3y = qy - p3y; val d32 = d3x * d3x + d3y * d3y
+                val d4x = qx - p4x; val d4y = qy - p4y; val d42 = d4x * d4x + d4y * d4y
+                val d5x = qx - p5x; val d5y = qy - p5y; val d52 = d5x * d5x + d5y * d5y
+
+                if (doMesh) {
+                    val w0t = 1f / (d02 + softness); val w0 = w0t * w0t
+                    val w1t = 1f / (d12 + softness); val w1 = w1t * w1t
+                    val w2t = 1f / (d22 + softness); val w2 = w2t * w2t
+                    val w3t = 1f / (d32 + softness); val w3 = w3t * w3t
+                    val w4t = 1f / (d42 + softness); val w4 = w4t * w4t
+                    val w5t = 1f / (d52 + softness); val w5 = w5t * w5t
+
+                    val invW = (silk * wMesh) / (0.06f + w0 + w1 + w2 + w3 + w4 + w5)
+                    rLin += (baseR + c0r * w0 + c1r * w1 + c2r * w2 + c3r * w3 + c4r * w4 + c5r * w5) * invW
+                    gLin += (baseG + c0g * w0 + c1g * w1 + c2g * w2 + c3g * w3 + c4g * w4 + c5g * w5) * invW
+                    bLin += (baseB + c0b * w0 + c1b * w1 + c2b * w2 + c3b * w3 + c4b * w4 + c5b * w5) * invW
+                }
+
+                if (doGlow) {
+                    val a0t = max(0f, 1f - d02 * 0.88f); val a0 = a0t * a0t * a0t
+                    val a1t = max(0f, 1f - d12 * 0.88f); val a1 = a1t * a1t * a1t
+                    val a2t = max(0f, 1f - d22 * 0.88f); val a2 = a2t * a2t * a2t
+                    val a3t = max(0f, 1f - d32 * 0.88f); val a3 = a3t * a3t * a3t
+                    val a4t = max(0f, 1f - d42 * 0.88f); val a4 = a4t * a4t * a4t
+                    val a5t = max(0f, 1f - d52 * 0.88f); val a5 = a5t * a5t * a5t
+
+                    val gr = c0r * a0 + c1r * a1 + c2r * a2 + c3r * a3 + c4r * a4 + c5r * a5
+                    val gg = c0g * a0 + c1g * a1 + c2g * a2 + c3g * a3 + c4g * a4 + c5g * a5
+                    val gb = c0b * a0 + c1b * a1 + c2b * a2 + c3b * a3 + c4b * a4 + c5b * a5
+
+                    rLin += (gr / (1f + gr * 0.65f)) * wGlow
+                    gLin += (gg / (1f + gg * 0.65f)) * wGlow
+                    bLin += (gb / (1f + gb * 0.65f)) * wGlow
+                }
+
+                val scale = linBright * vigArr[pixIdx++]
+                out[outIdx] = Half.toHalf(sqrt(max(0f, rLin * scale)))
+                out[outIdx + 1] = Half.toHalf(sqrt(max(0f, gLin * scale)))
+                out[outIdx + 2] = Half.toHalf(sqrt(max(0f, bLin * scale)))
+                outIdx += 4
+            }
+        }
+        pixelBuffer.rewind()
+        bitmap.copyPixelsFromBuffer(pixelBuffer)
+        dirty = false
+    }
+
+    fun draw(canvas: NativeCanvas, width: Float, height: Float) {
+        if (width <= 0f || height <= 0f) return
+        if (dirty) renderField()
+        upscaleShader.setFloatUniform("uScale", TEX_W / width, TEX_H / height)
+        upscaleShader.setInputShader("uTex", bitmapShader)
+        paint.shader = upscaleShader
         canvas.drawRect(0f, 0f, width, height, paint)
     }
 
