@@ -26,13 +26,14 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield, Bubbles or Lava lamp, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
+    LAVA_LAMP("Lava lamp"),
     SYSTEM("Google TV"),
 }
 
@@ -130,6 +131,38 @@ data class BubbleOptions(
     }
 }
 
+/** How the Lava lamp screen saver draws blobs: glossy backlit wax, or softer glowing orbs. */
+enum class LavaStyle(val label: String) { CLASSIC("Classic"), GLOW("Glow") }
+
+/** Color palette for the Lava lamp screen saver. */
+enum class LavaColor(val label: String) {
+    WARM("Warm"),
+    SUNSET("Sunset"),
+    VIOLET("Violet"),
+    OCEAN("Ocean"),
+    EMERALD("Emerald"),
+    CYCLE("Cycle"),
+}
+
+/** How many blobs float in the Lava lamp screen saver. */
+enum class LavaBlobs(val label: String, val count: Int) {
+    FEW("Few", 6),
+    MEDIUM("Medium", 9),
+    MANY("Many", 12),
+}
+
+/** How fast blobs rise and sink in the Lava lamp screen saver. */
+enum class LavaSpeed(val label: String) { SLOW("Slow"), MEDIUM("Medium"), FAST("Fast") }
+
+/** The Lava lamp screen saver's options: style, color palette, blob count, speed, and brightness over pure black. */
+data class LavaLampOptions(
+    val style: LavaStyle = LavaStyle.CLASSIC,
+    val color: LavaColor = LavaColor.WARM,
+    val blobs: LavaBlobs = LavaBlobs.MEDIUM,
+    val speed: LavaSpeed = LavaSpeed.MEDIUM,
+    val brightness: Float = 0.85f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -196,6 +229,17 @@ class TvSettings(context: Context) {
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
             brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
             dim = prefs.getBoolean(BUBBLES_DIM, false),
+        ),
+    )
+        private set
+
+    var lavaLamp by mutableStateOf(
+        LavaLampOptions(
+            style = prefs.getString(LAVA_STYLE, null)?.let { n -> LavaStyle.entries.firstOrNull { it.name == n } } ?: LavaStyle.CLASSIC,
+            color = prefs.getString(LAVA_COLOR, null)?.let { n -> LavaColor.entries.firstOrNull { it.name == n } } ?: LavaColor.WARM,
+            blobs = prefs.getString(LAVA_BLOBS, null)?.let { n -> LavaBlobs.entries.firstOrNull { it.name == n } } ?: LavaBlobs.MEDIUM,
+            speed = prefs.getString(LAVA_SPEED, null)?.let { n -> LavaSpeed.entries.firstOrNull { it.name == n } } ?: LavaSpeed.MEDIUM,
+            brightness = prefs.getFloat(LAVA_BRIGHTNESS, LavaLampOptions().brightness),
         ),
     )
         private set
@@ -279,6 +323,15 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateLavaLamp(o: LavaLampOptions) {
+        lavaLamp = o
+        prefs.edit()
+            .putString(LAVA_STYLE, o.style.name).putString(LAVA_COLOR, o.color.name)
+            .putString(LAVA_BLOBS, o.blobs.name).putString(LAVA_SPEED, o.speed.name)
+            .putFloat(LAVA_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -325,6 +378,11 @@ class TvSettings(context: Context) {
         private const val BUBBLES_SIZE = "bubbles_size"
         private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
         private const val BUBBLES_DIM = "bubbles_dim"
+        private const val LAVA_STYLE = "lava_style"
+        private const val LAVA_COLOR = "lava_color"
+        private const val LAVA_BLOBS = "lava_blobs"
+        private const val LAVA_SPEED = "lava_speed"
+        private const val LAVA_BRIGHTNESS = "lava_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
