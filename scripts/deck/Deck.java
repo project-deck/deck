@@ -33,7 +33,7 @@ public class Deck {
 
               ./deck run [app]        build, install and open it (desktop: run it here, in the foreground)
               ./deck install [app]    build and install it, without opening it
-                                      (desktop: install it for this user, Linux and macOS)
+                                      (desktop: install it for this user and start it)
               ./deck build [app]      build it only
               ./deck uninstall [app]  remove it from the device, with its data (desktop: from this computer)
               ./deck logs [app]       follow its log on the device (Ctrl+C stops)
@@ -483,9 +483,6 @@ public class Deck {
         if (command.equals("logs")) throw new Fail("the desktop app logs to the terminal: use ./deck run desktop");
         if (command.equals("stop")) { stopDesktop(); return; }
         if (command.equals("uninstall")) { uninstallDesktop(); return; }
-        if (command.equals("install") && WINDOWS) {
-            throw new Fail("install desktop is Linux and macOS only for now; use deck.cmd run desktop");
-        }
 
         boolean release = o.release();
         Path dist = root.resolve("desktop/build/compose/binaries").resolve(release ? "main-release" : "main").resolve("app");
@@ -507,6 +504,7 @@ public class Deck {
             }
             case "install" -> {
                 if (MAC) installMacDesktop(dist.resolve("Deck.app"), o.setup);
+                else if (WINDOWS) installWindowsDesktop(dist.resolve("Deck"), o.setup);
                 else installDesktop(dist.resolve("Deck"), o.setup);
             }
             default -> throw new IllegalStateException(command);
@@ -523,7 +521,15 @@ public class Deck {
     static final Path DESKTOP_FILE = DATA.resolve("applications/dev.ryly.deck.desktop");
     static final Path ICON_FILE = DATA.resolve("icons/hicolor/scalable/apps/dev.ryly.deck.svg");
     static final Path AUTOSTART_FILE = xdg("XDG_CONFIG_HOME", ".config").resolve("autostart/dev.ryly.deck.desktop");
-    static final String DESKTOP_CONFIG = MAC ? "~/Library/Application Support/deck-desktop" : "~/.config/deck-desktop";
+    static final String DESKTOP_CONFIG = MAC ? "~/Library/Application Support/deck-desktop"
+            : WINDOWS ? "%LOCALAPPDATA%\\deck-desktop" : "~/.config/deck-desktop";
+
+    // Windows: the app in %LOCALAPPDATA%\Programs, a Start menu shortcut, and a Run value in the
+    // registry to start it at login (the app's own Start at login switch writes the same value).
+    static final Path WIN_INSTALL = xdg("LOCALAPPDATA", "AppData/Local").resolve("Programs/Deck");
+    static final Path WIN_SHORTCUT = xdg("APPDATA", "AppData/Roaming").resolve("Microsoft/Windows/Start Menu/Programs/Deck.lnk");
+    static final String WIN_RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    static final String WIN_RUN_VALUE = "Deck";
 
     // macOS: the app in ~/Applications (Launchpad and Spotlight find it) and a LaunchAgent to start it at login.
     static final Path MAC_APP = Path.of(System.getProperty("user.home"), "Applications/Deck.app");
@@ -623,8 +629,67 @@ public class Deck {
                         : autostart ? " It starts at login (in the tray)." : ""));
     }
 
+    // With setup off, the Start menu shortcut and start at login are updated only if they're there.
+    static void installWindowsDesktop(Path app, boolean setup) throws Exception {
+        Path exe = WIN_INSTALL.resolve("Deck.exe");
+        boolean menu = setup || Files.exists(WIN_SHORTCUT), autostart = setup || winAutostart();
+        if (dryRun) {
+            System.out.println("+ install " + app + " to " + WIN_INSTALL + (menu ? ", the Start menu shortcut" : "")
+                    + (autostart ? ", start at login" : "") + ", then start it");
+            return;
+        }
+        stopDesktop();
+        deleteTree(WIN_INSTALL);
+        copyTree(app, WIN_INSTALL);
+        // A shortcut needs Windows' shell, and PowerShell is how to reach it without native code.
+        // Sent encoded, so paths need no quoting on the command line.
+        StringBuilder ps = new StringBuilder("$ErrorActionPreference = 'Stop'\n");
+        if (menu) {
+            ps.append("$s = (New-Object -ComObject WScript.Shell).CreateShortcut(").append(psQuote(WIN_SHORTCUT.toString())).append(")\n")
+                    .append("$s.TargetPath = ").append(psQuote(exe.toString())).append("\n")
+                    .append("$s.WorkingDirectory = ").append(psQuote(WIN_INSTALL.toString())).append("\n")
+                    .append("$s.Save()\n");
+        }
+        if (autostart) {
+            ps.append("Set-ItemProperty -Path ").append(psQuote(WIN_RUN_KEY.replace("HKCU\\", "HKCU:\\")))
+                    .append(" -Name ").append(psQuote(WIN_RUN_VALUE))
+                    .append(" -Value ").append(psQuote("\"" + exe + "\" --hidden")).append("\n");
+        }
+        if (menu || autostart) {
+            String encoded = java.util.Base64.getEncoder().encodeToString(ps.toString().getBytes(StandardCharsets.UTF_16LE));
+            runOrFail(List.of("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                    "adding the Start menu shortcut or start at login failed");
+        }
+        new ProcessBuilder(exe.toString()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectInput(ProcessBuilder.Redirect.from(nullFile())).start();
+        System.out.println("Installed to " + WIN_INSTALL + " and started."
+                + (menu ? " It's in the Start menu" + (autostart ? " and starts at login (in the tray)." : ".")
+                        : autostart ? " It starts at login (in the tray)." : ""));
+    }
+
+    static boolean winAutostart() throws Exception {
+        Process p = new ProcessBuilder("reg.exe", "query", WIN_RUN_KEY, "/v", WIN_RUN_VALUE)
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+        return p.waitFor() == 0;
+    }
+
+    static String psQuote(String s) { return "'" + s.replace("'", "''") + "'"; }
+
     static void uninstallDesktop() throws Exception {
-        if (WINDOWS) throw new Fail("uninstall desktop is Linux and macOS only; nothing was installed here");
+        if (WINDOWS) {
+            if (dryRun) {
+                System.out.println("+ remove " + WIN_INSTALL + ", " + WIN_SHORTCUT + ", start at login");
+                return;
+            }
+            stopDesktop();
+            deleteTree(WIN_INSTALL);
+            Files.deleteIfExists(WIN_SHORTCUT);
+            if (winAutostart()) {
+                runOrFail(List.of("reg.exe", "delete", WIN_RUN_KEY, "/v", WIN_RUN_VALUE, "/f"), "removing start at login failed");
+            }
+            System.out.println("Removed. Pairing and commands are kept in " + DESKTOP_CONFIG + ".");
+            return;
+        }
         if (MAC) {
             if (dryRun) {
                 System.out.println("+ remove " + MAC_APP + ", " + MAC_AGENT);

@@ -1,6 +1,7 @@
 package dev.ryly.deck.desktop.link
 
 import dev.ryly.deck.desktop.sys.HostExec
+import dev.ryly.deck.desktop.sys.Platform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,9 +43,13 @@ class AdbReverse {
     private suspend fun findAdb(): String? {
         if (HostExec.run("adb", "version").code == 0) return "adb"
         val home = System.getProperty("user.home")
-        val sdks = listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"), "$home/Android/Sdk", "$home/Library/Android/sdk")
+        val sdks = listOfNotNull(
+            System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"), "$home/Android/Sdk", "$home/Library/Android/sdk",
+            System.getenv("LOCALAPPDATA")?.let { "$it/Android/Sdk" }, // Windows
+        )
+        val exe = if (Platform.os == "windows") "adb.exe" else "adb"
         // An app started from Finder has no Homebrew on its PATH (HostExec.EXTRA_PATH).
-        return (sdks.map { "$it/platform-tools/adb" } + HostExec.EXTRA_PATH.map { "$it/adb" })
+        return (sdks.map { "$it/platform-tools/$exe" } + HostExec.EXTRA_PATH.map { "$it/adb" })
             .firstOrNull { File(it).canExecute() }
     }
 }

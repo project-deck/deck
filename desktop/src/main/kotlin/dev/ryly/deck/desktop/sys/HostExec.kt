@@ -133,7 +133,7 @@ object HostExec {
         return try {
             Result.success(
                 ProcessBuilder(full)
-                    .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+                    .redirectInput(ProcessBuilder.Redirect.from(File(if (Platform.os == "windows") "NUL" else "/dev/null")))
                     .redirectOutput(stdout)
                     .apply {
                         if (!inFlatpak) {

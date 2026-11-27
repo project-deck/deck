@@ -8,7 +8,7 @@ You are working on the user's live devices. The deck, the desktop session, OBS a
 - **Take your turn.** Other agents test on the same deck. Hold the device lock while you change anything on it ([deck-device](../testing/deck-device.md#taking-turns)). Interrupting the user is fine.
 - **Stay inside Deck:** don't open other apps on the deck.
 - **The TV** is the user's real TV. Stay inside DeckTV (check it's in front before sending keys), never turn off a system app on it without asking, and put back any change your test makes to Home's apps. Details: [tv-device](../testing/tv-device.md).
-- **Desktop session.** Never send real keystrokes, text or mouse input to the user's desktop session (GNOME or macOS). Only F24 on Linux is allowed, read back from the uinput event device; on macOS, none. Desktop tests must not open windows ([desktop](../testing/desktop.md)). Put back any audio volume or mute you change.
+- **Desktop session.** Never send real keystrokes, text or mouse input to the user's desktop session (GNOME, macOS or Windows). Only F24 on Linux is allowed, read back from the uinput event device; on macOS and Windows, none. Desktop tests must not open windows ([desktop](../testing/desktop.md)). Put back any audio volume or mute you change.
 - **Home Assistant** controls real devices in the user's home. Keep tests short and put everything back as it was.
 - **OBS** is the user's live OBS. Read its state freely, but never start or stop streaming, recording or the virtual camera. Ask before switching scenes or changing sources. Put back any mute or volume you change.
 - **Device firmware.** Don't flash partitions without approval. Don't delete `/data/local/tmp/kimg/boot_b.img` (the stock boot backup).

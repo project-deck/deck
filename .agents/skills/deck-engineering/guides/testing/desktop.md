@@ -1,12 +1,12 @@
 # Testing the desktop
 
-Test offscreen only. A test must never open a window in the user's GNOME session or send it real input ([safety](../workflow/safety.md)).
+Test offscreen only. A test must never open a window in the user's desktop session or send it real input ([safety](../workflow/safety.md)).
 
 ## Build and run
 
 ```sh
 ./deck run desktop         # build and run in the foreground (stops a running one first)
-./deck install desktop     # install for this user (menu entry, login autostart) and start it. Linux and macOS
+./deck install desktop     # install for this user (menu entry, login autostart) and start it
 ./deck stop desktop        # quit it
 ./deck uninstall desktop   # remove what install added (pairing in ~/.config/deck-desktop stays)
 ```
@@ -21,6 +21,16 @@ Test offscreen only. A test must never open a window in the user's GNOME session
 - Keystrokes and media keys need Accessibility. macOS gives it to the app that started Deck: the terminal for `./deck run desktop`, Deck.app when opened from Finder or `./deck install`.
 - Now Playing state and seeking need `media-control` (Homebrew). Without it, play/pause, next and previous are sent as media keys.
 - Backends are in `sys/Mac*.kt`. For a read-only check of one, a throwaway `main` run with `java -cp "desktop/build/libs/desktop.jar:Deck.app/Contents/app/*"` is enough; delete it afterwards.
+
+## Windows
+
+- Use `deck.cmd` (from cmd or PowerShell). It needs a JDK 21 with `jpackage` (Temurin: `winget install EclipseAdoptium.Temurin.21.JDK`). The Android SDK isn't needed for the desktop app.
+- The build is `desktop/build/compose/binaries/main/app/Deck/Deck.exe`. Install copies it to `%LOCALAPPDATA%\Programs\Deck`, adds a Start menu shortcut, and starts it at login through the `Deck` value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (the app's Start at login switch writes the same value).
+- Settings live in `%LOCALAPPDATA%\deck-desktop`.
+- Nothing needs setting up: keystrokes go through `SendInput`, volume through Core Audio, Now Playing through the system media controls (GSMTC, WinRT). Keystrokes don't reach apps running as administrator.
+- The first run asks Windows Defender Firewall to allow Deck. Without Allow on private networks, decks can't reach it over Wi-Fi.
+- Backends are in `sys/Win*.kt`, with JNA bindings and COM and WinRT calls by vtable index in `WinNative.kt`. For a read-only check, run a throwaway `.java` file with `java -cp "desktop/build/compose/binaries/main/app/Deck/app/*" Probe.java`; delete it afterwards.
+- Git Bash mangles `cmd /c` arguments; run `deck.cmd` through `powershell.exe -Command` instead.
 
 ## Offscreen snapshots
 
@@ -42,7 +52,9 @@ setsid nohup desktop/build/compose/binaries/main/app/Deck/bin/Deck >/dev/null 2>
 open -a ~/Applications/Deck.app --args --hidden   # macOS, if it was installed
 ```
 
-To find it, use `pgrep -x Deck`, never `pkill -f`.
+On Windows, start `%LOCALAPPDATA%\Programs\Deck\Deck.exe --hidden` if it was installed.
+
+To find it, use `pgrep -x Deck` (Windows: `tasklist /FI "IMAGENAME eq Deck.exe"`, then `taskkill /PID`), never `pkill -f`.
 
 ## Debugging
 

@@ -479,10 +479,10 @@ class Hub(private val scope: CoroutineScope) {
     private fun reply(conn: DeckConn, id: Long, r: Pair<Boolean, String?>) = reply(conn, id, r.first, r.second)
     private fun reply(conn: DeckConn, id: Long, ok: Boolean, message: String?) { conn.out.trySend(PcMsg.Result(id, ok, message)) }
 
-    /** Runs through `sh -c`; waits up to 3 s for the exit code, longer-running commands count as started. */
+    /** Runs through the shell ([Platform.shell]); waits up to 3 s for the exit code, longer-running commands count as started. */
     private suspend fun runCommand(cmd: CommandDto): Pair<Boolean, String?> {
         if (!config.allowCommands) return (false to "Commands are turned off").also { note("Blocked: ${cmd.name}", false) }
-        val r = HostExec.launch("sh", "-c", cmd.command, waitMs = 3000)
+        val r = HostExec.launch(*Platform.shell(cmd.command), waitMs = 3000)
         val ok = r.code == null || r.code == 0
         note(if (ok) "Ran ${cmd.name}" else "${cmd.name} failed (${r.code}): ${r.stderr.take(120)}", ok)
         return ok to (if (ok) null else r.stderr.lineSequence().firstOrNull { it.isNotBlank() } ?: "Exit ${r.code}")

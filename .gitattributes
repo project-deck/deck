@@ -5,8 +5,9 @@
 *.sh text eol=lf
 gradlew text eol=lf
 
-# Windows batch scripts
+# Windows batch scripts (cmd.exe misreads labels and goto in LF-only files)
 *.bat text eol=crlf
+*.cmd text eol=crlf
 
 # Source, docs, and config
 *.kt text eol=lf

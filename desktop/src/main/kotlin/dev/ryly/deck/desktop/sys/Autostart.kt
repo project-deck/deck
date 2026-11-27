@@ -3,9 +3,10 @@ package dev.ryly.deck.desktop.sys
 import java.io.File
 
 /**
- * Starting Deck at login, hidden in the tray or menu bar. Writes the same files as
+ * Starting Deck at login, hidden in the tray or menu bar. Writes the same things as
  * `./deck install desktop` (scripts/deck/Deck.java): a LaunchAgent on macOS, an XDG autostart entry
- * on Linux. Points at the installed app when there is one, otherwise at the running launcher.
+ * on Linux, a Run value in the registry on Windows. Points at the installed app when there is one,
+ * otherwise at the running launcher.
  */
 object Autostart {
     private const val LABEL = "dev.ryly.deck.desktop"
@@ -19,27 +20,33 @@ object Autostart {
     private val linuxEntry = File(xdg("XDG_CONFIG_HOME", ".config"), "autostart/$LABEL.desktop")
     private val linuxInstalled = File(xdg("XDG_DATA_HOME", ".local/share"), "deck-desktop/Deck/bin/Deck")
     private val linuxIcon = File(xdg("XDG_DATA_HOME", ".local/share"), "icons/hicolor/scalable/apps/dev.ryly.deck.svg")
+    private val winInstalled = File(System.getenv("LOCALAPPDATA") ?: "$home/AppData/Local", "Programs/Deck/Deck.exe")
+    /** HKCU's Run key: Task Manager's Startup apps lists it, and can turn it off. */
+    private const val WIN_RUN = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    private const val WIN_VALUE = "Deck"
 
     /** The running launcher: jpackage sets this. Null when run from Gradle or an IDE. */
     private val launcher: File? = System.getProperty("jpackage.app-path")?.let(::File)?.takeIf { it.exists() }
 
-    /** What to start at login: Deck.app on macOS, the launcher binary on Linux. */
+    /** What to start at login: Deck.app on macOS, the launcher binary on Linux and Windows. */
     private val target: File?
         get() = when (Platform.os) {
             "macos" -> macInstalled.takeIf { it.exists() }
                 // .../Deck.app/Contents/MacOS/Deck
                 ?: launcher?.parentFile?.parentFile?.parentFile?.takeIf { it.name.endsWith(".app") }
             "linux" -> if (HostExec.inFlatpak) null else linuxInstalled.takeIf { it.exists() } ?: launcher
+            "windows" -> winInstalled.takeIf { it.exists() } ?: launcher
             else -> null
         }
 
-    /** Whether this build can start at login (an installed or packaged app, on macOS or Linux). */
+    /** Whether this build can start at login (an installed or packaged app). */
     val available: Boolean get() = target != null
 
     val enabled: Boolean
         get() = when (Platform.os) {
             "macos" -> macAgent.exists()
             "linux" -> linuxEntry.exists()
+            "windows" -> WinNative.regString(WIN_RUN, WIN_VALUE) != null
             else -> false
         }
 
@@ -48,6 +55,8 @@ object Autostart {
         when (Platform.os) {
             "macos" -> if (on) writeMac(target ?: return false) else macAgent.delete()
             "linux" -> if (on) writeLinux(target ?: return false) else linuxEntry.delete()
+            "windows" -> if (on) WinNative.setRegString(WIN_RUN, WIN_VALUE, "\"${(target ?: return false).path}\" --hidden")
+                else WinNative.deleteRegValue(WIN_RUN, WIN_VALUE)
             else -> return false
         }
         enabled == on

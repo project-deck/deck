@@ -14,7 +14,13 @@ set "OLD="
 if exist "%OUT%\stamp.txt" set /p OLD=<"%OUT%\stamp.txt"
 if exist "%OUT%\Deck.class" if "!OLD!"=="!STAMP!" goto run
 if exist "%OUT%" rmdir /s /q "%OUT%"
-"%BIN%javac" -nowarn -encoding UTF-8 -d "%OUT%" "%SRC%\*.java"
+mkdir "%OUT%"
+rem javac doesn't expand *.java on Windows: list the sources in a file (with / so \ isn't an escape).
+(for %%F in ("%SRC%\*.java") do (
+    set "F=%%~fF"
+    echo "!F:\=/!"
+)) >"%OUT%\sources.txt"
+"%BIN%javac" -nowarn -encoding UTF-8 -d "%OUT%" "@%OUT%\sources.txt"
 if errorlevel 1 (
     echo deck: couldn't compile the tool. It needs JDK 17 or newer: install one, or set JAVA_HOME. 1>&2
     exit /b 1

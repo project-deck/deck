@@ -47,6 +47,7 @@ import dev.ryly.deck.desktop.sys.Platform
 import dev.ryly.deck.desktop.sys.MacTray
 import dev.ryly.deck.desktop.sys.NativeTray
 import dev.ryly.deck.desktop.sys.SniTray
+import dev.ryly.deck.desktop.sys.WinTray
 import dev.ryly.deck.desktop.ui.AddDeckScreen
 import dev.ryly.deck.desktop.ui.AppNav
 import dev.ryly.deck.desktop.ui.CommandsScreen
@@ -131,12 +132,14 @@ fun main(args: Array<String>) {
                     NativeTray.Item("Quit") { quit() },
                 )
             }
-            // A monochrome icon the system colors: a StatusNotifierItem on Linux (the shell draws the
-            // menu), a template image in the macOS menu bar. AWT's tray, in color, only without either.
+            // A monochrome icon that matches the system: a StatusNotifierItem on Linux (the shell draws
+            // the menu), a template image in the macOS menu bar, white or black to match the Windows
+            // taskbar. AWT's tray, in color, only without any of them.
             val tray: NativeTray? = remember {
                 when (Platform.os) {
                     "linux" -> SniTray.create(items) { show() }
                     "macos" -> MacTray.create(items) { show() }
+                    "windows" -> WinTray.create(items) { show() }
                     else -> null
                 }
             }

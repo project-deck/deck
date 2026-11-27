@@ -71,7 +71,11 @@ class Mdns {
 internal fun lanAddresses(): Set<InetAddress> = runCatching {
     NetworkInterface.getNetworkInterfaces().toList()
         .filter { it.isUp && !it.isLoopback && !it.isVirtual && !it.name.startsWith("docker") && !it.name.startsWith("veth") && !it.name.startsWith("virbr") }
+        // Windows names adapters by number; its WSL, Hyper-V and VM switches show in the display name.
+        .filter { n -> VM_ADAPTERS.none { n.displayName.orEmpty().contains(it, ignoreCase = true) } }
         .flatMap { it.inetAddresses.toList() }
         .filter { it is Inet4Address && it.isSiteLocalAddress }
         .toSet()
 }.getOrDefault(emptySet())
+
+private val VM_ADAPTERS = listOf("Hyper-V", "vEthernet", "VirtualBox", "VMware")

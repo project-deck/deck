@@ -75,11 +75,12 @@ object AppIcon {
     private fun glyph(connected: Boolean): Path2D = path(boxes(connected))
 
     /**
-     * The glyph in black on a transparent [size] px square, about [glyph] px across, centered. For
-     * a macOS template image: the menu bar uses only its alpha. Tiles, gaps and outlines are
-     * whole pixels, so the glyph stays sharp at 1x too.
+     * The glyph in [color] (black by default) on a transparent [size] px square, about [glyph] px
+     * across, centered. For a macOS template image (the menu bar uses only its alpha) and the
+     * Windows tray (white or black to match the taskbar). Tiles, gaps and outlines are whole
+     * pixels, so the glyph stays sharp at 1x too.
      */
-    fun trayMono(size: Int, glyph: Double, connected: Boolean): BufferedImage {
+    fun trayMono(size: Int, glyph: Double, connected: Boolean, color: Color = Color.BLACK): BufferedImage {
         val k = glyph / GLYPH
         val tile = Math.round(TILE * k).toDouble()
         val gap = Math.round(GAP * k).coerceAtLeast(1).toDouble()
@@ -89,7 +90,7 @@ object AppIcon {
         val g = img.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-        g.color = Color.BLACK
+        g.color = color
         g.translate(at, at)
         g.fill(path(boxes(connected, tile, gap, RADIUS * k, ring)))
         g.dispose()

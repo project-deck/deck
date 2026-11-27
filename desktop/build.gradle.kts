@@ -53,7 +53,9 @@ compose.desktop {
             // docs/desktop.md for the Flatpak plan. No installer formats on purpose.
             packageName = "Deck"
             packageVersion = "0.1.0"
-            description = "Desktop companion for the Deck macro pad"
+            // Windows shows Deck.exe's description as its name (Task Manager, Startup apps, the
+            // volume mixer), so there it's just the name.
+            description = if (System.getProperty("os.name").startsWith("Windows")) "Deck" else "Desktop companion for the Deck macro pad"
             modules("java.naming", "jdk.unsupported", "java.management", "jdk.security.auth", "java.net.http")
             // macOS: `createDistributable` makes Deck.app. No installer formats here either.
             macOS {
@@ -62,6 +64,10 @@ compose.desktop {
                 // jpackage rejects a version starting with 0 on macOS.
                 packageVersion = "1.0.0"
                 iconFile.set(project.file("icon.icns"))
+            }
+            // Windows: `createDistributable` makes a Deck folder with Deck.exe. No installer either.
+            windows {
+                iconFile.set(project.file("icon.ico"))
             }
         }
     }

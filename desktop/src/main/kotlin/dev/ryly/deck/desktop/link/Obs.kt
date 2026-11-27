@@ -164,10 +164,12 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
                 _problem.value = null
             } else {
                 val (port, password) = resolve(cfg)
+                // Nothing answers: OBS is closed, or open with its WebSocket server turned off.
+                fun unreachable() = if (cfg.auto && localServerOff()) "Turn on OBS's WebSocket server: Tools › WebSocket Server Settings" else "OBS isn't running"
                 val error = runCatching { session(cfg.host, port, password) }.fold({ it }, { e ->
                     when (e) {
-                        is ConnectException, is HttpTimeoutException -> "OBS isn't running"
-                        is java.util.concurrent.CompletionException -> if (e.cause is ConnectException || e.cause is HttpTimeoutException) "OBS isn't running" else e.cause?.message ?: e.message
+                        is ConnectException, is HttpTimeoutException -> unreachable()
+                        is java.util.concurrent.CompletionException -> if (e.cause is ConnectException || e.cause is HttpTimeoutException) unreachable() else e.cause?.message ?: e.message
                         else -> e.message ?: e::class.simpleName
                     }
                 })
@@ -406,7 +408,7 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
     }
 
     companion object {
-        /** obs-websocket's settings file (native OBS, then the Flatpak), most recently changed first. */
+        /** obs-websocket's settings file (native OBS, the Flatpak, macOS, Windows), most recently changed first. */
         private val settingsFiles: List<File> get() {
             val home = System.getProperty("user.home")
             val config = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "$home/.config"
@@ -415,6 +417,7 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
                 File(config, file),
                 File(home, ".var/app/com.obsproject.Studio/config/$file"),
                 File(home, "Library/Application Support/$file"), // macOS
+                File(System.getenv("APPDATA") ?: "$home/AppData/Roaming", file), // Windows
             ).filter { it.isFile }.sortedByDescending { it.lastModified() }
         }
 
@@ -425,6 +428,13 @@ class ObsLink(private val scope: CoroutineScope, private val config: () -> ObsCo
             val port = o.int("server_port") ?: 4455
             val password = if (o.bool("auth_required") == false) null else o.str("server_password")?.ifEmpty { null }
             return port to password
+        }
+
+        /** The local OBS's WebSocket server is turned off in its settings (OBS may still be running). */
+        fun localServerOff(): Boolean {
+            val f = settingsFiles.firstOrNull() ?: return false
+            val o = runCatching { Json.parseToJsonElement(f.readText()).jsonObject }.getOrNull() ?: return false
+            return o.bool("server_enabled") == false
         }
     }
 }

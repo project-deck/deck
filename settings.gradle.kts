@@ -16,7 +16,7 @@ rootProject.name = "RetroidDeck"
 
 // Android deck (home app + macro pad)
 include(":app")
-// Desktop companion (Compose Multiplatform, Linux first)
+// Desktop companion (Compose Multiplatform: Linux, macOS, Windows)
 include(":desktop")
 // Deck Keyboard: standalone gamepad-first keyboard (input method)
 include(":keyboard")

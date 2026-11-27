@@ -44,14 +44,18 @@ private fun defaultName(): String =
 fun sha256Hex(s: String): String = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
 /**
- * `$XDG_CONFIG_HOME/deck-desktop` (Flatpak maps this into the sandbox), or on macOS
- * `~/Library/Application Support/deck-desktop`.
+ * `$XDG_CONFIG_HOME/deck-desktop` (Flatpak maps this into the sandbox), on macOS
+ * `~/Library/Application Support/deck-desktop`, on Windows `%LOCALAPPDATA%\deck-desktop` (local,
+ * not roaming: the pairing and certificate belong to this PC).
  */
 object Paths {
     val dir: File by lazy {
         val home = System.getProperty("user.home")
-        val base = if (Platform.os == "macos") "$home/Library/Application Support"
-        else System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "$home/.config"
+        val base = when (Platform.os) {
+            "macos" -> "$home/Library/Application Support"
+            "windows" -> System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() } ?: "$home/AppData/Local"
+            else -> System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "$home/.config"
+        }
         File(base, "deck-desktop").apply { mkdirs(); restrict(this, dir = true) }
     }
 
