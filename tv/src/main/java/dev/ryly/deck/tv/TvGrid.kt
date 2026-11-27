@@ -167,6 +167,8 @@ fun TvGrid(
     var lastFocused by remember { mutableStateOf<String?>(null) }
     // The cell with focus now; null while focus is outside the grid.
     val focusedKey = remember { arrayOfNulls<String>(1) }
+    // Focus was last in the grid, not gone up to the top bar: a popup closing brings it back here.
+    val inGrid = remember { booleanArrayOf(false) }
     val entryKey = lastFocused?.takeIf { it in keys && nav.rowOf[keys.indexOf(it)] >= 0 } ?: first
     // The column Up and Down keep to, past the full-width All apps row.
     val column = remember { intArrayOf(0) }
@@ -222,13 +224,13 @@ fun TvGrid(
 
     // A target goes once the grid has laid out the cells it might be after, and before a closing
     // popup's own focus handling (80 ms) can put focus somewhere else. Coming in from a popup,
-    // the screen's focus restorer sends focus to the cell that opened it (moved, if the app was
-    // just added; the first cell, if it was just removed), so focus landing on any other cell
-    // while a target is [pending] goes straight on to the target.
+    // focus goes to the target, or else back to the cell that had it (the screen's own focus
+    // restorer would send it to the first cell). Focus landing on any other cell while a target
+    // is [pending] goes straight on to the target.
     val layer = LocalFocusLayer.current
     val pending = remember { arrayOfNulls<String>(1) }
     DisposableEffect(layer) {
-        layer?.restoreFocus = { pending[0]?.let(::focusKey) ?: false }
+        layer?.restoreFocus = { (pending[0] ?: lastFocused.takeIf { inGrid[0] })?.let(::focusKey) ?: false }
         onDispose { layer?.restoreFocus = null }
     }
     LaunchedEffect(focusTarget) {
@@ -258,7 +260,10 @@ fun TvGrid(
         if (r < 0) return false
         fun toRow(to: Int) = n.rows[to].let { focusAt(it[minOf(column[0], it.lastIndex)], onlyVisible = true) }
         return when (e.key) {
-            Key.DirectionUp -> { if (r == 0) onTopEdge() else toRow(r - 1); true }
+            Key.DirectionUp -> {
+                if (r == 0) { inGrid[0] = false; onTopEdge() } else toRow(r - 1)
+                true
+            }
             Key.DirectionDown -> { if (r < n.rows.lastIndex) toRow(r + 1); true }
             Key.DirectionLeft -> n.colOf[i] == 0
             Key.DirectionRight -> n.colOf[i] == n.rows[r].lastIndex
@@ -305,6 +310,7 @@ fun TvGrid(
                                 return@onFocusChanged
                             }
                             focusedKey[0] = key
+                            inGrid[0] = true
                             val waiting = pending[0]
                             if (waiting != null) {
                                 pending[0] = null
