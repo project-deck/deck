@@ -74,6 +74,7 @@ import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_g_auto_awesome
 import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
+import dev.ryly.deck.res.ic_g_diamond
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
 import dev.ryly.deck.res.ic_g_tv
@@ -93,7 +94,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import java.util.Locale
 import kotlin.random.Random
 
-// The screen savers: DeckTV's Clock (Ribbons is in Ribbons.kt, Fireplace is in Fireplace.kt, Starfield is in Starfield.kt, Bubbles is in Bubbles.kt), and the Screen savers screen that picks them and sets their
+// The screen savers: DeckTV's Clock (Ribbons is in Ribbons.kt, Fireplace is in Fireplace.kt, Starfield is in Starfield.kt, Bubbles is in Bubbles.kt, Mystify is in Mystify.kt), and the Screen savers screen that picks them and sets their
 // options over a full-screen preview.
 
 private val Saver.icon: DrawableResource
@@ -103,6 +104,7 @@ private val Saver.icon: DrawableResource
         Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
         Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
         Saver.BUBBLES -> Res.drawable.ic_g_bubble_chart
+        Saver.MYSTIFY -> Res.drawable.ic_g_diamond
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -147,7 +149,7 @@ private fun ClockFace(o: ClockOptions, color: Color, modifier: Modifier = Modifi
 }
 
 /**
- * DeckTV's own screen saver, [saver]: Clock, Ribbons, Fireplace, Starfield or Bubbles. Any button wakes it
+ * DeckTV's own screen saver, [saver]: Clock, Ribbons, Fireplace, Starfield, Bubbles or Mystify. Any button wakes it
  * (MainActivity), and that press does nothing else. Bubbles is see-through: DeckTV shows under it.
  */
 @Composable
@@ -158,6 +160,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.FIREPLACE -> Fireplace(s.fireplace)
             Saver.STARFIELD -> Starfield(s.starfield)
             Saver.BUBBLES -> Bubbles(s.bubbles)
+            Saver.MYSTIFY -> Mystify(s.mystify)
             else -> ClockSaver(s.clock)
         }
     }
@@ -279,6 +282,15 @@ private fun BubbleOptionsList(o: BubbleOptions, change: (BubbleOptions) -> Unit)
     Translucent { SwitchRow("Dim screen", o.dim) { change(o.copy(dim = it)) } }
 }
 
+@Composable
+private fun MystifyOptionsList(o: MystifyOptions, change: (MystifyOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", MystifyStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Shapes", MystifyOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
+    Translucent { ChoiceRow("Sides", MystifyOptions.SIDES.map { it to "$it" }, o.sides) { change(o.copy(sides = it)) } }
+    Translucent { ChoiceRow("Trails", MystifyTrails.entries.map { it to it.label }, o.trails) { change(o.copy(trails = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -317,6 +329,7 @@ fun SaversScreen(state: TvState) {
                 Saver.FIREPLACE -> Fireplace(s.fireplace)
                 Saver.STARFIELD -> Starfield(s.starfield)
                 Saver.BUBBLES -> Bubbles(s.bubbles, fillSeconds = PREVIEW_FILL)
+                Saver.MYSTIFY -> Mystify(s.mystify)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -383,6 +396,7 @@ fun SaversScreen(state: TvState) {
                     Saver.FIREPLACE -> FireplaceOptionsList(s.fireplace, s::updateFireplace)
                     Saver.STARFIELD -> StarfieldOptionsList(s.starfield, s::updateStarfield)
                     Saver.BUBBLES -> BubbleOptionsList(s.bubbles, s::updateBubbles)
+                    Saver.MYSTIFY -> MystifyOptionsList(s.mystify, s::updateMystify)
                     Saver.SYSTEM -> {}
                 }
             }
