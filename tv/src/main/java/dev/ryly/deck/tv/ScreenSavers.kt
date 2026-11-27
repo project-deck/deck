@@ -76,6 +76,7 @@ import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
+import dev.ryly.deck.res.ic_g_stream
 import dev.ryly.deck.res.ic_g_tv
 import dev.ryly.deck.res.ic_schedule
 import dev.ryly.deck.res.ic_settings
@@ -103,6 +104,7 @@ private val Saver.icon: DrawableResource
         Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
         Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
         Saver.BUBBLES -> Res.drawable.ic_g_bubble_chart
+        Saver.HARMONOGRAPH -> Res.drawable.ic_g_stream
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -158,6 +160,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.FIREPLACE -> Fireplace(s.fireplace)
             Saver.STARFIELD -> Starfield(s.starfield)
             Saver.BUBBLES -> Bubbles(s.bubbles)
+            Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
             else -> ClockSaver(s.clock)
         }
     }
@@ -279,6 +282,14 @@ private fun BubbleOptionsList(o: BubbleOptions, change: (BubbleOptions) -> Unit)
     Translucent { SwitchRow("Dim screen", o.dim) { change(o.copy(dim = it)) } }
 }
 
+@Composable
+private fun HarmonographOptionsList(o: HarmonographOptions, change: (HarmonographOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", HarmonographStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Color", HarmonographColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
+    Translucent { ChoiceRow("Speed", HarmonographSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -317,6 +328,7 @@ fun SaversScreen(state: TvState) {
                 Saver.FIREPLACE -> Fireplace(s.fireplace)
                 Saver.STARFIELD -> Starfield(s.starfield)
                 Saver.BUBBLES -> Bubbles(s.bubbles, fillSeconds = PREVIEW_FILL)
+                Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -383,6 +395,7 @@ fun SaversScreen(state: TvState) {
                     Saver.FIREPLACE -> FireplaceOptionsList(s.fireplace, s::updateFireplace)
                     Saver.STARFIELD -> StarfieldOptionsList(s.starfield, s::updateStarfield)
                     Saver.BUBBLES -> BubbleOptionsList(s.bubbles, s::updateBubbles)
+                    Saver.HARMONOGRAPH -> HarmonographOptionsList(s.harmonograph, s::updateHarmonograph)
                     Saver.SYSTEM -> {}
                 }
             }

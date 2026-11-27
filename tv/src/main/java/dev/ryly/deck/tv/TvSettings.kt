@@ -26,13 +26,14 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield, Bubbles or Harmonograph, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
+    HARMONOGRAPH("Harmonograph"),
     SYSTEM("Google TV"),
 }
 
@@ -130,6 +131,38 @@ data class BubbleOptions(
     }
 }
 
+/** Curve style for the Harmonograph screen saver: damped pendulums, spirograph rosettes, or twin pens. */
+enum class HarmonographStyle(val label: String) {
+    PENDULUM("Pendulum"),
+    SPIROGRAPH("Spirograph"),
+    DUAL("Dual"),
+}
+
+/** Color palette for the Harmonograph screen saver. */
+enum class HarmonographColor(val label: String) {
+    SPECTRUM("Spectrum"),
+    GOLD("Gold"),
+    NEON("Neon"),
+    EMBER("Ember"),
+    ICE("Ice"),
+    MONO("Mono"),
+}
+
+/** Drawing speed for the Harmonograph screen saver. */
+enum class HarmonographSpeed(val label: String) {
+    SLOW("Slow"),
+    MEDIUM("Medium"),
+    FAST("Fast"),
+}
+
+/** The Harmonograph screen saver's options: curve style, color palette, speed, and brightness over pure black. */
+data class HarmonographOptions(
+    val style: HarmonographStyle = HarmonographStyle.PENDULUM,
+    val color: HarmonographColor = HarmonographColor.SPECTRUM,
+    val speed: HarmonographSpeed = HarmonographSpeed.MEDIUM,
+    val brightness: Float = 0.85f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -196,6 +229,16 @@ class TvSettings(context: Context) {
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
             brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
             dim = prefs.getBoolean(BUBBLES_DIM, false),
+        ),
+    )
+        private set
+
+    var harmonograph by mutableStateOf(
+        HarmonographOptions(
+            style = prefs.getString(HARMONOGRAPH_STYLE, null)?.let { n -> HarmonographStyle.entries.firstOrNull { it.name == n } } ?: HarmonographStyle.PENDULUM,
+            color = prefs.getString(HARMONOGRAPH_COLOR, null)?.let { n -> HarmonographColor.entries.firstOrNull { it.name == n } } ?: HarmonographColor.SPECTRUM,
+            speed = prefs.getString(HARMONOGRAPH_SPEED, null)?.let { n -> HarmonographSpeed.entries.firstOrNull { it.name == n } } ?: HarmonographSpeed.MEDIUM,
+            brightness = prefs.getFloat(HARMONOGRAPH_BRIGHTNESS, HarmonographOptions().brightness),
         ),
     )
         private set
@@ -279,6 +322,14 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateHarmonograph(o: HarmonographOptions) {
+        harmonograph = o
+        prefs.edit()
+            .putString(HARMONOGRAPH_STYLE, o.style.name).putString(HARMONOGRAPH_COLOR, o.color.name)
+            .putString(HARMONOGRAPH_SPEED, o.speed.name).putFloat(HARMONOGRAPH_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -325,6 +376,10 @@ class TvSettings(context: Context) {
         private const val BUBBLES_SIZE = "bubbles_size"
         private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
         private const val BUBBLES_DIM = "bubbles_dim"
+        private const val HARMONOGRAPH_STYLE = "harmonograph_style"
+        private const val HARMONOGRAPH_COLOR = "harmonograph_color"
+        private const val HARMONOGRAPH_SPEED = "harmonograph_speed"
+        private const val HARMONOGRAPH_BRIGHTNESS = "harmonograph_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
