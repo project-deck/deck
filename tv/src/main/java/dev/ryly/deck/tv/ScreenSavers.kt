@@ -72,11 +72,11 @@ import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_g_auto_awesome
+import dev.ryly.deck.res.ic_g_brush
 import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
-import dev.ryly.deck.res.ic_g_stream
 import dev.ryly.deck.res.ic_g_tv
 import dev.ryly.deck.res.ic_schedule
 import dev.ryly.deck.res.ic_settings
@@ -104,7 +104,7 @@ private val Saver.icon: DrawableResource
         Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
         Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
         Saver.BUBBLES -> Res.drawable.ic_g_bubble_chart
-        Saver.HARMONOGRAPH -> Res.drawable.ic_g_stream
+        Saver.HARMONOGRAPH -> Res.drawable.ic_g_brush
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 

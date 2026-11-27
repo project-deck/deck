@@ -60,15 +60,15 @@ fun Harmonograph(o: HarmonographOptions, modifier: Modifier = Modifier) {
     }
 }
 
-private const val MAX_POINTS = 1500
+private const val MAX_POINTS = 1800
 private const val LANES = 5
 private const val NIB_TEX = 48
 private const val TWO_PI = (2.0 * PI).toFloat()
 
 /** Cross-section offsets (in pixels at 1080p) and alpha/white weights for the glowing ink filament. */
-private val LANE_OFF = floatArrayOf(-5.6f, -1.5f, 0.0f, 1.5f, 5.6f)
-private val LANE_ALPHA = floatArrayOf(0.00f, 0.34f, 0.88f, 0.34f, 0.00f)
-private val LANE_WHITE = floatArrayOf(0.00f, 0.08f, 0.52f, 0.08f, 0.00f)
+private val LANE_OFF = floatArrayOf(-6.4f, -1.7f, 0.0f, 1.7f, 6.4f)
+private val LANE_ALPHA = floatArrayOf(0.00f, 0.42f, 0.96f, 0.42f, 0.00f)
+private val LANE_WHITE = floatArrayOf(0.00f, 0.12f, 0.58f, 0.12f, 0.00f)
 
 /** Drawing pace multiplier for each [HarmonographSpeed]. */
 private fun HarmonographSpeed.rate(): Float = when (this) {
@@ -90,8 +90,8 @@ private val NIB_SHADER: BitmapShader by lazy {
         val r2 = dx * dx + dy * dy
         val v = if (r2 >= 1f) 0f else {
             val edge = (1f - r2).let { it * it }
-            val core = exp(-r2 * 18f)
-            val halo = 0.42f * exp(-r2 * 3.2f)
+            val core = exp(-r2 * 10f)
+            val halo = 0.58f * exp(-r2 * 2.4f)
             min(1f, (core + halo) * edge)
         }
         pixels[y * NIB_TEX + x] = ((v * 255f).toInt() shl 24) or 0xFFFFFF
@@ -459,8 +459,8 @@ private class PenTrail {
         ensureGeometry(rx, ry, scale)
 
         val n = count
-        val tailHotLen = 42f
-        val effectiveAlpha = slotAlpha * brightness * 0.62f
+        val tailHotLen = 58f
+        val effectiveAlpha = slotAlpha * brightness * 0.78f
 
         for (i in 0 until n) {
             val p = prog[i]
@@ -475,11 +475,11 @@ private class PenTrail {
             }
 
             val rgb = sampleColor(colorMode, baseHue + hueOffset, hueSpan, p, secondary)
-            val pointAlpha = startFade * effectiveAlpha * (1f + 0.55f * hot)
+            val pointAlpha = startFade * effectiveAlpha * (1f + 0.65f * hot)
             val rowBase = i * LANES
             for (c in 0 until LANES) {
                 val a = (LANE_ALPHA[c] * pointAlpha).coerceIn(0f, 1f)
-                val w = (LANE_WHITE[c] + hot * 0.42f).coerceIn(0f, 1f)
+                val w = (LANE_WHITE[c] + hot * 0.48f).coerceIn(0f, 1f)
                 colors[rowBase + c] = tintRgb(rgb, w, a)
             }
         }
@@ -498,14 +498,14 @@ private class PenTrail {
         if (nibStrength > 0.01f) {
             val tipX = headX * rx
             val tipY = headY * ry
-            val r = 28f * scale
+            val r = 44f * scale
             nibVerts[0] = tipX - r; nibVerts[1] = tipY - r
             nibVerts[2] = tipX + r; nibVerts[3] = tipY - r
             nibVerts[4] = tipX + r; nibVerts[5] = tipY + r
             nibVerts[6] = tipX - r; nibVerts[7] = tipY + r
 
             val tipRgb = sampleColor(colorMode, baseHue + hueOffset, hueSpan, prog[n - 1], secondary)
-            val nibArgb = tintRgb(tipRgb, 0.72f, nibStrength.coerceIn(0f, 1f))
+            val nibArgb = tintRgb(tipRgb, 0.85f, nibStrength.coerceIn(0f, 1f))
             nibColors[0] = nibArgb; nibColors[1] = nibArgb
             nibColors[2] = nibArgb; nibColors[3] = nibArgb
 
@@ -563,8 +563,8 @@ private class FigureSlot {
         hueSpan = 55f + Random.nextFloat() * 65f
         dualHueOffset = if (Random.nextBoolean()) 125f + Random.nextFloat() * 55f else -(125f + Random.nextFloat() * 55f)
 
-        offsetX = (Random.nextFloat() * 2f - 1f) * 0.09f
-        offsetY = (Random.nextFloat() * 2f - 1f) * 0.055f
+        offsetX = (Random.nextFloat() * 2f - 1f) * 0.12f
+        offsetY = (Random.nextFloat() * 2f - 1f) * 0.035f
         baseAngleDeg = Random.nextFloat() * 360f
         rotSpeedDeg = (if (Random.nextBoolean()) 1f else -1f) * (0.75f + Random.nextFloat() * 0.75f)
         driftFreqX = 0.07f + Random.nextFloat() * 0.05f
@@ -726,8 +726,9 @@ private class HarmonographSim {
         if (width == w && height == h) return
         w = width
         h = height
-        ry = h * 0.41f
-        rx = min(w * 0.37f, h * 0.48f)
+        val r = min(w * 0.36f, h * 0.41f)
+        rx = r
+        ry = r
     }
 
     fun advance(seconds: Float, o: HarmonographOptions) {
