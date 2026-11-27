@@ -26,13 +26,14 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield, Bubbles or Mesh gradient, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
+    MESH_GRADIENT("Mesh gradient"),
     SYSTEM("Google TV"),
 }
 
@@ -130,6 +131,29 @@ data class BubbleOptions(
     }
 }
 
+/** How the Mesh gradient screen saver shapes its color fields: smooth mist, folded waves, or drifting orbs on black. */
+enum class MeshStyle(val label: String) { SOFT("Soft"), WAVES("Waves"), GLOW("Glow") }
+
+/** Color palette for the Mesh gradient screen saver. [CYCLE] drifts smoothly between the curated palettes. */
+enum class MeshPalette(val label: String) {
+    DUSK("Dusk"),
+    AURORA("Aurora"),
+    EMBER("Ember"),
+    OCEAN("Ocean"),
+    CYCLE("Cycle"),
+}
+
+/** How fast the Mesh gradient screen saver drifts. */
+enum class MeshSpeed(val label: String) { SLOW("Slow"), MEDIUM("Medium"), FAST("Fast") }
+
+/** The Mesh gradient screen saver's options: style, color palette, drift speed, and overall brightness. */
+data class MeshGradientOptions(
+    val style: MeshStyle = MeshStyle.SOFT,
+    val palette: MeshPalette = MeshPalette.DUSK,
+    val speed: MeshSpeed = MeshSpeed.MEDIUM,
+    val brightness: Float = 0.65f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -196,6 +220,16 @@ class TvSettings(context: Context) {
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
             brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
             dim = prefs.getBoolean(BUBBLES_DIM, false),
+        ),
+    )
+        private set
+
+    var meshGradient by mutableStateOf(
+        MeshGradientOptions(
+            style = prefs.getString(MESH_STYLE, null)?.let { n -> MeshStyle.entries.firstOrNull { it.name == n } } ?: MeshStyle.SOFT,
+            palette = prefs.getString(MESH_PALETTE, null)?.let { n -> MeshPalette.entries.firstOrNull { it.name == n } } ?: MeshPalette.DUSK,
+            speed = prefs.getString(MESH_SPEED, null)?.let { n -> MeshSpeed.entries.firstOrNull { it.name == n } } ?: MeshSpeed.MEDIUM,
+            brightness = prefs.getFloat(MESH_BRIGHTNESS, MeshGradientOptions().brightness),
         ),
     )
         private set
@@ -279,6 +313,14 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateMeshGradient(o: MeshGradientOptions) {
+        meshGradient = o
+        prefs.edit()
+            .putString(MESH_STYLE, o.style.name).putString(MESH_PALETTE, o.palette.name)
+            .putString(MESH_SPEED, o.speed.name).putFloat(MESH_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -325,6 +367,10 @@ class TvSettings(context: Context) {
         private const val BUBBLES_SIZE = "bubbles_size"
         private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
         private const val BUBBLES_DIM = "bubbles_dim"
+        private const val MESH_STYLE = "mesh_style"
+        private const val MESH_PALETTE = "mesh_palette"
+        private const val MESH_SPEED = "mesh_speed"
+        private const val MESH_BRIGHTNESS = "mesh_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
