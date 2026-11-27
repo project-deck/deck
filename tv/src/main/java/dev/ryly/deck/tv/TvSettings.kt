@@ -26,13 +26,14 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield, Bubbles or Fireflies, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
+    FIREFLIES("Fireflies"),
     SYSTEM("Google TV"),
 }
 
@@ -130,6 +131,36 @@ data class BubbleOptions(
     }
 }
 
+/** Color palette for the Fireflies screen saver. */
+enum class FireflyColor(val label: String) {
+    WARM("Warm"),
+    GOLD("Gold"),
+    COOL("Cool"),
+    MIXED("Mixed"),
+}
+
+/** How many fireflies drift over the meadow at once. */
+enum class FireflyDensity(val label: String, val count: Int) {
+    FEW("Few", 24),
+    MEDIUM("Medium", 44),
+    MANY("Many", 72),
+}
+
+/** How much of the dark meadow outline appears behind the fireflies. */
+enum class FireflyMeadow(val label: String) {
+    GRASS("Grass"),
+    HILLS("Hills"),
+    NONE("None"),
+}
+
+/** The Fireflies screen saver's options: color palette, count, meadow silhouette, and overall brightness. */
+data class FireflyOptions(
+    val color: FireflyColor = FireflyColor.WARM,
+    val density: FireflyDensity = FireflyDensity.MEDIUM,
+    val meadow: FireflyMeadow = FireflyMeadow.GRASS,
+    val brightness: Float = 0.85f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -196,6 +227,16 @@ class TvSettings(context: Context) {
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
             brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
             dim = prefs.getBoolean(BUBBLES_DIM, false),
+        ),
+    )
+        private set
+
+    var fireflies by mutableStateOf(
+        FireflyOptions(
+            color = prefs.getString(FIREFLIES_COLOR, null)?.let { n -> FireflyColor.entries.firstOrNull { it.name == n } } ?: FireflyColor.WARM,
+            density = prefs.getString(FIREFLIES_DENSITY, null)?.let { n -> FireflyDensity.entries.firstOrNull { it.name == n } } ?: FireflyDensity.MEDIUM,
+            meadow = prefs.getString(FIREFLIES_MEADOW, null)?.let { n -> FireflyMeadow.entries.firstOrNull { it.name == n } } ?: FireflyMeadow.GRASS,
+            brightness = prefs.getFloat(FIREFLIES_BRIGHTNESS, FireflyOptions().brightness),
         ),
     )
         private set
@@ -279,6 +320,14 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateFireflies(o: FireflyOptions) {
+        fireflies = o
+        prefs.edit()
+            .putString(FIREFLIES_COLOR, o.color.name).putString(FIREFLIES_DENSITY, o.density.name)
+            .putString(FIREFLIES_MEADOW, o.meadow.name).putFloat(FIREFLIES_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -325,6 +374,10 @@ class TvSettings(context: Context) {
         private const val BUBBLES_SIZE = "bubbles_size"
         private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
         private const val BUBBLES_DIM = "bubbles_dim"
+        private const val FIREFLIES_COLOR = "fireflies_color"
+        private const val FIREFLIES_DENSITY = "fireflies_density"
+        private const val FIREFLIES_MEADOW = "fireflies_meadow"
+        private const val FIREFLIES_BRIGHTNESS = "fireflies_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
