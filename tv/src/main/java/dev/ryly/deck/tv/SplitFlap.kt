@@ -148,11 +148,13 @@ fun SplitFlapPreview(o: SplitFlapOptions, top: Boolean, modifier: Modifier = Mod
     val latest by rememberUpdatedState(o)
     var is24h by remember { mutableStateOf(DateFormat.is24HourFormat(context)) }
     var frame by remember { mutableLongStateOf(0L) }
-    val topFrac by animateFloatAsState(
-        targetValue = if (top) 0f else PREVIEW_IDLE_Y_FRAC,
+    val topProgress by animateFloatAsState(
+        targetValue = if (top) 1f else 0f,
         animationSpec = tween(600, easing = EaseInOutCubic),
         label = "splitFlapTop",
     )
+    val topFrac = PREVIEW_IDLE_Y_FRAC * (1f - topProgress)
+    val previewScale = 1f - (1f - PREVIEW_OPTIONS_SCALE) * topProgress
 
     DisposableEffect(board) {
         onDispose { board.dispose() }
@@ -204,7 +206,7 @@ fun SplitFlapPreview(o: SplitFlapOptions, top: Boolean, modifier: Modifier = Mod
     Canvas(modifier.fillMaxSize().background(Color.Black)) {
         frame
         board.ensureLayout(size.width, size.height, latest, is24h)
-        drawIntoCanvas { board.draw(it.nativeCanvas, latest, previewFracY = topFrac) }
+        drawIntoCanvas { board.draw(it.nativeCanvas, latest, previewFracY = topFrac, previewScale = previewScale) }
     }
 }
 
@@ -222,14 +224,17 @@ private const val PREVIEW_RIPPLE_MS = 6_500L
 /** Vertical placement fraction in preview while saver cards are shown at the top. */
 private const val PREVIEW_IDLE_Y_FRAC = 0.68f
 
+/** Gentle fit scale in preview while the 5-row options list is open underneath. */
+private const val PREVIEW_OPTIONS_SCALE = 0.70f
+
 /** Burn-in relocation fade durations (seconds). */
 private const val FADE_OUT_SEC = 0.85f
 private const val FADE_IN_SEC = 1.05f
 
-/** Single deliberate flip (e.g. minute change) vs rapid multi-step drum cascade. */
-private const val SINGLE_FLIP_SEC = 0.30f
-private const val CASCADE_STEP_SEC = 0.145f
-private const val STAGGER_SEC = 0.055f
+/** Single deliberate flip (e.g. minute change) vs calm multi-step drum cascade. */
+private const val SINGLE_FLIP_SEC = 0.34f
+private const val CASCADE_STEP_SEC = 0.19f
+private const val STAGGER_SEC = 0.065f
 
 /** Maximum drum steps per slot so big date/letter jumps stay calm and brief. */
 private const val MAX_DRUM_STEPS = 5
@@ -269,75 +274,75 @@ private class FlapPalette(
 private fun SplitFlapColor.palette(): FlapPalette = when (this) {
     SplitFlapColor.WHITE -> FlapPalette(
         frameBg = 0xFF0D0E11.toInt(),
-        frameRim = 0xFF252830.toInt(),
+        frameRim = 0xFF2F333E.toInt(),
         wellBg = 0xFF050608.toInt(),
-        flapTopHi = 0xFF21242B.toInt(),
+        flapTopHi = 0xFF22262E.toInt(),
         flapTopLo = 0xFF17191F.toInt(),
         flapBotHi = 0xFF14161B.toInt(),
-        flapBotLo = 0xFF1C1F25.toInt(),
+        flapBotLo = 0xFF1D2027.toInt(),
         stackEdge = 0xFF0B0C0F.toInt(),
         hingePin = 0xFF090A0D.toInt(),
-        hingeSpec = 0xFF343842.toInt(),
+        hingeSpec = 0xFF393E4A.toInt(),
         timeText = 0xFFF3F1EC.toInt(),
         dateText = 0xFFC8C5BE.toInt(),
         accentText = 0xFFD4D1CA.toInt(),
     )
     SplitFlapColor.GOLD -> FlapPalette(
         frameBg = 0xFF0D0D0F.toInt(),
-        frameRim = 0xFF27241D.toInt(),
+        frameRim = 0xFF332F25.toInt(),
         wellBg = 0xFF050506.toInt(),
-        flapTopHi = 0xFF201F1B.toInt(),
+        flapTopHi = 0xFF22211C.toInt(),
         flapTopLo = 0xFF171613.toInt(),
         flapBotHi = 0xFF141310.toInt(),
-        flapBotLo = 0xFF1C1B17.toInt(),
+        flapBotLo = 0xFF1D1C18.toInt(),
         stackEdge = 0xFF0B0A08.toInt(),
         hingePin = 0xFF090908.toInt(),
-        hingeSpec = 0xFF3A352A.toInt(),
+        hingeSpec = 0xFF403A2E.toInt(),
         timeText = 0xFFF5C846.toInt(),
         dateText = 0xFFE9E5DC.toInt(),
         accentText = 0xFFE3B63A.toInt(),
     )
     SplitFlapColor.AMBER -> FlapPalette(
         frameBg = 0xFF0F0C0A.toInt(),
-        frameRim = 0xFF2B2119.toInt(),
+        frameRim = 0xFF382A20.toInt(),
         wellBg = 0xFF060403.toInt(),
-        flapTopHi = 0xFF231C16.toInt(),
+        flapTopHi = 0xFF251E17.toInt(),
         flapTopLo = 0xFF18130F.toInt(),
         flapBotHi = 0xFF14100D.toInt(),
-        flapBotLo = 0xFF1D1712.toInt(),
+        flapBotLo = 0xFF1E1813.toInt(),
         stackEdge = 0xFF0C0907.toInt(),
         hingePin = 0xFF0A0705.toInt(),
-        hingeSpec = 0xFF3F3124.toInt(),
+        hingeSpec = 0xFF453527.toInt(),
         timeText = 0xFFF29E4C.toInt(),
         dateText = 0xFFCC833E.toInt(),
         accentText = 0xFFDF8E42.toInt(),
     )
     SplitFlapColor.GREEN -> FlapPalette(
         frameBg = 0xFF0A0E0C.toInt(),
-        frameRim = 0xFF1D2922.toInt(),
+        frameRim = 0xFF25352C.toInt(),
         wellBg = 0xFF040605.toInt(),
-        flapTopHi = 0xFF17201B.toInt(),
+        flapTopHi = 0xFF18221D.toInt(),
         flapTopLo = 0xFF111814.toInt(),
         flapBotHi = 0xFF0E1411.toInt(),
-        flapBotLo = 0xFF151D18.toInt(),
+        flapBotLo = 0xFF161F1A.toInt(),
         stackEdge = 0xFF080C0A.toInt(),
         hingePin = 0xFF070A08.toInt(),
-        hingeSpec = 0xFF293B31.toInt(),
+        hingeSpec = 0xFF2E4337.toInt(),
         timeText = 0xFF8FE3AB.toInt(),
         dateText = 0xFF6BB585.toInt(),
         accentText = 0xFF79CA95.toInt(),
     )
     SplitFlapColor.BLUE -> FlapPalette(
         frameBg = 0xFF0A0D11.toInt(),
-        frameRim = 0xFF1D2633.toInt(),
+        frameRim = 0xFF263344.toInt(),
         wellBg = 0xFF040608.toInt(),
-        flapTopHi = 0xFF171E28.toInt(),
+        flapTopHi = 0xFF18202B.toInt(),
         flapTopLo = 0xFF11161E.toInt(),
         flapBotHi = 0xFF0E131A.toInt(),
-        flapBotLo = 0xFF151B24.toInt(),
+        flapBotLo = 0xFF161D27.toInt(),
         stackEdge = 0xFF080B0F.toInt(),
         hingePin = 0xFF07090C.toInt(),
-        hingeSpec = 0xFF2B3749.toInt(),
+        hingeSpec = 0xFF313F54.toInt(),
         timeText = 0xFFA9CBFA.toInt(),
         dateText = 0xFF7CA0CE.toInt(),
         accentText = 0xFF8FB4E4.toInt(),
@@ -1070,25 +1075,25 @@ private class SplitFlapBoard(private val preview: Boolean) {
             val bw = ref.w.roundToInt().coerceAtLeast(16)
             val bh = ref.h.roundToInt().coerceAtLeast(16)
             val corner = bw * 0.11f
-            boardTimeAtlas = FlapAtlas(bw, bh, corner, pal, pal.timeText, textScale = 0.76f, letterSpacing = 0f, prewarm = DRUM_BOARD)
+            boardTimeAtlas = FlapAtlas(bw, bh, corner, pal, pal.timeText, textScale = 0.82f, letterSpacing = 0f, prewarm = DRUM_BOARD)
             if (layoutDate) {
-                boardDateAtlas = FlapAtlas(bw, bh, corner, pal, pal.dateText, textScale = 0.72f, letterSpacing = 0f, prewarm = DRUM_ALPHA)
+                boardDateAtlas = FlapAtlas(bw, bh, corner, pal, pal.dateText, textScale = 0.77f, letterSpacing = 0f, prewarm = DRUM_ALPHA)
             }
         } else {
             val timeSlot = slots.firstOrNull { it.kind == FlapKind.TIME } ?: return
             val tw = timeSlot.w.roundToInt().coerceAtLeast(16)
             val th = timeSlot.h.roundToInt().coerceAtLeast(16)
-            timeAtlas = FlapAtlas(tw, th, tw * 0.11f, pal, pal.timeText, textScale = 0.78f, letterSpacing = 0f, prewarm = DRUM_DIGITS + " ")
+            timeAtlas = FlapAtlas(tw, th, tw * 0.11f, pal, pal.timeText, textScale = 0.85f, letterSpacing = 0f, prewarm = DRUM_DIGITS + " ")
 
             slots.firstOrNull { it.kind == FlapKind.AMPM }?.let { am ->
                 val aw = am.w.roundToInt().coerceAtLeast(16)
                 val ah = am.h.roundToInt().coerceAtLeast(16)
-                ampmAtlas = FlapAtlas(aw, ah, aw * 0.13f, pal, pal.accentText, textScale = 0.50f, letterSpacing = 0.04f, prewarm = DRUM_AMPM)
+                ampmAtlas = FlapAtlas(aw, ah, aw * 0.13f, pal, pal.accentText, textScale = 0.53f, letterSpacing = 0.04f, prewarm = DRUM_AMPM)
             }
             slots.firstOrNull { it.kind == FlapKind.DATE }?.let { ds ->
                 val dw = ds.w.roundToInt().coerceAtLeast(16)
                 val dh = ds.h.roundToInt().coerceAtLeast(16)
-                dateAtlas = FlapAtlas(dw, dh, dw * 0.12f, pal, pal.dateText, textScale = 0.73f, letterSpacing = 0f, prewarm = DRUM_ALPHA)
+                dateAtlas = FlapAtlas(dw, dh, dw * 0.12f, pal, pal.dateText, textScale = 0.79f, letterSpacing = 0f, prewarm = DRUM_ALPHA)
             }
         }
     }
@@ -1240,19 +1245,22 @@ private class SplitFlapBoard(private val preview: Boolean) {
      * [previewFracY] >= 0 fixes the board horizontally centered at that vertical fraction (preview);
      * < 0 uses the burn-in relocation coordinates [spotX], [spotY].
      */
-    fun draw(canvas: NativeCanvas, o: SplitFlapOptions, previewFracY: Float) {
+    fun draw(canvas: NativeCanvas, o: SplitFlapOptions, previewFracY: Float, previewScale: Float = 1f) {
         if (screenW <= 0f || screenH <= 0f || slots.isEmpty()) return
         val effBright = (o.brightness * fadeAlpha).coerceIn(0f, 1f)
         if (effBright <= 0.004f) return
 
         val screenScale = screenH / 1080f
+        val drawScale = if (previewFracY >= 0f) previewScale else 1f
+        val scaledW = boardW * drawScale
+        val scaledH = boardH * drawScale
         val marginX = 96f * screenScale
-        val marginY = 54f * screenScale
-        val availW = max(0f, screenW - marginX * 2f - boardW)
-        val availH = max(0f, screenH - marginY * 2f - boardH)
+        val marginY = if (previewFracY >= 0f && previewScale < 0.99f) 24f * screenScale else 54f * screenScale
+        val availW = max(0f, screenW - marginX * 2f - scaledW)
+        val availH = max(0f, screenH - marginY * 2f - scaledH)
 
         val originX = if (previewFracY >= 0f) {
-            (screenW - boardW) * 0.5f
+            (screenW - scaledW) * 0.5f
         } else {
             marginX + availW * spotX
         }
@@ -1267,6 +1275,7 @@ private class SplitFlapBoard(private val preview: Boolean) {
 
         canvas.save()
         canvas.translate(originX, originY)
+        if (drawScale != 1f) canvas.scale(drawScale, drawScale)
 
         // Outer matte housing chassis (Classic and Board styles).
         if (o.style != SplitFlapStyle.FRAMELESS) {
@@ -1370,7 +1379,7 @@ private class SplitFlapBoard(private val preview: Boolean) {
         }
 
         // 3. Moving 3D perspective flap half (pre-allocated Matrix.setPolyToPoly).
-        val flare = s.w * 0.042f * sinT
+        val flare = s.w * 0.055f * sinT
         if (firstHalf) {
             val projH = (s.h * 0.5f) * cosT
             if (projH > 0.5f) {
