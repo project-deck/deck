@@ -55,7 +55,7 @@ fun Snowfall(o: SnowfallOptions, modifier: Modifier = Modifier) {
             }
         }
     }
-    Canvas(modifier.fillMaxSize().background(Color.Black)) {
+    Canvas(if (o.scene == SnowfallScene.PURE_BLACK) modifier.fillMaxSize().background(Color.Black) else modifier.fillMaxSize()) {
         frame // Redraws every frame.
         sim.resize(size.width, size.height)
         drawIntoCanvas { sim.draw(it.nativeCanvas, latest) }
@@ -75,8 +75,8 @@ private const val FAR_TREE_H = 260
 private const val MID_TREE_H = 280
 private const val NEAR_TREE_H = 300
 
-private const val SKY_MIST_COUNT = 6
-private const val VALLEY_MIST_COUNT = 5
+private const val SKY_MIST_COUNT = 3
+private const val VALLEY_MIST_COUNT = 3
 
 /** Soft Gaussian snowflake texture for far and mid layers, with strictly zero alpha on borders. */
 private val FLAKE_SHADER: BitmapShader by lazy {
@@ -143,13 +143,13 @@ private object TreelineMasks {
             width = TREE_TILE_W,
             height = FAR_TREE_H,
             seed = 104729,
-            ridgeBase = 0.46f,
-            ridgeAmp = 0.14f,
-            treeCount = 86,
-            minH = 0.22f,
+            ridgeBase = 0.50f,
+            ridgeAmp = 0.18f,
+            treeCount = 82,
+            minH = 0.18f,
             maxH = 0.44f,
             widthRatio = 0.34f,
-            clearingStrength = 0.25f,
+            clearingStrength = 0.30f,
             tiersMin = 5,
             tiersMax = 7,
         )
@@ -160,13 +160,13 @@ private object TreelineMasks {
             width = TREE_TILE_W,
             height = MID_TREE_H,
             seed = 224737,
-            ridgeBase = 0.62f,
-            ridgeAmp = 0.10f,
-            treeCount = 62,
-            minH = 0.26f,
-            maxH = 0.58f,
+            ridgeBase = 0.64f,
+            ridgeAmp = 0.12f,
+            treeCount = 58,
+            minH = 0.22f,
+            maxH = 0.62f,
             widthRatio = 0.36f,
-            clearingStrength = 0.48f,
+            clearingStrength = 0.54f,
             tiersMin = 6,
             tiersMax = 8,
         )
@@ -483,9 +483,10 @@ private class SnowfallSim {
     }
     private val mistPaint = Paint().apply {
         isFilterBitmap = true
+        isDither = true
         shader = MIST_SHADER
     }
-    private val skyPaint = Paint()
+    private val skyPaint = Paint().apply { isDither = true }
     private val treePaint = Paint().apply { isFilterBitmap = true }
     private val srcRect = RectF()
     private val dstRect = RectF()
@@ -535,12 +536,9 @@ private class SnowfallSim {
 
     // Upper-sky & horizon moonlit glow clouds (slowly drifting so the sky is never static).
     private val skyMist = listOf(
-        MistSpec(0.18f, 0.26f, 0.44f, 0.26f, 0.0042f, 0.4f, 0.085f, 0x3A6294),
-        MistSpec(0.68f, 0.22f, 0.48f, 0.28f, 0.0036f, 2.1f, 0.075f, 0x2F5280),
-        MistSpec(0.42f, 0.56f, 0.55f, 0.26f, 0.0052f, 3.8f, 0.110f, 0x3D6A9E),
-        MistSpec(0.88f, 0.62f, 0.50f, 0.24f, 0.0046f, 5.2f, 0.095f, 0x355C8C),
-        MistSpec(0.12f, 0.72f, 0.56f, 0.22f, 0.0058f, 1.3f, 0.120f, 0x4573A8),
-        MistSpec(0.60f, 0.76f, 0.52f, 0.20f, 0.0050f, 4.5f, 0.105f, 0x3A6596),
+        MistSpec(0.22f, 0.32f, 0.38f, 0.22f, 0.0040f, 0.4f, 0.085f, 0x3A6294),
+        MistSpec(0.76f, 0.44f, 0.42f, 0.22f, 0.0048f, 2.6f, 0.095f, 0x3D6A9E),
+        MistSpec(0.48f, 0.68f, 0.44f, 0.18f, 0.0054f, 4.5f, 0.115f, 0x4573A8),
     )
     private val skyMistVerts = FloatArray(SKY_MIST_COUNT * 8)
     private val skyMistTexs = quadTexs(SKY_MIST_COUNT, MIST_TEX.toFloat())
@@ -549,11 +547,9 @@ private class SnowfallSim {
 
     // Low valley mist drifting gently between the far and mid pine treelines.
     private val valleyMist = listOf(
-        MistSpec(0.10f, 0.82f, 0.42f, 0.14f, 0.0075f, 0.8f, 0.130f, 0x5A88B8),
-        MistSpec(0.36f, 0.85f, 0.46f, 0.13f, 0.0068f, 2.4f, 0.115f, 0x4E7AA8),
-        MistSpec(0.62f, 0.83f, 0.44f, 0.15f, 0.0080f, 4.0f, 0.125f, 0x5684B5),
-        MistSpec(0.86f, 0.86f, 0.40f, 0.12f, 0.0072f, 5.5f, 0.110f, 0x4B76A4),
-        MistSpec(0.50f, 0.88f, 0.52f, 0.14f, 0.0062f, 1.6f, 0.095f, 0x527EAE),
+        MistSpec(0.18f, 0.83f, 0.32f, 0.11f, 0.0072f, 0.8f, 0.130f, 0x5A88B8),
+        MistSpec(0.56f, 0.85f, 0.34f, 0.11f, 0.0066f, 2.9f, 0.120f, 0x527EAE),
+        MistSpec(0.92f, 0.84f, 0.32f, 0.10f, 0.0078f, 4.8f, 0.125f, 0x5684B5),
     )
     private val valleyMistVerts = FloatArray(VALLEY_MIST_COUNT * 8)
     private val valleyMistTexs = quadTexs(VALLEY_MIST_COUNT, MIST_TEX.toFloat())
