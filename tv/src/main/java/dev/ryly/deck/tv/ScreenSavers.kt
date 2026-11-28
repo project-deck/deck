@@ -78,6 +78,7 @@ import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
 import dev.ryly.deck.res.ic_g_text_fields
 import dev.ryly.deck.res.ic_g_tv
+import dev.ryly.deck.res.ic_g_water_drop
 import dev.ryly.deck.res.ic_grid_view
 import dev.ryly.deck.res.ic_schedule
 import dev.ryly.deck.res.ic_settings
@@ -107,6 +108,7 @@ private val Saver.icon: DrawableResource
         Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
         Saver.BUBBLES -> Res.drawable.ic_g_bubble_chart
         Saver.SPLIT_FLAP -> Res.drawable.ic_grid_view
+        Saver.LAVA_LAMP -> Res.drawable.ic_g_water_drop
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -164,6 +166,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.STARFIELD -> Starfield(s.starfield)
             Saver.BUBBLES -> Bubbles(s.bubbles)
             Saver.SPLIT_FLAP -> SplitFlap(s.splitFlap)
+            Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
             else -> ClockSaver(s.clock)
         }
     }
@@ -303,6 +306,15 @@ private fun SplitFlapOptionsList(o: SplitFlapOptions, change: (SplitFlapOptions)
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun LavaLampOptionsList(o: LavaLampOptions, change: (LavaLampOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", LavaStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Color", LavaColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
+    Translucent { ChoiceRow("Blobs", LavaBlobs.entries.map { it to it.label }, o.blobs) { change(o.copy(blobs = it)) } }
+    Translucent { ChoiceRow("Speed", LavaSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -343,6 +355,7 @@ fun SaversScreen(state: TvState) {
                 Saver.STARFIELD -> Starfield(s.starfield)
                 Saver.BUBBLES -> Bubbles(s.bubbles, fillSeconds = PREVIEW_FILL)
                 Saver.SPLIT_FLAP -> SplitFlapPreview(s.splitFlap, top = showOptions)
+                Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -411,6 +424,7 @@ fun SaversScreen(state: TvState) {
                     Saver.STARFIELD -> StarfieldOptionsList(s.starfield, s::updateStarfield)
                     Saver.BUBBLES -> BubbleOptionsList(s.bubbles, s::updateBubbles)
                     Saver.SPLIT_FLAP -> SplitFlapOptionsList(s.splitFlap, s::updateSplitFlap)
+                    Saver.LAVA_LAMP -> LavaLampOptionsList(s.lavaLamp, s::updateLavaLamp)
                     Saver.SYSTEM -> {}
                 }
             }
