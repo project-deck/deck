@@ -37,13 +37,17 @@ import kotlin.random.Random
  * DeckTV's Snowfall screen saver: soft snow falling in three depth layers over a dark winter scene.
  * [SnowfallScene.TREELINE] interleaves the snow between three slowly drifting pine silhouettes and
  * faint moonlit mist; [SnowfallScene.NIGHT_SKY] keeps a dark midnight gradient with soft drifting
- * haze; [SnowfallScene.PURE_BLACK] drops the backdrop to pure OLED black. Everything renders via
+ * haze; [SnowfallScene.PURE_BLACK] drops the backdrop to pure OLED black; [SnowfallScene.TRANSPARENT]
+ * snows over DeckTV; [SnowfallScene.RANDOM] picks Treeline or Night sky. With [gradual], the snow
+ * starts above the screen and falls in, instead of starting scattered over it. Everything renders via
  * pre-baked silhouette masks and batched vertex meshes with zero per-frame allocations at 60 fps.
  */
 @Composable
-fun Snowfall(o: SnowfallOptions, modifier: Modifier = Modifier) {
-    val sim = remember { SnowfallSim() }
-    val latest by rememberUpdatedState(o)
+fun Snowfall(o: SnowfallOptions, modifier: Modifier = Modifier, gradual: Boolean = true) {
+    val sim = remember { SnowfallSim(gradual) }
+    val random = o.scene == SnowfallScene.RANDOM
+    val picked = remember(random) { if (random) listOf(SnowfallScene.TREELINE, SnowfallScene.NIGHT_SKY).random() else null }
+    val latest by rememberUpdatedState(if (picked != null) o.copy(scene = picked) else o)
     var frame by remember { mutableLongStateOf(0L) }
     LaunchedEffect(sim) {
         var last = 0L
@@ -55,7 +59,7 @@ fun Snowfall(o: SnowfallOptions, modifier: Modifier = Modifier) {
             }
         }
     }
-    Canvas(if (o.scene == SnowfallScene.PURE_BLACK) modifier.fillMaxSize().background(Color.Black) else modifier.fillMaxSize()) {
+    Canvas(if (latest.scene == SnowfallScene.PURE_BLACK) modifier.fillMaxSize().background(Color.Black) else modifier.fillMaxSize()) {
         frame // Redraws every frame.
         sim.resize(size.width, size.height)
         drawIntoCanvas { sim.draw(it.nativeCanvas, latest) }
@@ -356,6 +360,7 @@ private class SnowLayer(
     private val swayAmp: Float,
     private val tintRgb: Int,
     private val paint: Paint,
+    gradual: Boolean,
 ) {
     private val x = FloatArray(maxCount)
     private val y = FloatArray(maxCount)
@@ -374,7 +379,8 @@ private class SnowLayer(
     init {
         for (i in 0 until maxCount) {
             x[i] = Random.nextFloat()
-            y[i] = Random.nextFloat()
+            // Falling in: spread over a screen's height above it, so the snow arrives steadily from the top.
+            y[i] = if (gradual) -Random.nextFloat() - 0.05f else Random.nextFloat()
             val t = Random.nextFloat()
             // Bias slightly toward smaller flakes within each band for a more natural distribution.
             val sizeT = t * t * 0.4f + t * 0.6f
@@ -405,11 +411,10 @@ private class SnowLayer(
             var nx = x[i] + vx * dt * invW
             var ny = y[i] + vy * dt * invH
 
+            // Flakes only fall, so the ones still above the screen (falling in) come down by themselves.
             if (ny > 1f + padY) {
                 ny -= spanY
                 nx = Random.nextFloat()
-            } else if (ny < -padY) {
-                ny += spanY
             }
             if (nx > 1f + padX) nx -= spanX
             if (nx < -padX) nx += spanX
@@ -422,7 +427,7 @@ private class SnowLayer(
     fun draw(canvas: NativeCanvas, w: Float, h: Float, time: Float, brightness: Float, count: Int) {
         if (count <= 0) return
         val scale = h / 1080f
-        val bright = brightness.coerceIn(0.15f, 1f)
+        val bright = brightness.coerceIn(0f, 1f)
 
         for (i in 0 until count) {
             val px = x[i] * w
@@ -472,7 +477,7 @@ private class MistSpec(
  * Full Snowfall simulation. All flake layers, mist quads, and sky/tree paints are pre-allocated so
  * steady-state rendering performs zero heap allocations per frame.
  */
-private class SnowfallSim {
+private class SnowfallSim(gradual: Boolean) {
     private val flakePaint = Paint().apply {
         isFilterBitmap = true
         shader = FLAKE_SHADER
@@ -504,6 +509,7 @@ private class SnowfallSim {
         swayAmp = 10f,
         tintRgb = 0xC8DCFF,
         paint = flakePaint,
+        gradual = gradual,
     )
     private val midLayer = SnowLayer(
         maxCount = MID_MAX,
@@ -518,6 +524,7 @@ private class SnowfallSim {
         swayAmp = 20f,
         tintRgb = 0xE8F1FF,
         paint = flakePaint,
+        gradual = gradual,
     )
     private val nearLayer = SnowLayer(
         maxCount = NEAR_MAX,
@@ -532,6 +539,7 @@ private class SnowfallSim {
         swayAmp = 32f,
         tintRgb = 0xFFFFFF,
         paint = bokehPaint,
+        gradual = gradual,
     )
 
     // Upper-sky & horizon moonlit glow clouds (slowly drifting so the sky is never static).
@@ -595,7 +603,7 @@ private class SnowfallSim {
         val b = o.brightness
 
         when (o.scene) {
-            SnowfallScene.PURE_BLACK -> {
+            SnowfallScene.PURE_BLACK, SnowfallScene.TRANSPARENT, SnowfallScene.RANDOM -> {
                 farLayer.draw(canvas, w, h, time, b, farCount(o.amount))
                 midLayer.draw(canvas, w, h, time, b, midCount(o.amount))
                 nearLayer.draw(canvas, w, h, time, b, nearCount(o.amount))
@@ -668,12 +676,12 @@ private class SnowfallSim {
                 scaleRgb(0x081222, k),
                 scaleRgb(0x0C192E, k),
             )
-            SnowfallScene.PURE_BLACK -> intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt())
+            else -> intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt())
         }
         val stops = when (scene) {
             SnowfallScene.TREELINE -> floatArrayOf(0f, 0.44f, 0.78f, 1f)
             SnowfallScene.NIGHT_SKY -> floatArrayOf(0f, 0.40f, 0.75f, 1f)
-            SnowfallScene.PURE_BLACK -> floatArrayOf(0f, 1f)
+            else -> floatArrayOf(0f, 1f)
         }
         skyPaint.shader = LinearGradient(0f, 0f, 0f, h, colors, stops, Shader.TileMode.CLAMP)
     }

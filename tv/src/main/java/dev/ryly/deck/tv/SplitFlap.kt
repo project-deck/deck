@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -41,7 +42,6 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -49,15 +49,16 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * DeckTV's Split-flap board screen saver: an airport-style mechanical split-flap display showing
+ * The Clock screen saver's Split-flap type: an airport-style mechanical split-flap display showing
  * the time and date over pure OLED black. Flaps flip smoothly in 3D when the time or date changes,
- * with occasional calm ambient ripples in between. Moves to a fresh position every minute via a
- * gentle fade so nothing burns in, and sleeps completely between flips (zero redraws while idle).
+ * with occasional calm ambient ripples in between. Moves to a fresh spot for [position] every
+ * minute via a gentle fade so nothing burns in, and sleeps completely between flips (zero redraws
+ * while idle).
  */
 @Composable
-fun SplitFlap(o: SplitFlapOptions, modifier: Modifier = Modifier) {
+fun SplitFlap(o: SplitFlapOptions, position: ClockPosition, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val board = remember { SplitFlapBoard(preview = false) }
+    val board = remember { SplitFlapBoard(preview = false).apply { place(position) } }
     val latest by rememberUpdatedState(o)
     var is24h by remember { mutableStateOf(DateFormat.is24HourFormat(context)) }
     var frame by remember { mutableLongStateOf(0L) }
@@ -139,10 +140,11 @@ fun SplitFlap(o: SplitFlapOptions, modifier: Modifier = Modifier) {
 
 /**
  * Split-flap board preview in the Screen savers screen: sits below the saver cards while browsing,
- * glides smoothly to the top while options are open, and ripples gently every few seconds.
+ * glides smoothly to the top while options are open, across the screen in [position]'s column,
+ * and ripples gently every few seconds.
  */
 @Composable
-fun SplitFlapPreview(o: SplitFlapOptions, top: Boolean, modifier: Modifier = Modifier) {
+fun SplitFlapPreview(o: SplitFlapOptions, position: ClockPosition, top: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val board = remember { SplitFlapBoard(preview = true) }
     val latest by rememberUpdatedState(o)
@@ -154,6 +156,7 @@ fun SplitFlapPreview(o: SplitFlapOptions, top: Boolean, modifier: Modifier = Mod
         label = "splitFlapTop",
     )
     val topFrac = PREVIEW_IDLE_Y_FRAC * (1f - topProgress)
+    val x by animateFloatAsState(previewX(position), tween(600, easing = EaseInOutCubic), label = "splitFlapX")
     val previewScale = 1f - (1f - PREVIEW_OPTIONS_SCALE) * topProgress
 
     DisposableEffect(board) {
@@ -206,7 +209,7 @@ fun SplitFlapPreview(o: SplitFlapOptions, top: Boolean, modifier: Modifier = Mod
     Canvas(modifier.fillMaxSize().background(Color.Black)) {
         frame
         board.ensureLayout(size.width, size.height, latest, is24h)
-        drawIntoCanvas { board.draw(it.nativeCanvas, latest, previewFracY = topFrac, previewScale = previewScale) }
+        drawIntoCanvas { board.draw(it.nativeCanvas, latest, previewFracY = topFrac, previewScale = previewScale, previewFracX = (x + 1f) / 2f) }
     }
 }
 
@@ -693,8 +696,9 @@ private class SplitFlapBoard(private val preview: Boolean) {
     private var activePalette = SplitFlapColor.WHITE.palette()
 
     // Burn-in position (0..1 within safe margins) and smooth fade-out -> move -> fade-in state.
-    private var spotX = if (preview) 0.5f else Random.nextFloat()
-    private var spotY = if (preview) 0.5f else Random.nextFloat()
+    private var spotX = 0.5f
+    private var spotY = 0.5f
+    private var position = ClockPosition.RANDOM
     private var fadePhase = FADE_IDLE
     private var fadeTimer = 0f
     private var fadeAlpha = 1f
@@ -881,23 +885,17 @@ private class SplitFlapBoard(private val preview: Boolean) {
         }
     }
 
-    private fun pickNewSpot() {
-        var bestX = spotX
-        var bestY = spotY
-        var bestDist = -1f
-        for (attempt in 0 until 8) {
-            val cx = Random.nextFloat()
-            val cy = Random.nextFloat()
-            val d = hypot(cx - spotX, cy - spotY)
-            if (d > bestDist) {
-                bestDist = d
-                bestX = cx
-                bestY = cy
-            }
-            if (d >= 0.52f) break
-        }
-        spotX = bestX
-        spotY = bestY
+    /** Starts the board at a spot for [position], and keeps later moves to it. */
+    fun place(position: ClockPosition) {
+        this.position = position
+        setSpot(position.nextSpot(null))
+    }
+
+    private fun pickNewSpot() = setSpot(position.nextSpot(BiasAlignment(spotX * 2f - 1f, spotY * 2f - 1f)))
+
+    private fun setSpot(b: BiasAlignment) {
+        spotX = (b.horizontalBias + 1f) / 2f
+        spotY = (b.verticalBias + 1f) / 2f
     }
 
     fun ensureLayout(width: Float, height: Float, o: SplitFlapOptions, is24h: Boolean) {
@@ -1242,10 +1240,10 @@ private class SplitFlapBoard(private val preview: Boolean) {
 
     /**
      * Renders the full board at zero per-frame allocation.
-     * [previewFracY] >= 0 fixes the board horizontally centered at that vertical fraction (preview);
+     * [previewFracY] >= 0 fixes the board at that vertical fraction and [previewFracX] across (preview);
      * < 0 uses the burn-in relocation coordinates [spotX], [spotY].
      */
-    fun draw(canvas: NativeCanvas, o: SplitFlapOptions, previewFracY: Float, previewScale: Float = 1f) {
+    fun draw(canvas: NativeCanvas, o: SplitFlapOptions, previewFracY: Float, previewScale: Float = 1f, previewFracX: Float = 0.5f) {
         if (screenW <= 0f || screenH <= 0f || slots.isEmpty()) return
         val effBright = (o.brightness * fadeAlpha).coerceIn(0f, 1f)
         if (effBright <= 0.004f) return
@@ -1260,7 +1258,7 @@ private class SplitFlapBoard(private val preview: Boolean) {
         val availH = max(0f, screenH - marginY * 2f - scaledH)
 
         val originX = if (previewFracY >= 0f) {
-            (screenW - scaledW) * 0.5f
+            marginX + availW * previewFracX
         } else {
             marginX + availW * spotX
         }

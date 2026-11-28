@@ -14,8 +14,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -27,14 +30,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -58,10 +65,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -92,8 +101,11 @@ import dev.ryly.deck.ui.common.MenuItem
 import dev.ryly.deck.ui.common.Overlay
 import dev.ryly.deck.ui.common.autoFocus
 import dev.ryly.deck.ui.common.focusRing
+import dev.ryly.deck.ui.common.noFocus
+import dev.ryly.deck.ui.common.rememberShowAhead
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.DrawableResource
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /** Layout size: every TV is drawn as a 960 × 540 dp screen, whatever it reports. */
@@ -113,20 +125,30 @@ fun TvRoot(state: TvState) {
         AppTheme(dark = true, look = state.settings.look, roundedText = true) {
             val motion = MaterialTheme.motionScheme
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                val popup = state.options != null || openChoice != null || state.homeButtonHelp
+                val popup = state.options != null || state.saverPicker != null || openChoice != null || state.homeButtonHelp
                 FocusLayer(blocked = state.layer != Layer.HOME || popup, Modifier.fillMaxSize()) {
                     Home(state)
                 }
 
+                val settingsAlpha by animateFloatAsState(
+                    if (state.dimPreview != null) 0f else 1f,
+                    motion.fastEffectsSpec(),
+                    label = "settingsAlpha",
+                )
                 AnimatedVisibility(
                     state.layer == Layer.SETTINGS,
                     enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultEffectsSpec(), initialScale = 0.96f),
                     exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastEffectsSpec(), targetScale = 0.96f),
                 ) {
-                    FocusLayer(blocked = state.layer != Layer.SETTINGS || popup || state.saversOpen, Modifier.fillMaxSize()) {
+                    FocusLayer(
+                        blocked = state.layer != Layer.SETTINGS || popup || state.saversOpen,
+                        Modifier.fillMaxSize().graphicsLayer { alpha = settingsAlpha },
+                    ) {
                         SettingsScreen(state)
                     }
                 }
+
+                DimPreview(state.dimPreview)
 
                 // Over Settings, which stays under it.
                 AnimatedVisibility(
@@ -141,6 +163,12 @@ fun TvRoot(state: TvState) {
                 state.options?.let { lastOptions.value = it }
                 Overlay(state.options != null, onDismiss = { state.options = null }) {
                     lastOptions.value?.let { OptionsPanel(state, it) }
+                }
+
+                val lastSaverPicker = remember { Last<SaverPicker>() }
+                state.saverPicker?.let { lastSaverPicker.value = it }
+                Overlay(state.saverPicker != null, onDismiss = { state.saverPicker = null }) {
+                    lastSaverPicker.value?.let { SaverPickerPanel(state, it) }
                 }
 
                 Overlay(state.homeButtonHelp, onDismiss = { state.homeButtonHelp = false }) { HomeButtonHelp(state) }
@@ -247,6 +275,12 @@ private fun TopBar(fade: Boolean, content: @Composable () -> Unit) {
     }
 }
 
+private class BarAction(
+    val icons: List<DrawableResource>,
+    val onLongClick: (() -> Unit)? = null,
+    val onClick: () -> Unit,
+)
+
 /**
  * Home's Quick bar: the buttons Settings leaves on, then Settings. Down goes back to the tile it
  * was reached from.
@@ -255,16 +289,22 @@ private fun TopBar(fade: Boolean, content: @Composable () -> Unit) {
 private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester) {
     val s = state.settings
     val d = state.device
-    val buttons = buildList<Pair<List<DrawableResource>, () -> Unit>> {
-        if (s.shows(QuickButton.SCREEN_SAVER)) add(listOf(Res.drawable.ic_g_landscape) to state::startScreenSaver)
-        if (s.shows(QuickButton.GOOGLE_HOME) && d.googleHome != null) add(listOf(Res.drawable.ic_g_home_iot_device) to { d.openGoogleHome() })
+    val buttons = buildList {
+        if (s.shows(QuickButton.SCREEN_SAVER)) add(
+            BarAction(
+                listOf(Res.drawable.ic_g_landscape),
+                onLongClick = { state.saverPicker = SaverPicker.ALL },
+                onClick = { state.pressScreenSaver() },
+            ),
+        )
+        if (s.shows(QuickButton.GOOGLE_HOME) && d.googleHome != null) add(BarAction(listOf(Res.drawable.ic_g_home_iot_device)) { d.openGoogleHome() })
         if (s.shows(QuickButton.SOUND)) {
             val volume = when {
                 d.volume <= 0f -> Res.drawable.ic_volume_off
                 d.volume < 0.5f -> Res.drawable.ic_g_volume_down
                 else -> Res.drawable.ic_volume_up
             }
-            add(listOfNotNull(volume, Res.drawable.ic_g_headphones.takeIf { d.bluetoothAudio }) to { d.openSoundOutput() })
+            add(BarAction(listOfNotNull(volume, Res.drawable.ic_g_headphones.takeIf { d.bluetoothAudio })) { d.openSoundOutput() })
         }
         if (s.shows(QuickButton.BLUETOOTH)) {
             // Connected: earbuds or other Bluetooth audio, or a gamepad, which also shows beside it.
@@ -273,10 +313,10 @@ private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester
                 d.bluetoothAudio || d.gamepad -> Res.drawable.ic_bluetooth_connected
                 else -> Res.drawable.ic_bluetooth
             }
-            add(listOfNotNull(icon, Res.drawable.ic_sports_esports.takeIf { d.gamepad }) to { d.openBluetooth() })
+            add(BarAction(listOfNotNull(icon, Res.drawable.ic_sports_esports.takeIf { d.gamepad })) { d.openBluetooth() })
         }
-        if (s.shows(QuickButton.WIFI)) add(listOf(Res.drawable.ic_wifi) to { state.apps.open(Intent(Settings.ACTION_WIFI_SETTINGS)) })
-        add(listOf(Res.drawable.ic_settings) to state::openSettings)
+        if (s.shows(QuickButton.WIFI)) add(BarAction(listOf(Res.drawable.ic_wifi)) { state.apps.open(Intent(Settings.ACTION_WIFI_SETTINGS)) })
+        add(BarAction(listOf(Res.drawable.ic_settings)) { state.openSettings() })
     }
     Row(
         Modifier
@@ -290,20 +330,36 @@ private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        buttons.forEachIndexed { i, (icons, onClick) ->
+        buttons.forEachIndexed { i, b ->
             // Settings, last, says when setup isn't finished; it then opens on Setup.
             val label = "Finish setup".takeIf { i == buttons.lastIndex && state.needsSetup }
-            BarButton(icons, if (i == 0) Modifier.focusRequester(first) else Modifier, label) { onClick() }
+            BarButton(b.icons, if (i == 0) Modifier.focusRequester(first) else Modifier, label, b.onLongClick, b.onClick)
         }
     }
 }
 
 /** A round Quick bar button, or a pill when it shows a second icon (what's connected) or a [label]. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BarButton(icons: List<DrawableResource>, modifier: Modifier = Modifier, label: String? = null, onClick: () -> Unit) {
+private fun BarButton(
+    icons: List<DrawableResource>,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val c = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val click = if (onLongClick != null) {
+        Modifier
+            .onKeyEvent {
+                if (it.key == Key.Menu && it.type == KeyEventType.KeyUp) { onLongClick(); true } else false
+            }
+            .combinedClickable(interaction, null, onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(interaction, null, onClick = onClick)
+    }
     Row(
         modifier
             .height(40.dp)
@@ -313,7 +369,7 @@ private fun BarButton(icons: List<DrawableResource>, modifier: Modifier = Modifi
             .clip(CircleShape)
             // A label asks for something, so it stands out without focus too.
             .background(if (focused || label != null) c.secondaryContainer else Color.Transparent)
-            .clickable(interaction, null, onClick = onClick)
+            .then(click)
             .padding(start = 9.dp, end = if (label != null) 14.dp else 9.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -380,6 +436,83 @@ private fun OptionsPanel(state: TvState, o: Options) {
         MenuItem(Res.drawable.ic_info, "App info") {
             state.options = null
             state.apps.openInfo(app)
+        }
+    }
+}
+
+/** Live preview of Background dim over Home while the slider in Settings is being adjusted. */
+@Composable
+private fun BoxScope.DimPreview(dim: Float?) {
+    val last = remember { Last<Float>() }
+    dim?.let { last.value = it }
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        dim != null,
+        enter = fadeIn(motion.fastEffectsSpec()),
+        exit = fadeOut(motion.fastEffectsSpec()),
+    ) {
+        val value = last.value ?: 0f
+        val c = MaterialTheme.colorScheme
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = value))) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = TOP)
+                    .width(560.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(c.surfaceContainer)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .noFocus(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text("Dim background", style = MaterialTheme.typography.titleMedium, color = c.onSurface)
+                Slider(
+                    value = value,
+                    onValueChange = {},
+                    valueRange = 0f..1f,
+                    modifier = Modifier.weight(1f).focusRing(true, CircleShape, gap = 2.dp, width = 3.dp),
+                )
+                Text(
+                    if (value < 0.005f) "Off" else "${(value * 100f).roundToInt()}%",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = c.onSurfaceVariant,
+                    modifier = Modifier.width(48.dp),
+                    textAlign = TextAlign.End,
+                )
+            }
+        }
+    }
+}
+
+/** Picks a screen saver from the Home Quick bar and starts it at once. */
+@Composable
+private fun SaverPickerPanel(state: TvState, mode: SaverPicker) {
+    val savers = when (mode) {
+        SaverPicker.FAVORITES -> Saver.entries.filter { it in state.settings.savers }
+        SaverPicker.ALL -> Saver.entries
+    }
+    val title = if (mode == SaverPicker.FAVORITES) "Favorite screen savers" else "Screen savers"
+    val first = autoFocus(key = mode)
+    Column(Modifier.width(360.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.padding(start = 18.dp, bottom = 16.dp),
+        )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberShowAhead(84.dp)) {
+            Column(
+                Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                savers.forEachIndexed { i, saver ->
+                    MenuItem(
+                        saver.icon,
+                        saver.label,
+                        modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                    ) { state.pickScreenSaver(saver) }
+                }
+            }
         }
     }
 }

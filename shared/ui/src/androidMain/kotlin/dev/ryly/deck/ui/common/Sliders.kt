@@ -11,7 +11,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -28,12 +32,23 @@ fun SliderRow(
     title: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    description: String? = null,
+    onEditingChange: (Boolean) -> Unit = {},
     onChangeFinished: () -> Unit = {},
     onChange: (Float) -> Unit,
 ) {
     val step = (range.endInclusive - range.start) / 20f
-    SettingRow(title, stackable = true, onStep = { d -> onChange((value + d * step).coerceIn(range)) }) { editing ->
-        LaunchedEffect(editing) { if (!editing) onChangeFinished() }
+    val latestEditing by rememberUpdatedState(onEditingChange)
+    val latestFinished by rememberUpdatedState(onChangeFinished)
+    SettingRow(title, description = description, stackable = true, onStep = { d -> onChange((value + d * step).coerceIn(range)) }) { editing ->
+        var wasEditing by remember { mutableStateOf(false) }
+        LaunchedEffect(editing) {
+            if (editing != wasEditing) {
+                wasEditing = editing
+                latestEditing(editing)
+                if (!editing) latestFinished()
+            }
+        }
         Slider(
             value, onChange, valueRange = range,
             onValueChangeFinished = onChangeFinished,

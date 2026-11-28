@@ -77,15 +77,18 @@ class MainActivity : ComponentActivity() {
         if (minutes == 0) return@collectLatest
         val after = minutes * 60_000L
         while (true) {
+            // One already on (from the Quick bar, or the last time round) stays until it's woken.
+            if (state.blank) {
+                snapshotFlow { state.blank }.first { !it }
+                lastInput = SystemClock.uptimeMillis()
+            }
             val left = after - (SystemClock.uptimeMillis() - lastInput)
             if (left > 0) {
                 delay(left)
                 continue
             }
-            // Google TV's screen saver pauses DeckTV, which stops this; DeckTV's own waits to be woken.
+            // Google TV's screen saver pauses DeckTV, which stops this.
             state.startScreenSaver()
-            snapshotFlow { state.blank }.first { !it }
-            lastInput = SystemClock.uptimeMillis()
         }
     }
 

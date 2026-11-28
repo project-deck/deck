@@ -12,6 +12,9 @@ enum class Layer { HOME, SETTINGS }
 /** An app's options popup, and the layer it was opened from. */
 data class Options(val app: TvApp, val from: Layer)
 
+/** The Home Quick bar's screen saver picker popup: only favorites, or all screen savers. */
+enum class SaverPicker { FAVORITES, ALL }
+
 /** A request to move focus to the cell for [key]; [n] makes a repeat request a new one. */
 data class FocusTarget(val key: String, val n: Int)
 
@@ -22,6 +25,7 @@ const val MORE_KEY = "more"
 class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, val device: TvDevice, val usage: TvUsage) {
     var layer by mutableStateOf(Layer.HOME)
     var options by mutableStateOf<Options?>(null)
+    var saverPicker by mutableStateOf<SaverPicker?>(null)
     /** One of DeckTV's own screen savers is on, until any button wakes it. */
     var blank by mutableStateOf(false)
 
@@ -39,6 +43,9 @@ class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, v
 
     /** The Screen savers screen, over Settings, which stays under it so Back returns to the same row. */
     var saversOpen by mutableStateOf(false)
+
+    /** Live preview of Settings' Dim background slider over Home; null when not adjusting it. */
+    var dimPreview by mutableStateOf<Float?>(null)
 
     fun openSettings() {
         settingsTab = if (needsSetup) Tab.SETUP else Tab.APPEARANCE
@@ -195,20 +202,36 @@ class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, v
         return (list.getOrNull(i + 1) ?: list.getOrNull(i - 1))?.pkg
     }
 
-    /** Starts one of the screen savers picked in Settings, at random. DeckTV's Clock, if Google TV's won't start. */
-    fun startScreenSaver() {
-        val saver = settings.savers.random()
+    /** Starts [saver], or one of the screen savers picked in Settings at random. DeckTV's Clock, if Google TV's won't start. */
+    fun startScreenSaver(saver: Saver = settings.savers.random()) {
         if (saver == Saver.SYSTEM && device.startSystemSaver()) return
         blankSaver = if (saver == Saver.SYSTEM) Saver.CLOCK else saver
         blank = true
     }
 
+    /** Pressing the Quick bar's Screen saver button: starts one or opens the picker, per Settings. */
+    fun pressScreenSaver() {
+        when (settings.saverButton) {
+            SaverButton.START -> startScreenSaver()
+            SaverButton.FAVORITES -> saverPicker = SaverPicker.FAVORITES
+            SaverButton.ALL -> saverPicker = SaverPicker.ALL
+        }
+    }
+
+    /** Picks [saver] from the screen saver popup: closes it and starts [saver]. */
+    fun pickScreenSaver(saver: Saver) {
+        saverPicker = null
+        startScreenSaver(saver)
+    }
+
     /** The Home button: closes everything back to Home's first tile. */
     fun goHome() {
         options = null
+        saverPicker = null
         openChoice = null
         homeButtonHelp = false
         saversOpen = false
+        dimPreview = null
         if (lifted != null) cancelLift()
         editing = false
         showHidden = false

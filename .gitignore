@@ -50,3 +50,6 @@ desktop.ini
 
 # Claude worktrees
 .claude/worktrees/
+
+# Ignore hardware for now
+hardware/

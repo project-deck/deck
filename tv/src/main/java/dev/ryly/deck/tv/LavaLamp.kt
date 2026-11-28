@@ -64,6 +64,9 @@ private const val COLOR_CYCLE_SECONDS = 28f
 private const val RENDER_W = 640
 private const val RENDER_H = 360
 
+/** Flat's layer height: its edges are a pixel wide here, so about 1.5 on 1080p, at under half the cost of full resolution. */
+private const val FLAT_RENDER_H = 720
+
 /** Four OLED-tuned colors for each [LavaColor] palette: soft outer halo, deep shaded wax, mid body, and hot backlit glow. */
 private class LavaPalette(
     val haloR: Float, val haloG: Float, val haloB: Float,
@@ -248,6 +251,51 @@ half4 main(float2 fragCoord) {
 """
 
 /**
+ * Flat style: the same metaball field with no lighting, each blob one color from its heat (blending
+ * where they merge), and a hard edge anti-aliased to about a pixel from the field's gradient. Cheap
+ * enough to draw at 720p ([FLAT_RENDER_H]), so the edges stay crisp. Float, not half: at 1080p, half can't
+ * resolve a pixel. Declares every uniform of [LAVA_SHADER_SRC], so the palette code sets either.
+ */
+private const val FLAT_SHADER_SRC = """
+uniform float2 uInvSize;
+uniform float4 uBlobs[12];
+uniform float uStretch[12];
+uniform half3 uHalo;
+uniform half3 uDeep;
+uniform half3 uMid;
+uniform half3 uHot;
+uniform half uBrightness;
+uniform half uGlowMode;
+
+half4 main(float2 fragCoord) {
+    float2 p = fragCoord * uInvSize.y;
+    float field = 0.0;
+    float2 grad = float2(0.0);
+    float heatSum = 0.0;
+    for (int i = 0; i < 12; i++) {
+        float4 b = uBlobs[i];
+        float s = uStretch[i];
+        float2 d = p - b.xy;
+        float2 ds = float2(d.x, d.y * s);
+        float u = 1.0 - dot(ds, ds) * b.z;
+        if (u > 0.0) {
+            float u2 = u * u;
+            field += u2 * u;
+            grad += float2(ds.x, ds.y * s) * (u2 * b.z);
+            heatSum += u2 * u * b.w;
+        }
+    }
+    if (field < 0.2) return half4(0.0, 0.0, 0.0, 1.0);
+    // The field's slope across one pixel (its real gradient is 6x grad), for a one-pixel edge at 0.40.
+    float slope = max(6.0 * length(grad) * uInvSize.y, 1e-5);
+    half cover = half(clamp((field - 0.40) / slope + 0.5, 0.0, 1.0));
+    half heat = half(clamp(heatSum / field, 0.0, 1.0));
+    half3 col = mix(uMid, uHot, smoothstep(0.35, 0.95, heat)) * cover * uBrightness;
+    return half4(col, 1.0);
+}
+"""
+
+/**
  * Thermal buoyancy & viscosity metaball simulation for [LavaLamp].
  * All buffers, shader, paint, and offscreen [RenderNode] are allocated once at construction so
  * steady-state frames perform zero heap allocations.
@@ -255,6 +303,8 @@ half4 main(float2 fragCoord) {
 private class LavaLampSim {
     private val shader = RuntimeShader(LAVA_SHADER_SRC)
     private val paint = Paint().apply { this.shader = this@LavaLampSim.shader }
+    private val flatShader = RuntimeShader(FLAT_SHADER_SRC)
+    private val flatPaint = Paint().apply { shader = flatShader }
     private val layerPaint = Paint().apply { isFilterBitmap = true }
     private val layerNode = RenderNode("LavaLampLayer").apply {
         setPosition(0, 0, RENDER_W, RENDER_H)
@@ -488,6 +538,9 @@ private class LavaLampSim {
             }
         }
 
+        val flat = o.style == LavaStyle.FLAT
+        val shader = if (flat) flatShader else shader
+
         // Resolve palette (fixed or smoothly interpolated across all palettes in Cycle mode).
         if (o.color == LavaColor.CYCLE) {
             val idxA = colorPhase.toInt() % CYCLE_PALETTES.size
@@ -513,25 +566,26 @@ private class LavaLampSim {
         shader.setFloatUniform("uGlowMode", glowMode)
 
         if (canvas.isHardwareAccelerated) {
-            // Render shader into the 640x360 GPU compositing layer, then upscale smoothly to 1080p.
-            val renderW = max(1, (RENDER_H * aspect).toInt()).coerceAtMost(1024)
-            layerNode.setPosition(0, 0, renderW, RENDER_H)
-            shader.setFloatUniform("uInvSize", 1f / renderW, 1f / RENDER_H)
+            // Render shader into the reduced-resolution GPU compositing layer, then upscale smoothly to 1080p.
+            val renderH = if (flat) FLAT_RENDER_H else RENDER_H
+            val renderW = max(1, (renderH * aspect).toInt()).coerceAtMost(if (flat) 2048 else 1024)
+            layerNode.setPosition(0, 0, renderW, renderH)
+            shader.setFloatUniform("uInvSize", 1f / renderW, 1f / renderH)
 
-            val left = (minX * RENDER_H).coerceIn(0f, renderW.toFloat())
-            val top = (minY * RENDER_H).coerceIn(0f, RENDER_H.toFloat())
-            val right = (maxX * RENDER_H).coerceIn(0f, renderW.toFloat())
-            val bottom = (maxY * RENDER_H).coerceIn(0f, RENDER_H.toFloat())
+            val left = (minX * renderH).coerceIn(0f, renderW.toFloat())
+            val top = (minY * renderH).coerceIn(0f, renderH.toFloat())
+            val right = (maxX * renderH).coerceIn(0f, renderW.toFloat())
+            val bottom = (maxY * renderH).coerceIn(0f, renderH.toFloat())
 
-            val rec = layerNode.beginRecording(renderW, RENDER_H)
+            val rec = layerNode.beginRecording(renderW, renderH)
             rec.drawColor(android.graphics.Color.BLACK)
             if (right > left && bottom > top) {
-                rec.drawRect(left, top, right, bottom, paint)
+                rec.drawRect(left, top, right, bottom, if (flat) flatPaint else paint)
             }
             layerNode.endRecording()
 
             canvas.save()
-            canvas.scale(w / renderW, h / RENDER_H)
+            canvas.scale(w / renderW, h / renderH)
             canvas.drawRenderNode(layerNode)
             canvas.restore()
         } else {
@@ -541,7 +595,7 @@ private class LavaLampSim {
             val right = (maxX * h).coerceIn(0f, w)
             val bottom = (maxY * h).coerceIn(0f, h)
             if (right > left && bottom > top) {
-                canvas.drawRect(left, top, right, bottom, paint)
+                canvas.drawRect(left, top, right, bottom, if (flat) flatPaint else paint)
             }
         }
     }

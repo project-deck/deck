@@ -89,28 +89,28 @@ private class DriftPalette(
 )
 
 private val PAL_OCEAN = DriftPalette(
-    0.04f, 0.14f, 0.44f,
-    0.06f, 0.48f, 0.84f,
-    0.14f, 0.86f, 0.90f,
-    0.82f, 0.96f, 1.00f,
+    0.01f, 0.08f, 0.48f,
+    0.02f, 0.42f, 0.92f,
+    0.02f, 0.86f, 0.88f,
+    0.45f, 0.86f, 1.00f,
 )
 private val PAL_AURORA = DriftPalette(
-    0.03f, 0.22f, 0.26f,
-    0.08f, 0.72f, 0.54f,
-    0.28f, 0.88f, 0.96f,
-    0.86f, 1.00f, 0.96f,
+    0.00f, 0.22f, 0.24f,
+    0.02f, 0.80f, 0.46f,
+    0.10f, 0.78f, 0.98f,
+    0.55f, 1.00f, 0.72f,
 )
 private val PAL_EMBER = DriftPalette(
-    0.36f, 0.05f, 0.06f,
-    0.86f, 0.28f, 0.08f,
-    0.98f, 0.64f, 0.16f,
-    1.00f, 0.93f, 0.78f,
+    0.42f, 0.02f, 0.04f,
+    0.94f, 0.22f, 0.02f,
+    1.00f, 0.58f, 0.04f,
+    1.00f, 0.80f, 0.36f,
 )
 private val PAL_DUSK = DriftPalette(
-    0.18f, 0.06f, 0.38f,
-    0.50f, 0.22f, 0.78f,
-    0.92f, 0.40f, 0.64f,
-    0.98f, 0.86f, 0.95f,
+    0.16f, 0.02f, 0.44f,
+    0.48f, 0.12f, 0.90f,
+    0.98f, 0.24f, 0.62f,
+    1.00f, 0.60f, 0.88f,
 )
 private val PAL_SILVER = DriftPalette(
     0.14f, 0.18f, 0.26f,
@@ -119,10 +119,10 @@ private val PAL_SILVER = DriftPalette(
     0.96f, 0.98f, 1.00f,
 )
 private val PAL_TWILIGHT_TEAL = DriftPalette(
-    0.06f, 0.16f, 0.38f,
-    0.16f, 0.54f, 0.74f,
-    0.34f, 0.82f, 0.80f,
-    0.86f, 0.95f, 0.99f,
+    0.02f, 0.12f, 0.42f,
+    0.04f, 0.52f, 0.80f,
+    0.10f, 0.86f, 0.76f,
+    0.50f, 0.96f, 0.92f,
 )
 
 /** Curated analogous loop for [DriftColor.SHIFTING]: starts on calm ocean-sapphire and drifts gently. */
@@ -141,6 +141,19 @@ private fun DriftColor.fixedPalette(): DriftPalette = when (this) {
     DriftColor.EMBER -> PAL_EMBER
     DriftColor.DUSK -> PAL_DUSK
     DriftColor.SILVER -> PAL_SILVER
+}
+
+/** How much more saturated the color table is than the palettes, around each color's own luminance. */
+private const val SATURATION = 1.3f
+
+/** How far a crest's sheen goes toward the palette's crest color; lower keeps strands colored, not white. */
+private const val MAX_SHEEN = 0.42f
+
+/** How fast each style runs against Filings, at any Speed: Silk a notch slower, Currents about two and a half. */
+private fun DriftStyle.pace(): Float = when (this) {
+    DriftStyle.SILK -> 0.58f
+    DriftStyle.CURRENTS -> 0.28f
+    DriftStyle.FILINGS -> 1f
 }
 
 /** Motion speed multiplier for each [DriftSpeed]; even Medium stays calm for a living room. */
@@ -300,7 +313,7 @@ private class DriftSim {
     fun advance(seconds: Float, o: DriftOptions) {
         if (!initialized) return
         val dt = min(seconds, 0.05f)
-        val rate = o.speed.rate()
+        val rate = o.speed.rate() * o.style.pace()
         time += dt * rate
         colorTime += dt
 
@@ -318,7 +331,7 @@ private class DriftSim {
 
     private fun stepParticles(dt: Float, o: DriftOptions, count: Int) {
         val style = o.style
-        val rate = o.speed.rate()
+        val rate = o.speed.rate() * style.pace()
         val moveScale = when (style) {
             DriftStyle.SILK -> 0.088f * rate
             DriftStyle.CURRENTS -> 0.105f * rate
@@ -742,10 +755,14 @@ private class DriftSim {
             }
             val base = c shl 3
             for (s in 0 until LUT_SHEENS) {
-                val sh = (s / (LUT_SHEENS - 1f)) * 0.72f
-                val r = ((br + (crR - br) * sh) * 255f).toInt().coerceIn(0, 255)
-                val g = ((bg + (crG - bg) * sh) * 255f).toInt().coerceIn(0, 255)
-                val b = ((bb + (crB - bb) * sh) * 255f).toInt().coerceIn(0, 255)
+                val sh = (s / (LUT_SHEENS - 1f)) * MAX_SHEEN
+                val rr = br + (crR - br) * sh
+                val gg = bg + (crG - bg) * sh
+                val bl = bb + (crB - bb) * sh
+                val lum = 0.2126f * rr + 0.7152f * gg + 0.0722f * bl
+                val r = ((lum + (rr - lum) * SATURATION) * 255f).toInt().coerceIn(0, 255)
+                val g = ((lum + (gg - lum) * SATURATION) * 255f).toInt().coerceIn(0, 255)
+                val b = ((lum + (bl - lum) * SATURATION) * 255f).toInt().coerceIn(0, 255)
                 colorLut[base or s] = (r shl 16) or (g shl 8) or b
             }
         }

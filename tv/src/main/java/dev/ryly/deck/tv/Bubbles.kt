@@ -9,8 +9,6 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.RectF
 import android.graphics.SweepGradient
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -22,7 +20,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import com.materialkolor.hct.Hct
@@ -38,7 +35,7 @@ import kotlin.random.Random
 /**
  * DeckTV's Bubbles screen saver, after Windows' one: see-through soap bubbles appear one at a time
  * over [fillSeconds], then drift around the screen, bouncing off its edges and each other. It draws
- * no background, so whatever is under it (DeckTV's Home) shows through, darkened with Dim screen.
+ * no background, so whatever is under it (DeckTV's Home) shows through, darkened by Settings' Dim background.
  */
 @Composable
 fun Bubbles(o: BubbleOptions, modifier: Modifier = Modifier, fillSeconds: Float = FILL_SECONDS) {
@@ -55,18 +52,12 @@ fun Bubbles(o: BubbleOptions, modifier: Modifier = Modifier, fillSeconds: Float 
             }
         }
     }
-    // Fades in with the bubbles, and follows the switch in the preview.
-    val dim by animateFloatAsState(if (o.dim) DIM else 0f, tween(1500), label = "dim")
     Canvas(modifier.fillMaxSize()) {
         frame // Redraws every frame.
-        if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
         sim.resize(size.width, size.height)
         drawIntoCanvas { sim.draw(it.nativeCanvas, latest) }
     }
 }
-
-/** How dark Dim screen makes what's under the bubbles. */
-private const val DIM = 0.6f
 
 /** How long the screen saver takes to show all its bubbles. */
 private const val FILL_SECONDS = 60f

@@ -33,12 +33,17 @@ import kotlin.random.Random
  * DeckTV's Fireflies screen saver: a dark, slowly drifting night meadow silhouette with a few
  * dozen soft glowing fireflies that wander and blink at random across three depth layers. Mostly
  * pure OLED black, and both the fireflies and meadow layers continuously move so nothing burns in.
- * Everything renders as batched vertex meshes with zero steady-state allocations.
+ * [FireflyScene.TRANSPARENT] drops the sky and meadow so they glow over DeckTV; [FireflyScene.RANDOM]
+ * picks Grass or Hills. With [gradual], they start dark and begin blinking one by one over
+ * [GRADUAL_SECONDS], instead of all at once. Everything renders as batched vertex meshes with zero
+ * steady-state allocations.
  */
 @Composable
-fun Fireflies(o: FireflyOptions, modifier: Modifier = Modifier) {
-    val sim = remember { FireflySim() }
-    val latest by rememberUpdatedState(o)
+fun Fireflies(o: FireflyOptions, modifier: Modifier = Modifier, gradual: Boolean = true) {
+    val sim = remember { FireflySim(gradual) }
+    val random = o.scene == FireflyScene.RANDOM
+    val picked = remember(random) { if (random) listOf(FireflyScene.GRASS, FireflyScene.HILLS).random() else null }
+    val latest by rememberUpdatedState(if (picked != null) o.copy(scene = picked) else o)
     var frame by remember { mutableLongStateOf(0L) }
     LaunchedEffect(sim) {
         var last = 0L
@@ -50,7 +55,7 @@ fun Fireflies(o: FireflyOptions, modifier: Modifier = Modifier) {
             }
         }
     }
-    Canvas(modifier.fillMaxSize().background(Color.Black)) {
+    Canvas(if (latest.scene == FireflyScene.TRANSPARENT) modifier.fillMaxSize() else modifier.fillMaxSize().background(Color.Black)) {
         frame // Redraws every frame.
         sim.resize(size.width, size.height)
         drawIntoCanvas { sim.draw(it.nativeCanvas, latest) }
@@ -58,6 +63,9 @@ fun Fireflies(o: FireflyOptions, modifier: Modifier = Modifier) {
 }
 
 private const val MAX_FIREFLIES = 72
+
+/** How long, with gradual on, until every firefly has started blinking. */
+private const val GRADUAL_SECONDS = 20f
 private const val TWO_PI = (2.0 * PI).toFloat()
 
 // Meadow geometry counts.
@@ -157,7 +165,7 @@ private fun FireflyColor.palette(): FireflyPalette = when (this) {
  * Batched Fireflies + night meadow simulation. All particle state and vertex buffers are allocated
  * once so steady-state rendering performs zero per-frame heap allocations.
  */
-private class FireflySim {
+private class FireflySim(private val gradual: Boolean) {
     private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haloPaint = Paint().apply {
         blendMode = BlendMode.PLUS
@@ -272,8 +280,9 @@ private class FireflySim {
             fFlashDur[i] = 2.0f + Random.nextFloat() * 1.6f
             fDarkDur[i] = 1.5f + Random.nextFloat() * 3.3f
             fDoublePulse[i] = Random.nextFloat() < 0.22f
-            // Stagger phases so nearly half are already glowing smoothly on frame 1.
-            fBlinkTime[i] = Random.nextFloat() * (fFlashDur[i] + fDarkDur[i])
+            // Gradual: dark at first, each starting at its own moment. Otherwise staggered so nearly
+            // half are already glowing smoothly on frame 1.
+            fBlinkTime[i] = if (gradual) -Random.nextFloat() * GRADUAL_SECONDS else Random.nextFloat() * (fFlashDur[i] + fDarkDur[i])
             fPulse[i] = evalPulse(fBlinkTime[i], fFlashDur[i], fDoublePulse[i])
         }
     }
@@ -351,25 +360,26 @@ private class FireflySim {
         if (w == 0f || h == 0f) return
         val pal = o.color.palette()
         val count = o.density.count.coerceIn(1, MAX_FIREFLIES)
-        val meadow = o.meadow
+        val scene = o.scene
+        val meadow = scene == FireflyScene.GRASS || scene == FireflyScene.HILLS
 
-        if (meadow != FireflyMeadow.NONE) {
+        if (meadow) {
             drawHorizon(canvas, pal, o.brightness)
         }
 
         // Layer 0: far fireflies drifting behind the distant ridge.
         drawFireflyLayer(canvas, 0, count, pal, o.brightness)
 
-        if (meadow != FireflyMeadow.NONE) {
+        if (meadow) {
             drawFarHill(canvas, pal, o.brightness)
         }
 
         // Layer 1: mid fireflies drifting between the hills and foreground grass.
         drawFireflyLayer(canvas, 1, count, pal, o.brightness)
 
-        if (meadow != FireflyMeadow.NONE) {
+        if (meadow) {
             drawNearGround(canvas)
-            if (meadow == FireflyMeadow.GRASS) {
+            if (scene == FireflyScene.GRASS) {
                 drawGrassBlades(canvas)
             }
         }

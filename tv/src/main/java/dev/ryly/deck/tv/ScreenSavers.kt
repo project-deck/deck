@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,14 +80,11 @@ import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_diamond
 import dev.ryly.deck.res.ic_g_gesture
-import dev.ryly.deck.res.ic_g_graphic_eq
 import dev.ryly.deck.res.ic_g_local_fire_department
 import dev.ryly.deck.res.ic_g_nightlight
 import dev.ryly.deck.res.ic_g_stream
-import dev.ryly.deck.res.ic_g_text_fields
 import dev.ryly.deck.res.ic_g_tv
 import dev.ryly.deck.res.ic_g_water_drop
-import dev.ryly.deck.res.ic_grid_view
 import dev.ryly.deck.res.ic_palette
 import dev.ryly.deck.res.ic_schedule
 import dev.ryly.deck.res.ic_settings
@@ -101,16 +100,15 @@ import dev.ryly.deck.ui.common.rememberShowAhead
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.DrawableResource
 import java.util.Locale
+import kotlin.math.hypot
 import kotlin.random.Random
 
 // The screen savers: DeckTV's Clock (every other one is in its own file, named after it), and the Screen savers screen
 // that picks them and sets their options over a full-screen preview.
 
-private val Saver.icon: DrawableResource
+internal val Saver.icon: DrawableResource
     get() = when (this) {
         Saver.CLOCK -> Res.drawable.ic_schedule
-        Saver.WORD_CLOCK -> Res.drawable.ic_g_text_fields
-        Saver.SPLIT_FLAP -> Res.drawable.ic_grid_view
         Saver.RIBBONS -> Res.drawable.ic_g_gesture
         Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
         Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
@@ -121,7 +119,6 @@ private val Saver.icon: DrawableResource
         Saver.SNOWFALL -> Res.drawable.ic_g_ac_unit
         Saver.MESH_GRADIENT -> Res.drawable.ic_palette
         Saver.HARMONOGRAPH -> Res.drawable.ic_g_brush
-        Saver.PENDULUM_WAVE -> Res.drawable.ic_g_graphic_eq
         Saver.MYSTIFY -> Res.drawable.ic_g_diamond
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
@@ -166,43 +163,92 @@ private fun ClockFace(o: ClockOptions, color: Color, modifier: Modifier = Modifi
     }
 }
 
+/** Whether [this] draws over DeckTV with no opaque backdrop of its own. */
+private fun Saver.isTransparent(s: TvSettings) = when (this) {
+    Saver.BUBBLES -> true
+    Saver.FIREFLIES -> s.fireflies.scene == FireflyScene.TRANSPARENT
+    Saver.SNOWFALL -> s.snowfall.scene == SnowfallScene.TRANSPARENT
+    else -> false
+}
+
 /**
  * DeckTV's own screen saver, [saver]. Any button wakes it (MainActivity), and that press does nothing else.
- * Bubbles is see-through: DeckTV shows under it.
+ * Transparent ones (Bubbles, and Fireflies or Snowfall set to Transparent) let DeckTV show under them,
+ * darkened by Settings' [TvSettings.saverDim].
  */
 @Composable
 fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
     AnimatedVisibility(visible, enter = fadeIn(tween(1000)), exit = fadeOut(tween(200))) {
-        when (saver) {
-            Saver.WORD_CLOCK -> WordClockSaver(s.wordClock)
-            Saver.SPLIT_FLAP -> SplitFlap(s.splitFlap)
-            Saver.RIBBONS -> Ribbons(s.ribbons)
-            Saver.FIREPLACE -> Fireplace(s.fireplace)
-            Saver.STARFIELD -> Starfield(s.starfield)
-            Saver.BUBBLES -> Bubbles(s.bubbles)
-            Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
-            Saver.DRIFT -> Drift(s.drift)
-            Saver.FIREFLIES -> Fireflies(s.fireflies)
-            Saver.SNOWFALL -> Snowfall(s.snowfall)
-            Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
-            Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
-            Saver.PENDULUM_WAVE -> PendulumWave(s.pendulum)
-            Saver.MYSTIFY -> Mystify(s.mystify)
-            else -> ClockSaver(s.clock)
+        val shown = if (saver == Saver.SYSTEM) Saver.CLOCK else saver
+        Box(Modifier.fillMaxSize()) {
+            if (shown.isTransparent(s) && s.saverDim > 0f) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = s.saverDim)))
+            }
+            SaverView(shown, s)
         }
     }
 }
 
-/** DeckTV's Clock screen saver: black, with the clock moving every minute so it doesn't burn in. */
+/**
+ * [saver], full screen, at Settings' Brightness ([b]). [preview] is the Screen savers screen's:
+ * Bubbles fills up faster, and the clocks move to the top while [top].
+ */
 @Composable
-private fun ClockSaver(o: ClockOptions) {
+private fun SaverView(saver: Saver, s: TvSettings, preview: Boolean = false, top: Boolean = false) {
+    val b = s.saverBrightness
+    when (saver) {
+        Saver.CLOCK -> ClockSaver(s, b, preview, top)
+        Saver.RIBBONS -> Ribbons(s.ribbons.run { copy(brightness = brightness * b) })
+        Saver.FIREPLACE -> Fireplace(s.fireplace.run { copy(brightness = brightness * b) })
+        Saver.STARFIELD -> Starfield(s.starfield.run { copy(brightness = brightness * b) })
+        Saver.BUBBLES -> s.bubbles.run { copy(brightness = brightness * b) }.let {
+            if (preview) Bubbles(it, fillSeconds = PREVIEW_FILL) else Bubbles(it)
+        }
+        Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp.run { copy(brightness = brightness * b) })
+        Saver.DRIFT -> Drift(s.drift.run { copy(brightness = brightness * b) })
+        Saver.FIREFLIES -> Fireflies(s.fireflies.run { copy(brightness = brightness * b) }, gradual = !preview)
+        Saver.SNOWFALL -> Snowfall(s.snowfall.run { copy(brightness = brightness * b) }, gradual = !preview)
+        Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient.run { copy(brightness = brightness * b) })
+        Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph.run { copy(brightness = brightness * b) })
+        Saver.MYSTIFY -> Mystify(s.mystify.run { copy(brightness = brightness * b) })
+        Saver.SYSTEM -> SystemPreview()
+    }
+}
+
+/** DeckTV's Clock screen saver, in its [ClockOptions.type], at brightness [b]; in the Screen savers screen while [preview]. */
+@Composable
+private fun ClockSaver(s: TvSettings, b: Float, preview: Boolean, top: Boolean) {
+    val o = s.clock
+    val digital = o.copy(brightness = o.brightness * b)
+    val words = s.wordClock.run { copy(brightness = brightness * b) }
+    val flaps = s.splitFlap.run { copy(brightness = brightness * b) }
+    if (preview) {
+        Crossfade(o.type, animationSpec = MaterialTheme.motionScheme.slowEffectsSpec(), label = "clockType") { type ->
+            when (type) {
+                ClockType.DIGITAL -> DigitalPreview(digital, top)
+                ClockType.WORDS -> WordClockPreview(words, o.position, top)
+                ClockType.SPLIT_FLAP -> SplitFlapPreview(flaps, o.position, top)
+            }
+        }
+    } else {
+        when (o.type) {
+            ClockType.DIGITAL -> DigitalClock(digital)
+            ClockType.WORDS -> WordClockSaver(words, o.position)
+            ClockType.SPLIT_FLAP -> SplitFlap(flaps, o.position)
+        }
+    }
+}
+
+/** The Digital clock: black, with the clock moving every minute so it doesn't burn in. */
+@Composable
+private fun DigitalClock(o: ClockOptions) {
     // A new random color each time it starts: this is forgotten while it's hidden.
     val hue = remember { if (o.customColor) o.hue else Random.nextFloat() * 360f }
-    var spot by remember { mutableStateOf(randomSpot()) }
+    var spot by remember { mutableStateOf(o.position.nextSpot(null)) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000 - System.currentTimeMillis() % 60_000)
-            spot = randomSpot()
+            spot = o.position.nextSpot(spot)
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = SIDE, vertical = TOP)) {
@@ -219,14 +265,40 @@ private fun ClockSaver(o: ClockOptions) {
     }
 }
 
-private fun randomSpot() = BiasAlignment(Random.nextFloat() * 2f - 1f, Random.nextFloat() * 2f - 1f)
+/** How far, in alignment bias, a fixed Position shifts the clock each minute: a few dozen dp on the TV. */
+private const val SHIFT_X = 0.06f
+private const val SHIFT_Y = 0.12f
 
 /**
- * The Clock in the Screen savers screen: in the middle, or at the top while its options are open
- * under it. Without Custom color, it shows a new color every few seconds.
+ * The clock's next spot after [prev] (null when it starts): for Random, anywhere well away from it,
+ * so lit pixels don't land on the same place twice in a row; otherwise near this Position, shifted
+ * a little, and only inward from the screen's edges.
+ */
+internal fun ClockPosition.nextSpot(prev: BiasAlignment?): BiasAlignment {
+    if (this != ClockPosition.RANDOM) return BiasAlignment(shift(x, SHIFT_X), shift(y, SHIFT_Y))
+    repeat(12) {
+        val x = Random.nextFloat() * 2f - 1f
+        val y = Random.nextFloat() * 2f - 1f
+        if (prev == null || hypot(x - prev.horizontalBias, y - prev.verticalBias) >= 0.45f) return BiasAlignment(x, y)
+    }
+    return BiasAlignment(-prev!!.horizontalBias, -prev.verticalBias)
+}
+
+private fun shift(anchor: Float, by: Float): Float = when {
+    anchor < 0f -> anchor + Random.nextFloat() * by * 2f
+    anchor > 0f -> anchor - Random.nextFloat() * by * 2f
+    else -> (Random.nextFloat() * 2f - 1f) * by
+}
+
+/** Where a clock preview sits across the screen for [position]: its column, or the middle for Random. */
+internal fun previewX(position: ClockPosition) = if (position == ClockPosition.RANDOM) 0f else position.x
+
+/**
+ * The Digital clock in the Screen savers screen: in the middle, or at the top while its options are
+ * open under it. Without Custom color, it shows a new color every few seconds.
  */
 @Composable
-private fun ClockPreview(o: ClockOptions, top: Boolean) {
+private fun DigitalPreview(o: ClockOptions, top: Boolean) {
     var randomHue by remember { mutableFloatStateOf(Random.nextFloat() * 360f) }
     LaunchedEffect(o.customColor) {
         while (!o.customColor) {
@@ -236,8 +308,9 @@ private fun ClockPreview(o: ClockOptions, top: Boolean) {
     }
     val tint by animateColorAsState(clockTint(if (o.customColor) o.hue else randomHue), tween(800), label = "tint")
     val y by animateFloatAsState(if (top) -1f else 0f, slow(), label = "y")
+    val x by animateFloatAsState(previewX(o.position), slow(), label = "x")
     Box(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = SIDE, vertical = TOP)) {
-        ClockFace(o, tint.copy(alpha = o.brightness), Modifier.align(BiasAlignment(0f, y)))
+        ClockFace(o, tint.copy(alpha = o.brightness), Modifier.align(BiasAlignment(x, y)))
     }
 }
 
@@ -255,10 +328,24 @@ private fun SystemPreview() {
     }
 }
 
+/** The Clock's Type and Position, then its type's own options. */
 @Composable
-private fun ClockOptionsList(o: ClockOptions, change: (ClockOptions) -> Unit) {
+private fun ClockOptionsList(s: TvSettings) {
+    val o = s.clock
+    Translucent { ChoiceRow("Type", ClockType.entries.map { it to it.label }, o.type) { s.updateClock(o.copy(type = it)) } }
+    Translucent {
+        ChoiceRow("Position", ClockPosition.entries.map { it to it.label }, o.position) { s.updateClock(o.copy(position = it)) }
+    }
+    when (o.type) {
+        ClockType.DIGITAL -> DigitalOptionsList(o, s::updateClock)
+        ClockType.WORDS -> WordClockOptionsList(s.wordClock, s::updateWordClock)
+        ClockType.SPLIT_FLAP -> SplitFlapOptionsList(s.splitFlap, s::updateSplitFlap)
+    }
+}
+
+@Composable
+private fun DigitalOptionsList(o: ClockOptions, change: (ClockOptions) -> Unit) {
     ColorRows(o.customColor, o.hue, { change(o.copy(customColor = it)) }) { change(o.copy(hue = it)) }
-    Translucent { SliderRow("Brightness", o.brightness, 0.1f..1f) { change(o.copy(brightness = it)) } }
     Translucent { ChoiceRow("Size", ClockSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
     Translucent { SwitchRow("Date", o.date) { change(o.copy(date = it)) } }
 }
@@ -267,7 +354,6 @@ private fun ClockOptionsList(o: ClockOptions, change: (ClockOptions) -> Unit) {
 private fun WordClockOptionsList(o: WordClockOptions, change: (WordClockOptions) -> Unit) {
     Translucent { ChoiceRow("Style", WordClockStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
     ColorRows(o.customColor, o.hue, { change(o.copy(customColor = it)) }) { change(o.copy(hue = it)) }
-    Translucent { SliderRow("Brightness", o.brightness, 0.15f..1f) { change(o.copy(brightness = it)) } }
     Translucent { ChoiceRow("Size", WordClockSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
     Translucent { SwitchRow("Minute dots", o.dots) { change(o.copy(dots = it)) } }
 }
@@ -290,7 +376,6 @@ private fun ColorRows(custom: Boolean, hue: Float, setCustom: (Boolean) -> Unit,
 private fun RibbonOptionsList(o: RibbonOptions, change: (RibbonOptions) -> Unit) {
     Translucent { ChoiceRow("Style", RibbonStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
     Translucent { ChoiceRow("Ribbons", RibbonOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -298,7 +383,6 @@ private fun FireplaceOptionsList(o: FireplaceOptions, change: (FireplaceOptions)
     Translucent { ChoiceRow("Style", FireplaceStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
     Translucent { ChoiceRow("Color", FireplaceColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
     Translucent { ChoiceRow("Size", FireplaceSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -306,7 +390,6 @@ private fun StarfieldOptionsList(o: StarfieldOptions, change: (StarfieldOptions)
     Translucent { ChoiceRow("Style", StarfieldStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
     Translucent { ChoiceRow("Stars", StarfieldDensity.entries.map { it to it.label }, o.density) { change(o.copy(density = it)) } }
     Translucent { ChoiceRow("Speed", StarfieldSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -314,8 +397,6 @@ private fun BubbleOptionsList(o: BubbleOptions, change: (BubbleOptions) -> Unit)
     ColorRows(o.customColor, o.hue, { change(o.copy(customColor = it)) }) { change(o.copy(hue = it)) }
     Translucent { ChoiceRow("Bubbles", BubbleOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
     Translucent { ChoiceRow("Size", BubbleSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
-    Translucent { SwitchRow("Dim screen", o.dim) { change(o.copy(dim = it)) } }
 }
 
 @Composable
@@ -324,7 +405,6 @@ private fun SplitFlapOptionsList(o: SplitFlapOptions, change: (SplitFlapOptions)
     Translucent { ChoiceRow("Color", SplitFlapColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
     Translucent { ChoiceRow("Size", SplitFlapSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
     Translucent { SwitchRow("Date", o.date) { change(o.copy(date = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -333,7 +413,6 @@ private fun LavaLampOptionsList(o: LavaLampOptions, change: (LavaLampOptions) ->
     Translucent { ChoiceRow("Color", LavaColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
     Translucent { ChoiceRow("Blobs", LavaBlobs.entries.map { it to it.label }, o.blobs) { change(o.copy(blobs = it)) } }
     Translucent { ChoiceRow("Speed", LavaSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -342,15 +421,13 @@ private fun DriftOptionsList(o: DriftOptions, change: (DriftOptions) -> Unit) {
     Translucent { ChoiceRow("Color", DriftColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
     Translucent { ChoiceRow("Density", DriftDensity.entries.map { it to it.label }, o.density) { change(o.copy(density = it)) } }
     Translucent { ChoiceRow("Speed", DriftSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
 private fun FireflyOptionsList(o: FireflyOptions, change: (FireflyOptions) -> Unit) {
     Translucent { ChoiceRow("Color", FireflyColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
     Translucent { ChoiceRow("Fireflies", FireflyDensity.entries.map { it to it.label }, o.density) { change(o.copy(density = it)) } }
-    Translucent { ChoiceRow("Meadow", FireflyMeadow.entries.map { it to it.label }, o.meadow) { change(o.copy(meadow = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+    Translucent { ChoiceRow("Scene", FireflyScene.entries.map { it to it.label }, o.scene) { change(o.copy(scene = it)) } }
 }
 
 @Composable
@@ -358,7 +435,6 @@ private fun SnowfallOptionsList(o: SnowfallOptions, change: (SnowfallOptions) ->
     Translucent { ChoiceRow("Scene", SnowfallScene.entries.map { it to it.label }, o.scene) { change(o.copy(scene = it)) } }
     Translucent { ChoiceRow("Snow", SnowfallAmount.entries.map { it to it.label }, o.amount) { change(o.copy(amount = it)) } }
     Translucent { ChoiceRow("Wind", SnowfallWind.entries.map { it to it.label }, o.wind) { change(o.copy(wind = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -366,7 +442,6 @@ private fun MeshGradientOptionsList(o: MeshGradientOptions, change: (MeshGradien
     Translucent { ChoiceRow("Style", MeshStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
     Translucent { ChoiceRow("Colors", MeshPalette.entries.map { it to it.label }, o.palette) { change(o.copy(palette = it)) } }
     Translucent { ChoiceRow("Speed", MeshSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -374,16 +449,6 @@ private fun HarmonographOptionsList(o: HarmonographOptions, change: (Harmonograp
     Translucent { ChoiceRow("Style", HarmonographStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
     Translucent { ChoiceRow("Color", HarmonographColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
     Translucent { ChoiceRow("Speed", HarmonographSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
-}
-
-@Composable
-private fun PendulumOptionsList(o: PendulumOptions, change: (PendulumOptions) -> Unit) {
-    Translucent { ChoiceRow("Style", PendulumStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
-    Translucent { ChoiceRow("Color", PendulumColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
-    Translucent { ChoiceRow("Pendulums", PendulumOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
-    Translucent { ChoiceRow("Speed", PendulumSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
 @Composable
@@ -392,8 +457,10 @@ private fun MystifyOptionsList(o: MystifyOptions, change: (MystifyOptions) -> Un
     Translucent { ChoiceRow("Shapes", MystifyOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
     Translucent { ChoiceRow("Sides", MystifyOptions.SIDES.map { it to "$it" }, o.sides) { change(o.copy(sides = it)) } }
     Translucent { ChoiceRow("Trails", MystifyTrails.entries.map { it to it.label }, o.trails) { change(o.copy(trails = it)) } }
-    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
+
+/** Five option rows, leaving the top of the screen to the preview; more scroll. */
+private val OPTIONS_HEIGHT = 372.dp
 
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
@@ -427,24 +494,7 @@ fun SaversScreen(state: TvState) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Crossfade(current, animationSpec = motion.slowEffectsSpec(), label = "preview") { saver ->
-            when (saver) {
-                Saver.CLOCK -> ClockPreview(s.clock, top = showOptions)
-                Saver.WORD_CLOCK -> WordClockPreview(s.wordClock, top = showOptions)
-                Saver.SPLIT_FLAP -> SplitFlapPreview(s.splitFlap, top = showOptions)
-                Saver.RIBBONS -> Ribbons(s.ribbons)
-                Saver.FIREPLACE -> Fireplace(s.fireplace)
-                Saver.STARFIELD -> Starfield(s.starfield)
-                Saver.BUBBLES -> Bubbles(s.bubbles, fillSeconds = PREVIEW_FILL)
-                Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
-                Saver.DRIFT -> Drift(s.drift)
-                Saver.FIREFLIES -> Fireflies(s.fireflies)
-                Saver.SNOWFALL -> Snowfall(s.snowfall)
-                Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
-                Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
-                Saver.PENDULUM_WAVE -> PendulumWave(s.pendulum)
-                Saver.MYSTIFY -> Mystify(s.mystify)
-                Saver.SYSTEM -> SystemPreview()
-            }
+            SaverView(saver, s, preview = true, top = showOptions)
         }
 
         AnimatedVisibility(
@@ -491,6 +541,8 @@ fun SaversScreen(state: TvState) {
             Column(
                 Modifier
                     .width(560.dp)
+                    .heightIn(max = OPTIONS_HEIGHT)
+                    .verticalScroll(rememberScrollState())
                     .focusRequester(options)
                     .focusProperties { onEnter = { if (!showOptions) cancelFocusChange() } }
                     // Up past the first row brings the row back. After the rows' own keys, so Up
@@ -504,9 +556,7 @@ fun SaversScreen(state: TvState) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 when (current) {
-                    Saver.CLOCK -> ClockOptionsList(s.clock, s::updateClock)
-                    Saver.WORD_CLOCK -> WordClockOptionsList(s.wordClock, s::updateWordClock)
-                    Saver.SPLIT_FLAP -> SplitFlapOptionsList(s.splitFlap, s::updateSplitFlap)
+                    Saver.CLOCK -> ClockOptionsList(s)
                     Saver.RIBBONS -> RibbonOptionsList(s.ribbons, s::updateRibbons)
                     Saver.FIREPLACE -> FireplaceOptionsList(s.fireplace, s::updateFireplace)
                     Saver.STARFIELD -> StarfieldOptionsList(s.starfield, s::updateStarfield)
@@ -517,7 +567,6 @@ fun SaversScreen(state: TvState) {
                     Saver.SNOWFALL -> SnowfallOptionsList(s.snowfall, s::updateSnowfall)
                     Saver.MESH_GRADIENT -> MeshGradientOptionsList(s.meshGradient, s::updateMeshGradient)
                     Saver.HARMONOGRAPH -> HarmonographOptionsList(s.harmonograph, s::updateHarmonograph)
-                    Saver.PENDULUM_WAVE -> PendulumOptionsList(s.pendulum, s::updatePendulum)
                     Saver.MYSTIFY -> MystifyOptionsList(s.mystify, s::updateMystify)
                     Saver.SYSTEM -> {}
                 }

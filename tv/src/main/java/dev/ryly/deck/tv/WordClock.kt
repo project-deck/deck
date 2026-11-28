@@ -49,22 +49,22 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * DeckTV's Word clock screen saver: an 11×10 grid of letters where the words that tell the time
+ * The Clock screen saver's Words type: an 11×10 grid of letters where the words that tell the time
  * light up ("IT IS HALF PAST TEN") and the rest stay faint over pure OLED black. Moves to a new
- * spot every minute with a slow crossfade so nothing burns in, and stays completely idle between
- * minute ticks.
+ * spot for [position] every minute with a slow crossfade so nothing burns in, and stays completely
+ * idle between minute ticks.
  */
 @Composable
-fun WordClockSaver(o: WordClockOptions) {
+fun WordClockSaver(o: WordClockOptions, position: ClockPosition) {
     // A new random color each time it starts: this is forgotten while it's hidden.
     val hue = remember { if (o.customColor) o.hue else Random.nextFloat() * 360f }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var spot by remember { mutableStateOf(randomWordSpot()) }
+    var spot by remember { mutableStateOf(position.nextSpot(null)) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000L - System.currentTimeMillis() % 60_000L + 50L)
             now = System.currentTimeMillis()
-            spot = nextWordSpot(spot)
+            spot = position.nextSpot(spot)
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = SIDE, vertical = TOP)) {
@@ -82,11 +82,12 @@ fun WordClockSaver(o: WordClockOptions) {
 }
 
 /**
- * The Word clock in the Screen savers screen: below the saver cards while browsing them, or at
- * the top while its options are open under it. Without Custom color, it cycles hues every few seconds.
+ * The Words clock in the Screen savers screen: below the saver cards while browsing them, or at
+ * the top while its options are open under it, across the screen in [position]'s column. Without
+ * Custom color, it cycles hues every few seconds.
  */
 @Composable
-fun WordClockPreview(o: WordClockOptions, top: Boolean) {
+fun WordClockPreview(o: WordClockOptions, position: ClockPosition, top: Boolean) {
     var randomHue by remember { mutableFloatStateOf(Random.nextFloat() * 360f) }
     LaunchedEffect(o.customColor) {
         while (!o.customColor) {
@@ -103,8 +104,9 @@ fun WordClockPreview(o: WordClockOptions, top: Boolean) {
     }
     val tint by animateColorAsState(clockTint(if (o.customColor) o.hue else randomHue), tween(800), label = "tint")
     val y by animateFloatAsState(if (top) -1f else 0.65f, slow(), label = "y")
+    val x by animateFloatAsState(previewX(position), slow(), label = "x")
     Box(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = SIDE, vertical = TOP)) {
-        WordClockFace(o, tint, now, Modifier.align(BiasAlignment(0f, y)))
+        WordClockFace(o, tint, now, Modifier.align(BiasAlignment(x, y)))
     }
 }
 
@@ -143,7 +145,7 @@ internal fun WordClockFace(
         val cellPx = cell.toPx()
         val padXPx = padX.toPx()
         val padYPx = padY.toPx()
-        val litAlpha = o.brightness.coerceIn(0.15f, 1f)
+        val litAlpha = o.brightness.coerceIn(0f, 1f)
         val unlitAlpha = when (o.style) {
             WordClockStyle.CLASSIC -> (0.17f * litAlpha).coerceAtLeast(0.05f)
             WordClockStyle.MINIMAL -> (0.12f * litAlpha).coerceAtLeast(0.04f)
@@ -346,17 +348,6 @@ internal fun wordClockState(hour24: Int, minute: Int, showDots: Boolean): WordCl
     return WordClockState(lit, dots)
 }
 
-private fun randomWordSpot() = BiasAlignment(Random.nextFloat() * 2f - 1f, Random.nextFloat() * 2f - 1f)
-
-/** Picks a new position well away from [prev] so no lit letters sit on the same OLED pixels twice in a row. */
-private fun nextWordSpot(prev: BiasAlignment): BiasAlignment {
-    repeat(12) {
-        val x = Random.nextFloat() * 2f - 1f
-        val y = Random.nextFloat() * 2f - 1f
-        if (hypot(x - prev.horizontalBias, y - prev.verticalBias) >= 0.45f) return BiasAlignment(x, y)
-    }
-    return BiasAlignment(-prev.horizontalBias, -prev.verticalBias)
-}
 
 private const val HALO_TEX = 64
 

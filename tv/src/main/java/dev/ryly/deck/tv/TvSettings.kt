@@ -21,6 +21,13 @@ enum class QuickButton(val label: String) {
     SCREEN_SAVER("Screen saver"),
 }
 
+/** What pressing the Quick bar's Screen saver button does. Holding OK always opens all of them. */
+enum class SaverButton(val label: String) {
+    START("Start screen saver"),
+    FAVORITES("Pick from favorites"),
+    ALL("Pick from all"),
+}
+
 /** How Home's apps are ordered. The automatic orders need Usage access. */
 enum class AppOrder(val label: String) {
     MANUAL("Manual"),
@@ -31,8 +38,6 @@ enum class AppOrder(val label: String) {
 /** A screen saver DeckTV can start: one of its own, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
-    WORD_CLOCK("Word clock"),
-    SPLIT_FLAP("Split-flap board"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
@@ -41,14 +46,34 @@ enum class Saver(val label: String) {
     DRIFT("Drift"),
     FIREFLIES("Fireflies"),
     SNOWFALL("Snowfall"),
-    MESH_GRADIENT("Mesh gradient"),
+    MESH_GRADIENT("Gradient"),
     HARMONOGRAPH("Harmonograph"),
-    PENDULUM_WAVE("Pendulum wave"),
     MYSTIFY("Mystify"),
     SYSTEM("Google TV"),
 }
 
-/** The Clock screen saver's sizes: the time, and its AM/PM and date. */
+/** What the Clock screen saver looks like. Each type keeps its own options; [ClockOptions.position] is shared. */
+enum class ClockType(val label: String) { DIGITAL("Digital"), WORDS("Words"), SPLIT_FLAP("Split-flap") }
+
+/**
+ * Where the Clock screen saver sits, as an alignment bias ([x], [y] from -1 to 1). Random moves it
+ * anywhere each minute; the others keep it near their spot and shift it a little each minute, so it
+ * doesn't burn in.
+ */
+enum class ClockPosition(val label: String, val x: Float, val y: Float) {
+    RANDOM("Random", 0f, 0f),
+    CENTER("Center", 0f, 0f),
+    TOP_LEFT("Top left", -1f, -1f),
+    TOP_CENTER("Top center", 0f, -1f),
+    TOP_RIGHT("Top right", 1f, -1f),
+    LEFT("Left", -1f, 0f),
+    RIGHT("Right", 1f, 0f),
+    BOTTOM_LEFT("Bottom left", -1f, 1f),
+    BOTTOM_CENTER("Bottom center", 0f, 1f),
+    BOTTOM_RIGHT("Bottom right", 1f, 1f),
+}
+
+/** The Digital clock's sizes: the time, and its AM/PM and date. */
 enum class ClockSize(val label: String, val big: TextUnit, val small: TextUnit) {
     SMALL("Small", 32.sp, 16.sp),
     MEDIUM("Medium", 44.sp, 22.sp),
@@ -56,10 +81,14 @@ enum class ClockSize(val label: String, val big: TextUnit, val small: TextUnit) 
 }
 
 /**
- * The Clock screen saver's options. With [customColor] it's [hue] (below 0 is white); without, it
- * picks a new hue each time it starts. [brightness] is how much of the color shows on the black.
+ * The Clock screen saver's options: its [type] and [position], then the Digital clock's own. With
+ * [customColor] it's [hue] (below 0 is white); without, it picks a new hue each time it starts.
+ * [brightness] is how much of the color shows on the black, before Settings' Brightness. Words and
+ * Split-flap keep theirs in [WordClockOptions] and [SplitFlapOptions].
  */
 data class ClockOptions(
+    val type: ClockType = ClockType.DIGITAL,
+    val position: ClockPosition = ClockPosition.RANDOM,
     val hue: Float = -20f,
     val customColor: Boolean = true,
     val brightness: Float = 0.25f,
@@ -67,10 +96,10 @@ data class ClockOptions(
     val date: Boolean = false,
 )
 
-/** How the Word clock screen saver draws its letters: softly backlit, flat minimal, or inside a dark square face. */
+/** How the Clock's Words type draws its letters: softly backlit, flat minimal, or inside a dark square face. */
 enum class WordClockStyle(val label: String) { CLASSIC("Classic"), MINIMAL("Minimal"), FRAMED("Framed") }
 
-/** How big the Word clock screen saver's grid is: each cell's pitch and letter size. */
+/** How big the Clock's Words type's grid is: each cell's pitch and letter size. */
 enum class WordClockSize(val label: String, val cell: Dp, val letter: TextUnit) {
     SMALL("Small", 24.dp, 15.sp),
     MEDIUM("Medium", 31.dp, 19.sp),
@@ -78,7 +107,7 @@ enum class WordClockSize(val label: String, val cell: Dp, val letter: TextUnit) 
 }
 
 /**
- * The Word clock screen saver's options. With [customColor] it's [hue] (below 0 is white); without,
+ * The Clock's Words type's options. With [customColor] it's [hue] (below 0 is white); without,
  * it picks a new hue each time it starts. [dots] shows four minute dots under the grid for exact
  * minutes; off, the words round to the nearest five minutes.
  */
@@ -157,8 +186,6 @@ data class BubbleOptions(
     val count: Int = 10,
     val size: BubbleSize = BubbleSize.MEDIUM,
     val brightness: Float = 0.8f,
-    /** Darkens what's under the bubbles. */
-    val dim: Boolean = false,
 ) {
     companion object {
         /** The choices for [count]. */
@@ -166,7 +193,7 @@ data class BubbleOptions(
     }
 }
 
-/** How the Split-flap board screen saver lays out its tiles: framed clock+date, uniform airport board, or frameless. */
+/** How the Clock's Split-flap type lays out its tiles: framed clock+date, uniform airport board, or frameless. */
 enum class SplitFlapStyle(val label: String) {
     CLASSIC("Classic"),
     BOARD("Board"),
@@ -189,7 +216,7 @@ enum class SplitFlapSize(val label: String, val scale: Float) {
     LARGE("Large", 1.24f),
 }
 
-/** The Split-flap board screen saver's options: layout style, color palette, size, date row, and overall brightness. */
+/** The Clock's Split-flap type's options: layout style, color palette, size, date row, and overall brightness. */
 data class SplitFlapOptions(
     val style: SplitFlapStyle = SplitFlapStyle.CLASSIC,
     val color: SplitFlapColor = SplitFlapColor.WHITE,
@@ -198,8 +225,8 @@ data class SplitFlapOptions(
     val brightness: Float = 0.75f,
 )
 
-/** How the Lava lamp screen saver draws blobs: glossy backlit wax, or softer glowing orbs. */
-enum class LavaStyle(val label: String) { CLASSIC("Classic"), GLOW("Glow") }
+/** How the Lava lamp screen saver draws blobs: glossy backlit wax, softer glowing orbs, or flat shapes with crisp edges. */
+enum class LavaStyle(val label: String) { CLASSIC("Classic"), GLOW("Glow"), FLAT("Flat") }
 
 /** Color palette for the Lava lamp screen saver. */
 enum class LavaColor(val label: String) {
@@ -285,26 +312,36 @@ enum class FireflyDensity(val label: String, val count: Int) {
     MANY("Many", 72),
 }
 
-/** How much of the dark meadow outline appears behind the fireflies. */
-enum class FireflyMeadow(val label: String) {
+/**
+ * What's behind the Fireflies screen saver: a meadow of grass or hills, pure black, or DeckTV
+ * itself (Transparent, like Bubbles). Random picks Grass or Hills each time it starts.
+ */
+enum class FireflyScene(val label: String) {
     GRASS("Grass"),
     HILLS("Hills"),
-    NONE("None"),
+    NONE("Pure black"),
+    TRANSPARENT("Transparent"),
+    RANDOM("Random"),
 }
 
-/** The Fireflies screen saver's options: color palette, count, meadow silhouette, and overall brightness. */
+/** The Fireflies screen saver's options: color palette, count, what's behind them, and overall brightness. */
 data class FireflyOptions(
     val color: FireflyColor = FireflyColor.WARM,
     val density: FireflyDensity = FireflyDensity.MEDIUM,
-    val meadow: FireflyMeadow = FireflyMeadow.GRASS,
+    val scene: FireflyScene = FireflyScene.GRASS,
     val brightness: Float = 0.85f,
 )
 
-/** What sits behind the snow in the Snowfall screen saver. */
+/**
+ * What sits behind the snow in the Snowfall screen saver. Transparent snows over DeckTV, like
+ * Bubbles; Random picks Treeline or Night sky each time it starts.
+ */
 enum class SnowfallScene(val label: String) {
     TREELINE("Treeline"),
     NIGHT_SKY("Night sky"),
     PURE_BLACK("Pure black"),
+    TRANSPARENT("Transparent"),
+    RANDOM("Random"),
 }
 
 /** How much snow falls at once in the Snowfall screen saver. */
@@ -329,27 +366,27 @@ data class SnowfallOptions(
     val brightness: Float = 0.8f,
 )
 
-/** How the Mesh gradient screen saver shapes its color fields: smooth mist, folded waves, or drifting orbs on black. */
-enum class MeshStyle(val label: String) { SOFT("Soft"), WAVES("Waves"), GLOW("Glow") }
+/** How the Gradient screen saver moves its colors: folding silk, swirling liquid, or aurora curtains on black. */
+enum class MeshStyle(val label: String) { SILK("Silk"), LIQUID("Liquid"), AURORA("Aurora") }
 
-/** Color palette for the Mesh gradient screen saver. [CYCLE] drifts smoothly between the curated palettes. */
+/** Color palette for the Gradient screen saver. [CYCLE] drifts smoothly between the others. */
 enum class MeshPalette(val label: String) {
     DUSK("Dusk"),
+    OCEAN("Ocean"),
     AURORA("Aurora"),
     EMBER("Ember"),
-    OCEAN("Ocean"),
     CYCLE("Cycle"),
 }
 
-/** How fast the Mesh gradient screen saver drifts. */
+/** How fast the Gradient screen saver moves. */
 enum class MeshSpeed(val label: String) { SLOW("Slow"), MEDIUM("Medium"), FAST("Fast") }
 
-/** The Mesh gradient screen saver's options: style, color palette, drift speed, and overall brightness. */
+/** The Gradient screen saver's options: style, color palette, speed, and overall brightness. */
 data class MeshGradientOptions(
-    val style: MeshStyle = MeshStyle.SOFT,
+    val style: MeshStyle = MeshStyle.SILK,
     val palette: MeshPalette = MeshPalette.DUSK,
     val speed: MeshSpeed = MeshSpeed.MEDIUM,
-    val brightness: Float = 0.65f,
+    val brightness: Float = 0.75f,
 )
 
 /** Curve style for the Harmonograph screen saver: damped pendulums, spirograph rosettes, or twin pens. */
@@ -383,34 +420,6 @@ data class HarmonographOptions(
     val speed: HarmonographSpeed = HarmonographSpeed.MEDIUM,
     val brightness: Float = 0.85f,
 )
-
-/** How the Pendulum wave screen saver draws the pendulums: glowing orbs, connected wave ribbons, or hanging strings. */
-enum class PendulumStyle(val label: String) { ORBS("Orbs"), WAVE("Wave"), STRINGS("Strings") }
-
-/** Color palette for the Pendulum wave screen saver. */
-enum class PendulumColor(val label: String) {
-    SPECTRUM("Spectrum"),
-    OCEAN("Ocean"),
-    WARM("Warm"),
-    WHITE("White"),
-}
-
-/** How fast the pendulums swing in the Pendulum wave screen saver. */
-enum class PendulumSpeed(val label: String) { SLOW("Slow"), MEDIUM("Medium"), FAST("Fast") }
-
-/** The Pendulum wave screen saver's options: style, color palette, pendulum count, speed, and brightness over pure black. */
-data class PendulumOptions(
-    val style: PendulumStyle = PendulumStyle.ORBS,
-    val color: PendulumColor = PendulumColor.SPECTRUM,
-    val count: Int = 18,
-    val speed: PendulumSpeed = PendulumSpeed.MEDIUM,
-    val brightness: Float = 0.8f,
-) {
-    companion object {
-        /** The choices for [count]. */
-        val COUNTS = listOf(12, 18, 24)
-    }
-}
 
 /** How the Mystify screen saver draws its polygon trails: crisp wireframes, or soft glowing bands. */
 enum class MystifyStyle(val label: String) { CLASSIC("Classic"), GLOW("Glow") }
@@ -454,10 +463,12 @@ class TvSettings(context: Context) {
 
     var clock by mutableStateOf(
         ClockOptions(
+            type = prefs.getString(CLOCK_TYPE, null)?.let { n -> ClockType.entries.firstOrNull { it.name == n } } ?: ClockType.DIGITAL,
+            position = prefs.getString(CLOCK_POSITION, null)?.let { n -> ClockPosition.entries.firstOrNull { it.name == n } }
+                ?: ClockPosition.RANDOM,
             hue = prefs.getFloat(CLOCK_HUE, ClockOptions().hue),
             // It was Random color, the other way round, before.
             customColor = if (prefs.contains(CLOCK_CUSTOM)) prefs.getBoolean(CLOCK_CUSTOM, true) else !prefs.getBoolean(CLOCK_RANDOM, false),
-            brightness = prefs.getFloat(CLOCK_BRIGHTNESS, 0.25f),
             size = prefs.getString(CLOCK_SIZE, null)?.let { n -> ClockSize.entries.firstOrNull { it.name == n } } ?: ClockSize.MEDIUM,
             date = prefs.getBoolean(CLOCK_DATE, false),
         ),
@@ -469,7 +480,6 @@ class TvSettings(context: Context) {
             style = prefs.getString(WORD_CLOCK_STYLE, null)?.let { n -> WordClockStyle.entries.firstOrNull { it.name == n } } ?: WordClockStyle.CLASSIC,
             customColor = prefs.getBoolean(WORD_CLOCK_CUSTOM, WordClockOptions().customColor),
             hue = prefs.getFloat(WORD_CLOCK_HUE, WordClockOptions().hue),
-            brightness = prefs.getFloat(WORD_CLOCK_BRIGHTNESS, WordClockOptions().brightness),
             size = prefs.getString(WORD_CLOCK_SIZE, null)?.let { n -> WordClockSize.entries.firstOrNull { it.name == n } } ?: WordClockSize.MEDIUM,
             dots = prefs.getBoolean(WORD_CLOCK_DOTS, WordClockOptions().dots),
         ),
@@ -480,7 +490,6 @@ class TvSettings(context: Context) {
         RibbonOptions(
             style = prefs.getString(RIBBON_STYLE, null)?.let { n -> RibbonStyle.entries.firstOrNull { it.name == n } } ?: RibbonStyle.GLOW,
             count = prefs.getInt(RIBBON_COUNT, RibbonOptions().count),
-            brightness = prefs.getFloat(RIBBON_BRIGHTNESS, RibbonOptions().brightness),
         ),
     )
         private set
@@ -490,7 +499,6 @@ class TvSettings(context: Context) {
             style = prefs.getString(FIREPLACE_STYLE, null)?.let { n -> FireplaceStyle.entries.firstOrNull { it.name == n } } ?: FireplaceStyle.FLAMES,
             color = prefs.getString(FIREPLACE_COLOR, null)?.let { n -> FireplaceColor.entries.firstOrNull { it.name == n } } ?: FireplaceColor.WARM,
             size = prefs.getString(FIREPLACE_SIZE, null)?.let { n -> FireplaceSize.entries.firstOrNull { it.name == n } } ?: FireplaceSize.MEDIUM,
-            brightness = prefs.getFloat(FIREPLACE_BRIGHTNESS, FireplaceOptions().brightness),
         ),
     )
         private set
@@ -500,7 +508,6 @@ class TvSettings(context: Context) {
             style = prefs.getString(STARFIELD_STYLE, null)?.let { n -> StarfieldStyle.entries.firstOrNull { it.name == n } } ?: StarfieldStyle.CLASSIC,
             density = prefs.getString(STARFIELD_DENSITY, null)?.let { n -> StarfieldDensity.entries.firstOrNull { it.name == n } } ?: StarfieldDensity.MEDIUM,
             speed = prefs.getString(STARFIELD_SPEED, null)?.let { n -> StarfieldSpeed.entries.firstOrNull { it.name == n } } ?: StarfieldSpeed.MEDIUM,
-            brightness = prefs.getFloat(STARFIELD_BRIGHTNESS, StarfieldOptions().brightness),
         ),
     )
         private set
@@ -511,8 +518,6 @@ class TvSettings(context: Context) {
             hue = prefs.getFloat(BUBBLES_HUE, BubbleOptions().hue),
             count = prefs.getInt(BUBBLES_COUNT, BubbleOptions().count).takeIf { it in BubbleOptions.COUNTS } ?: BubbleOptions().count,
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
-            brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
-            dim = prefs.getBoolean(BUBBLES_DIM, false),
         ),
     )
         private set
@@ -523,7 +528,6 @@ class TvSettings(context: Context) {
             color = prefs.getString(SPLIT_FLAP_COLOR, null)?.let { n -> SplitFlapColor.entries.firstOrNull { it.name == n } } ?: SplitFlapColor.WHITE,
             size = prefs.getString(SPLIT_FLAP_SIZE, null)?.let { n -> SplitFlapSize.entries.firstOrNull { it.name == n } } ?: SplitFlapSize.MEDIUM,
             date = prefs.getBoolean(SPLIT_FLAP_DATE, SplitFlapOptions().date),
-            brightness = prefs.getFloat(SPLIT_FLAP_BRIGHTNESS, SplitFlapOptions().brightness),
         ),
     )
         private set
@@ -534,7 +538,6 @@ class TvSettings(context: Context) {
             color = prefs.getString(LAVA_COLOR, null)?.let { n -> LavaColor.entries.firstOrNull { it.name == n } } ?: LavaColor.WARM,
             blobs = prefs.getString(LAVA_BLOBS, null)?.let { n -> LavaBlobs.entries.firstOrNull { it.name == n } } ?: LavaBlobs.MEDIUM,
             speed = prefs.getString(LAVA_SPEED, null)?.let { n -> LavaSpeed.entries.firstOrNull { it.name == n } } ?: LavaSpeed.MEDIUM,
-            brightness = prefs.getFloat(LAVA_BRIGHTNESS, LavaLampOptions().brightness),
         ),
     )
         private set
@@ -545,7 +548,6 @@ class TvSettings(context: Context) {
             color = prefs.getString(DRIFT_COLOR, null)?.let { n -> DriftColor.entries.firstOrNull { it.name == n } } ?: DriftColor.SHIFTING,
             density = prefs.getString(DRIFT_DENSITY, null)?.let { n -> DriftDensity.entries.firstOrNull { it.name == n } } ?: DriftDensity.MEDIUM,
             speed = prefs.getString(DRIFT_SPEED, null)?.let { n -> DriftSpeed.entries.firstOrNull { it.name == n } } ?: DriftSpeed.MEDIUM,
-            brightness = prefs.getFloat(DRIFT_BRIGHTNESS, DriftOptions().brightness),
         ),
     )
         private set
@@ -554,8 +556,7 @@ class TvSettings(context: Context) {
         FireflyOptions(
             color = prefs.getString(FIREFLIES_COLOR, null)?.let { n -> FireflyColor.entries.firstOrNull { it.name == n } } ?: FireflyColor.WARM,
             density = prefs.getString(FIREFLIES_DENSITY, null)?.let { n -> FireflyDensity.entries.firstOrNull { it.name == n } } ?: FireflyDensity.MEDIUM,
-            meadow = prefs.getString(FIREFLIES_MEADOW, null)?.let { n -> FireflyMeadow.entries.firstOrNull { it.name == n } } ?: FireflyMeadow.GRASS,
-            brightness = prefs.getFloat(FIREFLIES_BRIGHTNESS, FireflyOptions().brightness),
+            scene = prefs.getString(FIREFLIES_MEADOW, null)?.let { n -> FireflyScene.entries.firstOrNull { it.name == n } } ?: FireflyScene.GRASS,
         ),
     )
         private set
@@ -565,17 +566,15 @@ class TvSettings(context: Context) {
             scene = prefs.getString(SNOWFALL_SCENE, null)?.let { n -> SnowfallScene.entries.firstOrNull { it.name == n } } ?: SnowfallScene.TREELINE,
             amount = prefs.getString(SNOWFALL_AMOUNT, null)?.let { n -> SnowfallAmount.entries.firstOrNull { it.name == n } } ?: SnowfallAmount.MEDIUM,
             wind = prefs.getString(SNOWFALL_WIND, null)?.let { n -> SnowfallWind.entries.firstOrNull { it.name == n } } ?: SnowfallWind.BREEZE,
-            brightness = prefs.getFloat(SNOWFALL_BRIGHTNESS, SnowfallOptions().brightness),
         ),
     )
         private set
 
     var meshGradient by mutableStateOf(
         MeshGradientOptions(
-            style = prefs.getString(MESH_STYLE, null)?.let { n -> MeshStyle.entries.firstOrNull { it.name == n } } ?: MeshStyle.SOFT,
+            style = prefs.getString(MESH_STYLE, null)?.let { n -> MeshStyle.entries.firstOrNull { it.name == n } } ?: MeshStyle.SILK,
             palette = prefs.getString(MESH_PALETTE, null)?.let { n -> MeshPalette.entries.firstOrNull { it.name == n } } ?: MeshPalette.DUSK,
             speed = prefs.getString(MESH_SPEED, null)?.let { n -> MeshSpeed.entries.firstOrNull { it.name == n } } ?: MeshSpeed.MEDIUM,
-            brightness = prefs.getFloat(MESH_BRIGHTNESS, MeshGradientOptions().brightness),
         ),
     )
         private set
@@ -585,18 +584,6 @@ class TvSettings(context: Context) {
             style = prefs.getString(HARMONOGRAPH_STYLE, null)?.let { n -> HarmonographStyle.entries.firstOrNull { it.name == n } } ?: HarmonographStyle.PENDULUM,
             color = prefs.getString(HARMONOGRAPH_COLOR, null)?.let { n -> HarmonographColor.entries.firstOrNull { it.name == n } } ?: HarmonographColor.SPECTRUM,
             speed = prefs.getString(HARMONOGRAPH_SPEED, null)?.let { n -> HarmonographSpeed.entries.firstOrNull { it.name == n } } ?: HarmonographSpeed.MEDIUM,
-            brightness = prefs.getFloat(HARMONOGRAPH_BRIGHTNESS, HarmonographOptions().brightness),
-        ),
-    )
-        private set
-
-    var pendulum by mutableStateOf(
-        PendulumOptions(
-            style = prefs.getString(PENDULUM_STYLE, null)?.let { n -> PendulumStyle.entries.firstOrNull { it.name == n } } ?: PendulumStyle.ORBS,
-            color = prefs.getString(PENDULUM_COLOR, null)?.let { n -> PendulumColor.entries.firstOrNull { it.name == n } } ?: PendulumColor.SPECTRUM,
-            count = prefs.getInt(PENDULUM_COUNT, PendulumOptions().count).takeIf { it in PendulumOptions.COUNTS } ?: PendulumOptions().count,
-            speed = prefs.getString(PENDULUM_SPEED, null)?.let { n -> PendulumSpeed.entries.firstOrNull { it.name == n } } ?: PendulumSpeed.MEDIUM,
-            brightness = prefs.getFloat(PENDULUM_BRIGHTNESS, PendulumOptions().brightness),
         ),
     )
         private set
@@ -607,13 +594,35 @@ class TvSettings(context: Context) {
             count = prefs.getInt(MYSTIFY_COUNT, MystifyOptions().count).takeIf { it in MystifyOptions.COUNTS } ?: MystifyOptions().count,
             sides = prefs.getInt(MYSTIFY_SIDES, MystifyOptions().sides).takeIf { it in MystifyOptions.SIDES } ?: MystifyOptions().sides,
             trails = prefs.getString(MYSTIFY_TRAILS, null)?.let { n -> MystifyTrails.entries.firstOrNull { it.name == n } } ?: MystifyTrails.MEDIUM,
-            brightness = prefs.getFloat(MYSTIFY_BRIGHTNESS, MystifyOptions().brightness),
         ),
+    )
+        private set
+
+    /**
+     * How bright every screen saver is, from 0 to 1. It scales each one's own designed brightness
+     * (its options' `brightness`); for the see-through ones, it's how much of them shows over DeckTV.
+     */
+    var saverBrightness by mutableStateOf(prefs.getFloat(SAVER_BRIGHTNESS, 1f))
+        private set
+
+    /** How much transparent screen savers (Bubbles, and Transparent Fireflies or Snowfall) darken Home behind them, 0 to 1. */
+    var saverDim by mutableStateOf(
+        when {
+            prefs.contains(SAVER_DIM) -> prefs.getFloat(SAVER_DIM, 0f).coerceIn(0f, 1f)
+            prefs.getBoolean(BUBBLES_DIM, false) -> 0.6f
+            else -> 0f
+        },
     )
         private set
 
     /** Minutes without input before the screen saver starts on DeckTV; 0 is never. */
     var saverAfter by mutableStateOf(prefs.getInt(SAVER_AFTER, 1))
+        private set
+
+    /** What pressing the Quick bar's Screen saver button does. */
+    var saverButton by mutableStateOf(
+        prefs.getString(SAVER_BUTTON, null)?.let { n -> SaverButton.entries.firstOrNull { it.name == n } } ?: SaverButton.START,
+    )
         private set
 
     /** DeckTV's colors: style, hue and pure black. Always dark. */
@@ -656,7 +665,8 @@ class TvSettings(context: Context) {
     fun updateClock(o: ClockOptions) {
         clock = o
         prefs.edit()
-            .putFloat(CLOCK_HUE, o.hue).putBoolean(CLOCK_CUSTOM, o.customColor).putFloat(CLOCK_BRIGHTNESS, o.brightness)
+            .putString(CLOCK_TYPE, o.type.name).putString(CLOCK_POSITION, o.position.name)
+            .putFloat(CLOCK_HUE, o.hue).putBoolean(CLOCK_CUSTOM, o.customColor)
             .putString(CLOCK_SIZE, o.size.name).putBoolean(CLOCK_DATE, o.date)
             .apply()
     }
@@ -665,21 +675,21 @@ class TvSettings(context: Context) {
         wordClock = o
         prefs.edit()
             .putString(WORD_CLOCK_STYLE, o.style.name).putBoolean(WORD_CLOCK_CUSTOM, o.customColor)
-            .putFloat(WORD_CLOCK_HUE, o.hue).putFloat(WORD_CLOCK_BRIGHTNESS, o.brightness)
+            .putFloat(WORD_CLOCK_HUE, o.hue)
             .putString(WORD_CLOCK_SIZE, o.size.name).putBoolean(WORD_CLOCK_DOTS, o.dots)
             .apply()
     }
 
     fun updateRibbons(o: RibbonOptions) {
         ribbons = o
-        prefs.edit().putString(RIBBON_STYLE, o.style.name).putInt(RIBBON_COUNT, o.count).putFloat(RIBBON_BRIGHTNESS, o.brightness).apply()
+        prefs.edit().putString(RIBBON_STYLE, o.style.name).putInt(RIBBON_COUNT, o.count).apply()
     }
 
     fun updateFireplace(o: FireplaceOptions) {
         fireplace = o
         prefs.edit()
             .putString(FIREPLACE_STYLE, o.style.name).putString(FIREPLACE_COLOR, o.color.name)
-            .putString(FIREPLACE_SIZE, o.size.name).putFloat(FIREPLACE_BRIGHTNESS, o.brightness)
+            .putString(FIREPLACE_SIZE, o.size.name)
             .apply()
     }
 
@@ -687,7 +697,7 @@ class TvSettings(context: Context) {
         starfield = o
         prefs.edit()
             .putString(STARFIELD_STYLE, o.style.name).putString(STARFIELD_DENSITY, o.density.name)
-            .putString(STARFIELD_SPEED, o.speed.name).putFloat(STARFIELD_BRIGHTNESS, o.brightness)
+            .putString(STARFIELD_SPEED, o.speed.name)
             .apply()
     }
 
@@ -695,8 +705,7 @@ class TvSettings(context: Context) {
         bubbles = o
         prefs.edit()
             .putBoolean(BUBBLES_CUSTOM, o.customColor).putFloat(BUBBLES_HUE, o.hue).putInt(BUBBLES_COUNT, o.count)
-            .putString(BUBBLES_SIZE, o.size.name).putFloat(BUBBLES_BRIGHTNESS, o.brightness)
-            .putBoolean(BUBBLES_DIM, o.dim)
+            .putString(BUBBLES_SIZE, o.size.name)
             .apply()
     }
 
@@ -705,7 +714,6 @@ class TvSettings(context: Context) {
         prefs.edit()
             .putString(SPLIT_FLAP_STYLE, o.style.name).putString(SPLIT_FLAP_COLOR, o.color.name)
             .putString(SPLIT_FLAP_SIZE, o.size.name).putBoolean(SPLIT_FLAP_DATE, o.date)
-            .putFloat(SPLIT_FLAP_BRIGHTNESS, o.brightness)
             .apply()
     }
 
@@ -714,7 +722,6 @@ class TvSettings(context: Context) {
         prefs.edit()
             .putString(LAVA_STYLE, o.style.name).putString(LAVA_COLOR, o.color.name)
             .putString(LAVA_BLOBS, o.blobs.name).putString(LAVA_SPEED, o.speed.name)
-            .putFloat(LAVA_BRIGHTNESS, o.brightness)
             .apply()
     }
 
@@ -723,7 +730,6 @@ class TvSettings(context: Context) {
         prefs.edit()
             .putString(DRIFT_STYLE, o.style.name).putString(DRIFT_COLOR, o.color.name)
             .putString(DRIFT_DENSITY, o.density.name).putString(DRIFT_SPEED, o.speed.name)
-            .putFloat(DRIFT_BRIGHTNESS, o.brightness)
             .apply()
     }
 
@@ -731,7 +737,7 @@ class TvSettings(context: Context) {
         fireflies = o
         prefs.edit()
             .putString(FIREFLIES_COLOR, o.color.name).putString(FIREFLIES_DENSITY, o.density.name)
-            .putString(FIREFLIES_MEADOW, o.meadow.name).putFloat(FIREFLIES_BRIGHTNESS, o.brightness)
+            .putString(FIREFLIES_MEADOW, o.scene.name)
             .apply()
     }
 
@@ -739,7 +745,7 @@ class TvSettings(context: Context) {
         snowfall = o
         prefs.edit()
             .putString(SNOWFALL_SCENE, o.scene.name).putString(SNOWFALL_AMOUNT, o.amount.name)
-            .putString(SNOWFALL_WIND, o.wind.name).putFloat(SNOWFALL_BRIGHTNESS, o.brightness)
+            .putString(SNOWFALL_WIND, o.wind.name)
             .apply()
     }
 
@@ -747,7 +753,7 @@ class TvSettings(context: Context) {
         meshGradient = o
         prefs.edit()
             .putString(MESH_STYLE, o.style.name).putString(MESH_PALETTE, o.palette.name)
-            .putString(MESH_SPEED, o.speed.name).putFloat(MESH_BRIGHTNESS, o.brightness)
+            .putString(MESH_SPEED, o.speed.name)
             .apply()
     }
 
@@ -755,16 +761,7 @@ class TvSettings(context: Context) {
         harmonograph = o
         prefs.edit()
             .putString(HARMONOGRAPH_STYLE, o.style.name).putString(HARMONOGRAPH_COLOR, o.color.name)
-            .putString(HARMONOGRAPH_SPEED, o.speed.name).putFloat(HARMONOGRAPH_BRIGHTNESS, o.brightness)
-            .apply()
-    }
-
-    fun updatePendulum(o: PendulumOptions) {
-        pendulum = o
-        prefs.edit()
-            .putString(PENDULUM_STYLE, o.style.name).putString(PENDULUM_COLOR, o.color.name)
-            .putInt(PENDULUM_COUNT, o.count).putString(PENDULUM_SPEED, o.speed.name)
-            .putFloat(PENDULUM_BRIGHTNESS, o.brightness)
+            .putString(HARMONOGRAPH_SPEED, o.speed.name)
             .apply()
     }
 
@@ -772,13 +769,28 @@ class TvSettings(context: Context) {
         mystify = o
         prefs.edit()
             .putString(MYSTIFY_STYLE, o.style.name).putInt(MYSTIFY_COUNT, o.count).putInt(MYSTIFY_SIDES, o.sides)
-            .putString(MYSTIFY_TRAILS, o.trails.name).putFloat(MYSTIFY_BRIGHTNESS, o.brightness)
+            .putString(MYSTIFY_TRAILS, o.trails.name)
             .apply()
+    }
+
+    fun updateSaverBrightness(b: Float) {
+        saverBrightness = b
+        prefs.edit().putFloat(SAVER_BRIGHTNESS, b).apply()
+    }
+
+    fun updateSaverDim(d: Float) {
+        saverDim = d.coerceIn(0f, 1f)
+        prefs.edit().putFloat(SAVER_DIM, saverDim).apply()
     }
 
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
+    }
+
+    fun updateSaverButton(b: SaverButton) {
+        saverButton = b
+        prefs.edit().putString(SAVER_BUTTON, b.name).apply()
     }
 
     fun updateLook(l: Look) {
@@ -798,78 +810,65 @@ class TvSettings(context: Context) {
         /** Before several could be picked: the one screen saver. Read once, into [SAVERS]. */
         private const val SAVER = "saver"
         private const val SAVERS = "savers"
+        private const val CLOCK_TYPE = "clock_type"
+        private const val CLOCK_POSITION = "clock_position"
         private const val CLOCK_HUE = "clock_hue"
         /** Before Custom color: Random color, the other way round. Read once, into [CLOCK_CUSTOM]. */
         private const val CLOCK_RANDOM = "clock_random_color"
         private const val CLOCK_CUSTOM = "clock_custom_color"
-        private const val CLOCK_BRIGHTNESS = "clock_brightness"
         private const val CLOCK_SIZE = "clock_size"
         private const val CLOCK_DATE = "clock_date"
         private const val WORD_CLOCK_STYLE = "word_clock_style"
         private const val WORD_CLOCK_CUSTOM = "word_clock_custom_color"
         private const val WORD_CLOCK_HUE = "word_clock_hue"
-        private const val WORD_CLOCK_BRIGHTNESS = "word_clock_brightness"
         private const val WORD_CLOCK_SIZE = "word_clock_size"
         private const val WORD_CLOCK_DOTS = "word_clock_dots"
         private const val RIBBON_STYLE = "ribbon_style"
         private const val RIBBON_COUNT = "ribbon_count"
-        private const val RIBBON_BRIGHTNESS = "ribbon_brightness"
         private const val FIREPLACE_STYLE = "fireplace_style"
         private const val FIREPLACE_COLOR = "fireplace_color"
         private const val FIREPLACE_SIZE = "fireplace_size"
-        private const val FIREPLACE_BRIGHTNESS = "fireplace_brightness"
         private const val STARFIELD_STYLE = "starfield_style"
         private const val STARFIELD_DENSITY = "starfield_density"
         private const val STARFIELD_SPEED = "starfield_speed"
-        private const val STARFIELD_BRIGHTNESS = "starfield_brightness"
         private const val BUBBLES_CUSTOM = "bubbles_custom_color"
         private const val BUBBLES_HUE = "bubbles_hue"
         private const val BUBBLES_COUNT = "bubbles_count"
         private const val BUBBLES_SIZE = "bubbles_size"
-        private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
+        /** Before global Background dim: Bubbles' Dim screen switch. Read once, into [SAVER_DIM]. */
         private const val BUBBLES_DIM = "bubbles_dim"
         private const val SPLIT_FLAP_STYLE = "split_flap_style"
         private const val SPLIT_FLAP_COLOR = "split_flap_color"
         private const val SPLIT_FLAP_SIZE = "split_flap_size"
         private const val SPLIT_FLAP_DATE = "split_flap_date"
-        private const val SPLIT_FLAP_BRIGHTNESS = "split_flap_brightness"
         private const val LAVA_STYLE = "lava_style"
         private const val LAVA_COLOR = "lava_color"
         private const val LAVA_BLOBS = "lava_blobs"
         private const val LAVA_SPEED = "lava_speed"
-        private const val LAVA_BRIGHTNESS = "lava_brightness"
         private const val DRIFT_STYLE = "drift_style"
         private const val DRIFT_COLOR = "drift_color"
         private const val DRIFT_DENSITY = "drift_density"
         private const val DRIFT_SPEED = "drift_speed"
-        private const val DRIFT_BRIGHTNESS = "drift_brightness"
         private const val FIREFLIES_COLOR = "fireflies_color"
         private const val FIREFLIES_DENSITY = "fireflies_density"
         private const val FIREFLIES_MEADOW = "fireflies_meadow"
-        private const val FIREFLIES_BRIGHTNESS = "fireflies_brightness"
         private const val SNOWFALL_SCENE = "snowfall_scene"
         private const val SNOWFALL_AMOUNT = "snowfall_amount"
         private const val SNOWFALL_WIND = "snowfall_wind"
-        private const val SNOWFALL_BRIGHTNESS = "snowfall_brightness"
         private const val MESH_STYLE = "mesh_style"
         private const val MESH_PALETTE = "mesh_palette"
         private const val MESH_SPEED = "mesh_speed"
-        private const val MESH_BRIGHTNESS = "mesh_brightness"
         private const val HARMONOGRAPH_STYLE = "harmonograph_style"
         private const val HARMONOGRAPH_COLOR = "harmonograph_color"
         private const val HARMONOGRAPH_SPEED = "harmonograph_speed"
-        private const val HARMONOGRAPH_BRIGHTNESS = "harmonograph_brightness"
-        private const val PENDULUM_STYLE = "pendulum_style"
-        private const val PENDULUM_COLOR = "pendulum_color"
-        private const val PENDULUM_COUNT = "pendulum_count"
-        private const val PENDULUM_SPEED = "pendulum_speed"
-        private const val PENDULUM_BRIGHTNESS = "pendulum_brightness"
         private const val MYSTIFY_STYLE = "mystify_style"
         private const val MYSTIFY_COUNT = "mystify_count"
         private const val MYSTIFY_SIDES = "mystify_sides"
         private const val MYSTIFY_TRAILS = "mystify_trails"
-        private const val MYSTIFY_BRIGHTNESS = "mystify_brightness"
         private const val SAVER_AFTER = "saver_after"
+        private const val SAVER_BRIGHTNESS = "saver_brightness"
+        private const val SAVER_DIM = "saver_dim"
+        private const val SAVER_BUTTON = "saver_button"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
         private const val PURE_BLACK = "look_pure_black"

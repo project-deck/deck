@@ -11,9 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_landscape
@@ -35,9 +38,9 @@ import dev.ryly.deck.ui.common.SettingsLink
 import dev.ryly.deck.ui.common.SettingsShell
 import dev.ryly.deck.ui.common.SettingsTab
 import dev.ryly.deck.ui.common.SettingRow
+import dev.ryly.deck.ui.common.SliderRow
 import dev.ryly.deck.ui.common.SetupRow
 import dev.ryly.deck.ui.common.SwitchRow
-import dev.ryly.deck.ui.common.ValueText
 import dev.ryly.deck.ui.common.autoFocus
 import dev.ryly.deck.ui.common.openChoice
 
@@ -108,11 +111,39 @@ private fun HomePage(state: TvState) {
 @Composable
 private fun ScreenSaverPage(state: TvState) {
     val s = state.settings
+    DisposableEffect(Unit) { onDispose { state.dimPreview = null } }
     Group("") {
         SettingRow("Screen saver", onClick = { state.saversOpen = true }) {
-            ValueText(Saver.entries.filter { it in s.savers }.joinToString(", ") { it.label })
+            // Over four, the first two and how many more ("Ribbons, Fireplace, +3"). Narrower than the
+            // row by the title's room, so the title never wraps; the ellipsis is for long names.
+            val picked = Saver.entries.filter { it in s.savers }.map { it.label }
+            Text(
+                if (picked.size > 4) picked.take(2).joinToString(", ") + ", +${picked.size - 2}" else picked.joinToString(", "),
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 340.dp),
+            )
         }
         ChoiceRow("Start after", TvSettings.SAVER_AFTER_CHOICES.map { it to minutes(it) }, s.saverAfter) { s.updateSaverAfter(it) }
+        SliderRow("Brightness", s.saverBrightness, 0.1f..1f) { s.updateSaverBrightness(it) }
+        SliderRow(
+            "Dim background",
+            s.saverDim,
+            0f..1f,
+            description = "Darken Home behind transparent screen savers.",
+            onEditingChange = { editing -> state.dimPreview = if (editing) s.saverDim else null },
+            onChangeFinished = { state.dimPreview = null },
+        ) {
+            state.dimPreview = it
+            s.updateSaverDim(it)
+        }
+        if (s.shows(QuickButton.SCREEN_SAVER)) {
+            ChoiceRow(
+                "Quick bar button",
+                SaverButton.entries.map { it to it.label },
+                s.saverButton,
+                description = "Hold OK to pick any screen saver.",
+            ) { s.updateSaverButton(it) }
+        }
     }
 }
 
