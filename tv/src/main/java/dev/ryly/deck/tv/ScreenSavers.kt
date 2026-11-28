@@ -76,6 +76,7 @@ import dev.ryly.deck.res.ic_g_auto_awesome
 import dev.ryly.deck.res.ic_g_brush
 import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
+import dev.ryly.deck.res.ic_g_diamond
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_graphic_eq
 import dev.ryly.deck.res.ic_g_local_fire_department
@@ -121,6 +122,7 @@ private val Saver.icon: DrawableResource
         Saver.MESH_GRADIENT -> Res.drawable.ic_palette
         Saver.HARMONOGRAPH -> Res.drawable.ic_g_brush
         Saver.PENDULUM_WAVE -> Res.drawable.ic_g_graphic_eq
+        Saver.MYSTIFY -> Res.drawable.ic_g_diamond
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -185,6 +187,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
             Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
             Saver.PENDULUM_WAVE -> PendulumWave(s.pendulum)
+            Saver.MYSTIFY -> Mystify(s.mystify)
             else -> ClockSaver(s.clock)
         }
     }
@@ -383,6 +386,15 @@ private fun PendulumOptionsList(o: PendulumOptions, change: (PendulumOptions) ->
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun MystifyOptionsList(o: MystifyOptions, change: (MystifyOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", MystifyStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Shapes", MystifyOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
+    Translucent { ChoiceRow("Sides", MystifyOptions.SIDES.map { it to "$it" }, o.sides) { change(o.copy(sides = it)) } }
+    Translucent { ChoiceRow("Trails", MystifyTrails.entries.map { it to it.label }, o.trails) { change(o.copy(trails = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -430,6 +442,7 @@ fun SaversScreen(state: TvState) {
                 Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
                 Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
                 Saver.PENDULUM_WAVE -> PendulumWave(s.pendulum)
+                Saver.MYSTIFY -> Mystify(s.mystify)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -505,6 +518,7 @@ fun SaversScreen(state: TvState) {
                     Saver.MESH_GRADIENT -> MeshGradientOptionsList(s.meshGradient, s::updateMeshGradient)
                     Saver.HARMONOGRAPH -> HarmonographOptionsList(s.harmonograph, s::updateHarmonograph)
                     Saver.PENDULUM_WAVE -> PendulumOptionsList(s.pendulum, s::updatePendulum)
+                    Saver.MYSTIFY -> MystifyOptionsList(s.mystify, s::updateMystify)
                     Saver.SYSTEM -> {}
                 }
             }

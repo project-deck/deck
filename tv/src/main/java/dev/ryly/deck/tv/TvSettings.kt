@@ -44,6 +44,7 @@ enum class Saver(val label: String) {
     MESH_GRADIENT("Mesh gradient"),
     HARMONOGRAPH("Harmonograph"),
     PENDULUM_WAVE("Pendulum wave"),
+    MYSTIFY("Mystify"),
     SYSTEM("Google TV"),
 }
 
@@ -411,6 +412,29 @@ data class PendulumOptions(
     }
 }
 
+/** How the Mystify screen saver draws its polygon trails: crisp wireframes, or soft glowing bands. */
+enum class MystifyStyle(val label: String) { CLASSIC("Classic"), GLOW("Glow") }
+
+/** How long each polygon's fading trail is in the Mystify screen saver. */
+enum class MystifyTrails(val label: String) { SHORT("Short"), MEDIUM("Medium"), LONG("Long") }
+
+/** The Mystify screen saver's options: style, how many polygons, sides per polygon, trail length, and brightness. */
+data class MystifyOptions(
+    val style: MystifyStyle = MystifyStyle.CLASSIC,
+    val count: Int = 2,
+    val sides: Int = 4,
+    val trails: MystifyTrails = MystifyTrails.MEDIUM,
+    val brightness: Float = 0.75f,
+) {
+    companion object {
+        /** The choices for [count]. */
+        val COUNTS = listOf(1, 2, 3)
+
+        /** The choices for [sides]. */
+        val SIDES = listOf(3, 4, 5, 6)
+    }
+}
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -577,6 +601,17 @@ class TvSettings(context: Context) {
     )
         private set
 
+    var mystify by mutableStateOf(
+        MystifyOptions(
+            style = prefs.getString(MYSTIFY_STYLE, null)?.let { n -> MystifyStyle.entries.firstOrNull { it.name == n } } ?: MystifyStyle.CLASSIC,
+            count = prefs.getInt(MYSTIFY_COUNT, MystifyOptions().count).takeIf { it in MystifyOptions.COUNTS } ?: MystifyOptions().count,
+            sides = prefs.getInt(MYSTIFY_SIDES, MystifyOptions().sides).takeIf { it in MystifyOptions.SIDES } ?: MystifyOptions().sides,
+            trails = prefs.getString(MYSTIFY_TRAILS, null)?.let { n -> MystifyTrails.entries.firstOrNull { it.name == n } } ?: MystifyTrails.MEDIUM,
+            brightness = prefs.getFloat(MYSTIFY_BRIGHTNESS, MystifyOptions().brightness),
+        ),
+    )
+        private set
+
     /** Minutes without input before the screen saver starts on DeckTV; 0 is never. */
     var saverAfter by mutableStateOf(prefs.getInt(SAVER_AFTER, 1))
         private set
@@ -733,6 +768,14 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateMystify(o: MystifyOptions) {
+        mystify = o
+        prefs.edit()
+            .putString(MYSTIFY_STYLE, o.style.name).putInt(MYSTIFY_COUNT, o.count).putInt(MYSTIFY_SIDES, o.sides)
+            .putString(MYSTIFY_TRAILS, o.trails.name).putFloat(MYSTIFY_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -821,6 +864,11 @@ class TvSettings(context: Context) {
         private const val PENDULUM_COUNT = "pendulum_count"
         private const val PENDULUM_SPEED = "pendulum_speed"
         private const val PENDULUM_BRIGHTNESS = "pendulum_brightness"
+        private const val MYSTIFY_STYLE = "mystify_style"
+        private const val MYSTIFY_COUNT = "mystify_count"
+        private const val MYSTIFY_SIDES = "mystify_sides"
+        private const val MYSTIFY_TRAILS = "mystify_trails"
+        private const val MYSTIFY_BRIGHTNESS = "mystify_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
