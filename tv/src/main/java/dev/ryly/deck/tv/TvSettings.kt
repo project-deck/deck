@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.ThemeMode
@@ -26,9 +28,10 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: its own Clock, Word clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
+    WORD_CLOCK("Word clock"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
@@ -53,6 +56,30 @@ data class ClockOptions(
     val brightness: Float = 0.25f,
     val size: ClockSize = ClockSize.MEDIUM,
     val date: Boolean = false,
+)
+
+/** How the Word clock screen saver draws its letters: softly backlit, flat minimal, or inside a dark square face. */
+enum class WordClockStyle(val label: String) { CLASSIC("Classic"), MINIMAL("Minimal"), FRAMED("Framed") }
+
+/** How big the Word clock screen saver's grid is: each cell's pitch and letter size. */
+enum class WordClockSize(val label: String, val cell: Dp, val letter: TextUnit) {
+    SMALL("Small", 24.dp, 15.sp),
+    MEDIUM("Medium", 31.dp, 19.sp),
+    LARGE("Large", 38.dp, 24.sp),
+}
+
+/**
+ * The Word clock screen saver's options. With [customColor] it's [hue] (below 0 is white); without,
+ * it picks a new hue each time it starts. [dots] shows four minute dots under the grid for exact
+ * minutes; off, the words round to the nearest five minutes.
+ */
+data class WordClockOptions(
+    val style: WordClockStyle = WordClockStyle.CLASSIC,
+    val customColor: Boolean = true,
+    val hue: Float = -20f,
+    val brightness: Float = 0.7f,
+    val size: WordClockSize = WordClockSize.MEDIUM,
+    val dots: Boolean = true,
 )
 
 /** How the Ribbons screen saver draws them: soft glowing bands, or many thin lines like an aurora. */
@@ -159,6 +186,18 @@ class TvSettings(context: Context) {
     )
         private set
 
+    var wordClock by mutableStateOf(
+        WordClockOptions(
+            style = prefs.getString(WORD_CLOCK_STYLE, null)?.let { n -> WordClockStyle.entries.firstOrNull { it.name == n } } ?: WordClockStyle.CLASSIC,
+            customColor = prefs.getBoolean(WORD_CLOCK_CUSTOM, WordClockOptions().customColor),
+            hue = prefs.getFloat(WORD_CLOCK_HUE, WordClockOptions().hue),
+            brightness = prefs.getFloat(WORD_CLOCK_BRIGHTNESS, WordClockOptions().brightness),
+            size = prefs.getString(WORD_CLOCK_SIZE, null)?.let { n -> WordClockSize.entries.firstOrNull { it.name == n } } ?: WordClockSize.MEDIUM,
+            dots = prefs.getBoolean(WORD_CLOCK_DOTS, WordClockOptions().dots),
+        ),
+    )
+        private set
+
     var ribbons by mutableStateOf(
         RibbonOptions(
             style = prefs.getString(RIBBON_STYLE, null)?.let { n -> RibbonStyle.entries.firstOrNull { it.name == n } } ?: RibbonStyle.GLOW,
@@ -249,6 +288,15 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateWordClock(o: WordClockOptions) {
+        wordClock = o
+        prefs.edit()
+            .putString(WORD_CLOCK_STYLE, o.style.name).putBoolean(WORD_CLOCK_CUSTOM, o.customColor)
+            .putFloat(WORD_CLOCK_HUE, o.hue).putFloat(WORD_CLOCK_BRIGHTNESS, o.brightness)
+            .putString(WORD_CLOCK_SIZE, o.size.name).putBoolean(WORD_CLOCK_DOTS, o.dots)
+            .apply()
+    }
+
     fun updateRibbons(o: RibbonOptions) {
         ribbons = o
         prefs.edit().putString(RIBBON_STYLE, o.style.name).putInt(RIBBON_COUNT, o.count).putFloat(RIBBON_BRIGHTNESS, o.brightness).apply()
@@ -308,6 +356,12 @@ class TvSettings(context: Context) {
         private const val CLOCK_BRIGHTNESS = "clock_brightness"
         private const val CLOCK_SIZE = "clock_size"
         private const val CLOCK_DATE = "clock_date"
+        private const val WORD_CLOCK_STYLE = "word_clock_style"
+        private const val WORD_CLOCK_CUSTOM = "word_clock_custom_color"
+        private const val WORD_CLOCK_HUE = "word_clock_hue"
+        private const val WORD_CLOCK_BRIGHTNESS = "word_clock_brightness"
+        private const val WORD_CLOCK_SIZE = "word_clock_size"
+        private const val WORD_CLOCK_DOTS = "word_clock_dots"
         private const val RIBBON_STYLE = "ribbon_style"
         private const val RIBBON_COUNT = "ribbon_count"
         private const val RIBBON_BRIGHTNESS = "ribbon_brightness"

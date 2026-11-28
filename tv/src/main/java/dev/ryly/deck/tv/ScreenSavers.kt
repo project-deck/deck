@@ -76,6 +76,7 @@ import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
+import dev.ryly.deck.res.ic_g_text_fields
 import dev.ryly.deck.res.ic_g_tv
 import dev.ryly.deck.res.ic_schedule
 import dev.ryly.deck.res.ic_settings
@@ -93,12 +94,13 @@ import org.jetbrains.compose.resources.DrawableResource
 import java.util.Locale
 import kotlin.random.Random
 
-// The screen savers: DeckTV's Clock (Ribbons is in Ribbons.kt, Fireplace is in Fireplace.kt, Starfield is in Starfield.kt, Bubbles is in Bubbles.kt), and the Screen savers screen that picks them and sets their
+// The screen savers: DeckTV's Clock (Word clock is in WordClock.kt, Ribbons is in Ribbons.kt, Fireplace is in Fireplace.kt, Starfield is in Starfield.kt, Bubbles is in Bubbles.kt), and the Screen savers screen that picks them and sets their
 // options over a full-screen preview.
 
 private val Saver.icon: DrawableResource
     get() = when (this) {
         Saver.CLOCK -> Res.drawable.ic_schedule
+        Saver.WORD_CLOCK -> Res.drawable.ic_g_text_fields
         Saver.RIBBONS -> Res.drawable.ic_g_gesture
         Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
         Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
@@ -110,7 +112,7 @@ private val Saver.icon: DrawableResource
 private val Saver.hasOptions get() = this != Saver.SYSTEM
 
 /** Large moves (the row sliding away, the clock changing place) are slow and ease in and out on a TV. */
-private fun <T> slow() = tween<T>(600, easing = EaseInOutCubic)
+internal fun <T> slow() = tween<T>(600, easing = EaseInOutCubic)
 
 // --- Clock ---------------------------------------------------------------------------------
 
@@ -125,7 +127,7 @@ private val CLOCK_TRACK: Brush = run {
 }
 
 /** The clock's color at full brightness: white, or a light tint of [hue]. */
-private fun clockTint(hue: Float): Color = if (hue < 0f) Color.White else Color(Hct.from(hue.toDouble(), 48.0, 78.0).toInt())
+internal fun clockTint(hue: Float): Color = if (hue < 0f) Color.White else Color(Hct.from(hue.toDouble(), 48.0, 78.0).toInt())
 
 /** The time, and the date under it if [ClockOptions.date] is on, in [color]. */
 @Composable
@@ -147,13 +149,15 @@ private fun ClockFace(o: ClockOptions, color: Color, modifier: Modifier = Modifi
 }
 
 /**
- * DeckTV's own screen saver, [saver]: Clock, Ribbons, Fireplace, Starfield or Bubbles. Any button wakes it
- * (MainActivity), and that press does nothing else. Bubbles is see-through: DeckTV shows under it.
+ * DeckTV's own screen saver, [saver]: Clock, Word clock, Ribbons, Fireplace, Starfield or Bubbles.
+ * Any button wakes it (MainActivity), and that press does nothing else. Bubbles is see-through:
+ * DeckTV shows under it.
  */
 @Composable
 fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
     AnimatedVisibility(visible, enter = fadeIn(tween(1000)), exit = fadeOut(tween(200))) {
         when (saver) {
+            Saver.WORD_CLOCK -> WordClockSaver(s.wordClock)
             Saver.RIBBONS -> Ribbons(s.ribbons)
             Saver.FIREPLACE -> Fireplace(s.fireplace)
             Saver.STARFIELD -> Starfield(s.starfield)
@@ -231,6 +235,15 @@ private fun ClockOptionsList(o: ClockOptions, change: (ClockOptions) -> Unit) {
     Translucent { SliderRow("Brightness", o.brightness, 0.1f..1f) { change(o.copy(brightness = it)) } }
     Translucent { ChoiceRow("Size", ClockSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
     Translucent { SwitchRow("Date", o.date) { change(o.copy(date = it)) } }
+}
+
+@Composable
+private fun WordClockOptionsList(o: WordClockOptions, change: (WordClockOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", WordClockStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    ColorRows(o.customColor, o.hue, { change(o.copy(customColor = it)) }) { change(o.copy(hue = it)) }
+    Translucent { SliderRow("Brightness", o.brightness, 0.15f..1f) { change(o.copy(brightness = it)) } }
+    Translucent { ChoiceRow("Size", WordClockSize.entries.map { it to it.label }, o.size) { change(o.copy(size = it)) } }
+    Translucent { SwitchRow("Minute dots", o.dots) { change(o.copy(dots = it)) } }
 }
 
 /**
@@ -313,6 +326,7 @@ fun SaversScreen(state: TvState) {
         Crossfade(current, animationSpec = motion.slowEffectsSpec(), label = "preview") { saver ->
             when (saver) {
                 Saver.CLOCK -> ClockPreview(s.clock, top = showOptions)
+                Saver.WORD_CLOCK -> WordClockPreview(s.wordClock, top = showOptions)
                 Saver.RIBBONS -> Ribbons(s.ribbons)
                 Saver.FIREPLACE -> Fireplace(s.fireplace)
                 Saver.STARFIELD -> Starfield(s.starfield)
@@ -379,6 +393,7 @@ fun SaversScreen(state: TvState) {
             ) {
                 when (current) {
                     Saver.CLOCK -> ClockOptionsList(s.clock, s::updateClock)
+                    Saver.WORD_CLOCK -> WordClockOptionsList(s.wordClock, s::updateWordClock)
                     Saver.RIBBONS -> RibbonOptionsList(s.ribbons, s::updateRibbons)
                     Saver.FIREPLACE -> FireplaceOptionsList(s.fireplace, s::updateFireplace)
                     Saver.STARFIELD -> StarfieldOptionsList(s.starfield, s::updateStarfield)
