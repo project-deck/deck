@@ -2,7 +2,7 @@
 // (deck.cmd on Windows), which compiles this folder to build/deck-tool when a file changes.
 // Plain Java 17, no dependencies, so it needs only the JDK and Android SDK that building Deck needs.
 // Run ./deck help for the commands. Other files here: DeviceLock (./deck lock), Bench (./deck bench),
-// Glyphs (./deck glyphs).
+// Glyphs (./deck glyphs), Display (./deck set-aspect, ./deck mirror).
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -48,6 +48,11 @@ public class Deck {
                                       --tv: the TV's lock instead (DeckTV's test device)
               ./deck bench [runs] [x y]   measure the edit-mode animation (Deck mode open, x y on a gap).
                                       --frames lists every frame
+              ./deck set-aspect [RATIO|WxH|reset]   override the device's display aspect ratio via wm size
+                                      (e.g. 4:3, 3:2, 1:1, 1440x1080, reset; omit to print current)
+              ./deck mirror [app|RATIO]   mirror the device with scrcpy. With --aspect, --size, --dpi or
+                                      --new-display, opens a virtual display and starts the app on it
+                                      (pass extra scrcpy flags after --)
               ./deck glyphs ICONS.JSON    regenerate the widget glyphs from scripts/glyphs.txt
 
             Apps: deck (the default), keyboard, tv (DeckTV), desktop
@@ -66,6 +71,10 @@ public class Deck {
               --clear-data            delete the app's data before installing (asks first)
               -y, --yes               don't ask before deleting data
               -n, --dry-run           show what would run, without building or installing
+              -a, --aspect W:H        aspect ratio for mirror (e.g. 4:3, 3:2, 1:1)
+              -s, --size WxH|H        virtual display size for mirror (e.g. 1440x1080, or short side like 720)
+              --dpi N                 virtual display density for mirror (default: device's physical dpi)
+              --new-display           open a virtual display in mirror even at the device's native size
 
             DEVICE is any of: the model's initials (rp5, p10p), the device or product name
             (kona, blazer), the start of either (b), or the adb serial. ./deck devices shows them.
@@ -114,9 +123,10 @@ public class Deck {
     }
 
     static final class Options {
-        String type = "dev", onto, note;
-        boolean build = true, setup = true, clearData, yes, force, frames, tv;
-        int lockWait;
+        String type = "dev", onto, note, aspect, size;
+        boolean build = true, setup = true, clearData, yes, force, frames, tv, newDisplay;
+        int lockWait, dpi;
+        final List<String> extra = new ArrayList<>();
 
         boolean release() { return type.equals("release"); }
     }
@@ -126,6 +136,10 @@ public class Deck {
         Options o = new Options();
         for (int i = 0; i < args.length; i++) {
             String arg = args[i], value = null;
+            if (arg.equals("--")) {
+                for (int j = i + 1; j < args.length; j++) o.extra.add(args[j]);
+                break;
+            }
             if (arg.startsWith("--") && arg.contains("=")) {
                 value = arg.substring(arg.indexOf('=') + 1);
                 arg = arg.substring(0, arg.indexOf('='));
@@ -133,6 +147,10 @@ public class Deck {
             switch (arg) {
                 case "-t", "--type" -> o.type = value != null ? value : valueAfter(args, ++i, arg);
                 case "-o", "--onto" -> o.onto = value != null ? value : valueAfter(args, ++i, arg);
+                case "-a", "--aspect" -> o.aspect = value != null ? value : valueAfter(args, ++i, arg);
+                case "-s", "--size" -> o.size = value != null ? value : valueAfter(args, ++i, arg);
+                case "--dpi" -> o.dpi = Bench.number(value != null ? value : valueAfter(args, ++i, arg));
+                case "--new-display" -> o.newDisplay = true;
                 case "--no-build" -> o.build = false;
                 case "--no-setup" -> o.setup = false;
                 case "--clear-data" -> o.clearData = true;
@@ -162,6 +180,8 @@ public class Deck {
         switch (command) {
             case "lock" -> DeviceLock.command(rest, o);
             case "bench" -> Bench.command(after, o);
+            case "set-aspect" -> Display.setAspect(rest, o);
+            case "mirror" -> Display.mirror(rest, o);
             case "glyphs" -> Glyphs.command(after);
             case "help" -> System.out.println(HELP);
             case "pick", "device" -> pick(rest);
