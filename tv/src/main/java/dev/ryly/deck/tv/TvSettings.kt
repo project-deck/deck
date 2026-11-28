@@ -28,7 +28,7 @@ enum class AppOrder(val label: String) {
     MOST_USED("Most used"),
 }
 
-/** A screen saver DeckTV can start: its own Clock, Word clock, Ribbons, Fireplace, Starfield or Bubbles, or Google TV's. */
+/** A screen saver DeckTV can start: one of its own, or Google TV's. */
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     WORD_CLOCK("Word clock"),
@@ -36,6 +36,7 @@ enum class Saver(val label: String) {
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
+    SPLIT_FLAP("Split-flap board"),
     SYSTEM("Google TV"),
 }
 
@@ -157,6 +158,38 @@ data class BubbleOptions(
     }
 }
 
+/** How the Split-flap board screen saver lays out its tiles: framed clock+date, uniform airport board, or frameless. */
+enum class SplitFlapStyle(val label: String) {
+    CLASSIC("Classic"),
+    BOARD("Board"),
+    FRAMELESS("Frameless"),
+}
+
+/** Color palette for the Split-flap board's lettering and dark flap surfaces. */
+enum class SplitFlapColor(val label: String) {
+    WHITE("White"),
+    GOLD("Gold"),
+    AMBER("Amber"),
+    GREEN("Green"),
+    BLUE("Blue"),
+}
+
+/** Scale of the Split-flap board on screen. */
+enum class SplitFlapSize(val label: String, val scale: Float) {
+    SMALL("Small", 0.78f),
+    MEDIUM("Medium", 1.0f),
+    LARGE("Large", 1.24f),
+}
+
+/** The Split-flap board screen saver's options: layout style, color palette, size, date row, and overall brightness. */
+data class SplitFlapOptions(
+    val style: SplitFlapStyle = SplitFlapStyle.CLASSIC,
+    val color: SplitFlapColor = SplitFlapColor.WHITE,
+    val size: SplitFlapSize = SplitFlapSize.MEDIUM,
+    val date: Boolean = true,
+    val brightness: Float = 0.75f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -235,6 +268,17 @@ class TvSettings(context: Context) {
             size = prefs.getString(BUBBLES_SIZE, null)?.let { n -> BubbleSize.entries.firstOrNull { it.name == n } } ?: BubbleSize.MEDIUM,
             brightness = prefs.getFloat(BUBBLES_BRIGHTNESS, BubbleOptions().brightness),
             dim = prefs.getBoolean(BUBBLES_DIM, false),
+        ),
+    )
+        private set
+
+    var splitFlap by mutableStateOf(
+        SplitFlapOptions(
+            style = prefs.getString(SPLIT_FLAP_STYLE, null)?.let { n -> SplitFlapStyle.entries.firstOrNull { it.name == n } } ?: SplitFlapStyle.CLASSIC,
+            color = prefs.getString(SPLIT_FLAP_COLOR, null)?.let { n -> SplitFlapColor.entries.firstOrNull { it.name == n } } ?: SplitFlapColor.WHITE,
+            size = prefs.getString(SPLIT_FLAP_SIZE, null)?.let { n -> SplitFlapSize.entries.firstOrNull { it.name == n } } ?: SplitFlapSize.MEDIUM,
+            date = prefs.getBoolean(SPLIT_FLAP_DATE, SplitFlapOptions().date),
+            brightness = prefs.getFloat(SPLIT_FLAP_BRIGHTNESS, SplitFlapOptions().brightness),
         ),
     )
         private set
@@ -327,6 +371,15 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateSplitFlap(o: SplitFlapOptions) {
+        splitFlap = o
+        prefs.edit()
+            .putString(SPLIT_FLAP_STYLE, o.style.name).putString(SPLIT_FLAP_COLOR, o.color.name)
+            .putString(SPLIT_FLAP_SIZE, o.size.name).putBoolean(SPLIT_FLAP_DATE, o.date)
+            .putFloat(SPLIT_FLAP_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -379,6 +432,11 @@ class TvSettings(context: Context) {
         private const val BUBBLES_SIZE = "bubbles_size"
         private const val BUBBLES_BRIGHTNESS = "bubbles_brightness"
         private const val BUBBLES_DIM = "bubbles_dim"
+        private const val SPLIT_FLAP_STYLE = "split_flap_style"
+        private const val SPLIT_FLAP_COLOR = "split_flap_color"
+        private const val SPLIT_FLAP_SIZE = "split_flap_size"
+        private const val SPLIT_FLAP_DATE = "split_flap_date"
+        private const val SPLIT_FLAP_BRIGHTNESS = "split_flap_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
