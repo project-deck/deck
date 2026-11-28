@@ -32,11 +32,11 @@ enum class AppOrder(val label: String) {
 enum class Saver(val label: String) {
     CLOCK("Clock"),
     WORD_CLOCK("Word clock"),
+    SPLIT_FLAP("Split-flap board"),
     RIBBONS("Ribbons"),
     FIREPLACE("Fireplace"),
     STARFIELD("Starfield"),
     BUBBLES("Bubbles"),
-    SPLIT_FLAP("Split-flap board"),
     LAVA_LAMP("Lava lamp"),
     DRIFT("Drift"),
     FIREFLIES("Fireflies"),

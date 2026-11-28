@@ -110,11 +110,11 @@ private val Saver.icon: DrawableResource
     get() = when (this) {
         Saver.CLOCK -> Res.drawable.ic_schedule
         Saver.WORD_CLOCK -> Res.drawable.ic_g_text_fields
+        Saver.SPLIT_FLAP -> Res.drawable.ic_grid_view
         Saver.RIBBONS -> Res.drawable.ic_g_gesture
         Saver.FIREPLACE -> Res.drawable.ic_g_local_fire_department
         Saver.STARFIELD -> Res.drawable.ic_g_auto_awesome
         Saver.BUBBLES -> Res.drawable.ic_g_bubble_chart
-        Saver.SPLIT_FLAP -> Res.drawable.ic_grid_view
         Saver.LAVA_LAMP -> Res.drawable.ic_g_water_drop
         Saver.DRIFT -> Res.drawable.ic_g_stream
         Saver.FIREFLIES -> Res.drawable.ic_g_nightlight
@@ -175,11 +175,11 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
     AnimatedVisibility(visible, enter = fadeIn(tween(1000)), exit = fadeOut(tween(200))) {
         when (saver) {
             Saver.WORD_CLOCK -> WordClockSaver(s.wordClock)
+            Saver.SPLIT_FLAP -> SplitFlap(s.splitFlap)
             Saver.RIBBONS -> Ribbons(s.ribbons)
             Saver.FIREPLACE -> Fireplace(s.fireplace)
             Saver.STARFIELD -> Starfield(s.starfield)
             Saver.BUBBLES -> Bubbles(s.bubbles)
-            Saver.SPLIT_FLAP -> SplitFlap(s.splitFlap)
             Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
             Saver.DRIFT -> Drift(s.drift)
             Saver.FIREFLIES -> Fireflies(s.fireflies)
@@ -430,11 +430,11 @@ fun SaversScreen(state: TvState) {
             when (saver) {
                 Saver.CLOCK -> ClockPreview(s.clock, top = showOptions)
                 Saver.WORD_CLOCK -> WordClockPreview(s.wordClock, top = showOptions)
+                Saver.SPLIT_FLAP -> SplitFlapPreview(s.splitFlap, top = showOptions)
                 Saver.RIBBONS -> Ribbons(s.ribbons)
                 Saver.FIREPLACE -> Fireplace(s.fireplace)
                 Saver.STARFIELD -> Starfield(s.starfield)
                 Saver.BUBBLES -> Bubbles(s.bubbles, fillSeconds = PREVIEW_FILL)
-                Saver.SPLIT_FLAP -> SplitFlapPreview(s.splitFlap, top = showOptions)
                 Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
                 Saver.DRIFT -> Drift(s.drift)
                 Saver.FIREFLIES -> Fireflies(s.fireflies)
@@ -506,11 +506,11 @@ fun SaversScreen(state: TvState) {
                 when (current) {
                     Saver.CLOCK -> ClockOptionsList(s.clock, s::updateClock)
                     Saver.WORD_CLOCK -> WordClockOptionsList(s.wordClock, s::updateWordClock)
+                    Saver.SPLIT_FLAP -> SplitFlapOptionsList(s.splitFlap, s::updateSplitFlap)
                     Saver.RIBBONS -> RibbonOptionsList(s.ribbons, s::updateRibbons)
                     Saver.FIREPLACE -> FireplaceOptionsList(s.fireplace, s::updateFireplace)
                     Saver.STARFIELD -> StarfieldOptionsList(s.starfield, s::updateStarfield)
                     Saver.BUBBLES -> BubbleOptionsList(s.bubbles, s::updateBubbles)
-                    Saver.SPLIT_FLAP -> SplitFlapOptionsList(s.splitFlap, s::updateSplitFlap)
                     Saver.LAVA_LAMP -> LavaLampOptionsList(s.lavaLamp, s::updateLavaLamp)
                     Saver.DRIFT -> DriftOptionsList(s.drift, s::updateDrift)
                     Saver.FIREFLIES -> FireflyOptionsList(s.fireflies, s::updateFireflies)
