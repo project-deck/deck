@@ -83,6 +83,7 @@ import dev.ryly.deck.res.ic_g_text_fields
 import dev.ryly.deck.res.ic_g_tv
 import dev.ryly.deck.res.ic_g_water_drop
 import dev.ryly.deck.res.ic_grid_view
+import dev.ryly.deck.res.ic_palette
 import dev.ryly.deck.res.ic_schedule
 import dev.ryly.deck.res.ic_settings
 import dev.ryly.deck.ui.common.ChoiceRow
@@ -115,6 +116,7 @@ private val Saver.icon: DrawableResource
         Saver.DRIFT -> Res.drawable.ic_g_stream
         Saver.FIREFLIES -> Res.drawable.ic_g_nightlight
         Saver.SNOWFALL -> Res.drawable.ic_g_ac_unit
+        Saver.MESH_GRADIENT -> Res.drawable.ic_palette
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -176,6 +178,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.DRIFT -> Drift(s.drift)
             Saver.FIREFLIES -> Fireflies(s.fireflies)
             Saver.SNOWFALL -> Snowfall(s.snowfall)
+            Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
             else -> ClockSaver(s.clock)
         }
     }
@@ -349,6 +352,14 @@ private fun SnowfallOptionsList(o: SnowfallOptions, change: (SnowfallOptions) ->
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun MeshGradientOptionsList(o: MeshGradientOptions, change: (MeshGradientOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", MeshStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Colors", MeshPalette.entries.map { it to it.label }, o.palette) { change(o.copy(palette = it)) } }
+    Translucent { ChoiceRow("Speed", MeshSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -393,6 +404,7 @@ fun SaversScreen(state: TvState) {
                 Saver.DRIFT -> Drift(s.drift)
                 Saver.FIREFLIES -> Fireflies(s.fireflies)
                 Saver.SNOWFALL -> Snowfall(s.snowfall)
+                Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -465,6 +477,7 @@ fun SaversScreen(state: TvState) {
                     Saver.DRIFT -> DriftOptionsList(s.drift, s::updateDrift)
                     Saver.FIREFLIES -> FireflyOptionsList(s.fireflies, s::updateFireflies)
                     Saver.SNOWFALL -> SnowfallOptionsList(s.snowfall, s::updateSnowfall)
+                    Saver.MESH_GRADIENT -> MeshGradientOptionsList(s.meshGradient, s::updateMeshGradient)
                     Saver.SYSTEM -> {}
                 }
             }
