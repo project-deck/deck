@@ -87,6 +87,7 @@ import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.web.withPlugin
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
 import dev.ryly.deck.desktop.link.DeckConn
@@ -424,7 +425,7 @@ private fun rememberPreviewEnv(hub: Hub, deck: DeckConn, info: DeckInfo): Widget
     return PreviewEnv(
         hub.config.pcId, deck.live ?: DeckLive(), sink?.let { it.volume to it.muted }, source?.let { it.volume to it.muted },
         media, hub.config.commands.associate { it.id to it.name }, info.clock24, now, deck.web, deck.images,
-        obs, obsLevels, ai,
+        obs, obsLevels, ai, deck.plugins,
     )
 }
 
@@ -439,20 +440,23 @@ private class PreviewEnv(
     val source: Pair<Float, Boolean>?,
     val media: dev.ryly.deck.desktop.sys.MediaState,
     val commands: Map<String, String>,
-    val clock24: Boolean,
+    override val clock24: Boolean,
     val now: Long,
     val web: dev.ryly.deck.protocol.DeckMsg.Web,
     val images: Map<Long, String>,
     val obs: dev.ryly.deck.protocol.ObsState,
     val obsLevels: androidx.compose.runtime.State<Map<String, List<Float>>>,
     val ai: dev.ryly.deck.protocol.AiState,
+    val plugins: List<dev.ryly.deck.web.PluginDto>,
 ) : WidgetEnv {
     override val editing = false
+
+    override fun resolve(w: Widget): Widget = w.withPlugin(plugins)
 
     @Composable
     override fun live(w: Widget): WidgetLive {
         val mine = w.src == pcId
-        if (w.type.web) return dev.ryly.deck.ui.common.webLive(w, web.states[w.id], online = w.id !in web.offline)
+        if (w.type.web) return dev.ryly.deck.ui.common.viewLive(w, web.states[w.id], online = w.id !in web.offline, problem = !web.problems[w.id].isNullOrEmpty())
         // This desktop's OBS (another desktop's widgets show as idle).
         if (w.type.obs) return dev.ryly.deck.ui.common.obsLive(w, if (mine) obs else null, { obsLevels.value[it] }, online = true, failedAt = null)
         if (w.type.ai) return dev.ryly.deck.ui.common.aiLive(w, if (mine) ai else null, online = true)

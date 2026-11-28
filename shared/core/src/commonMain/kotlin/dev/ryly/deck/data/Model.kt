@@ -57,8 +57,8 @@ enum class WidgetType(
     /** Acts on a paired desktop (opts["src"] = its id) instead of this device. */
     val remote: Boolean = false,
     /**
-     * State comes from an HTTP endpoint and actions are HTTP requests (opts, see web/WebConfig.kt
-     * and docs/widgets.md). Plugin widgets are these too, created from a plugin's manifest.
+     * State comes from an HTTP endpoint and actions are HTTP requests (opts, see web/WebConfig.kt;
+     * what they show, web/ViewState.kt). Plugin widgets are these too, created from a plugin's manifest.
      */
     val web: Boolean = false,
     /** Home Assistant widgets: web widgets whose state and actions come from an HA entity (opts "entity"). */
@@ -132,7 +132,7 @@ enum class WidgetType(
     val obs get() = name.startsWith("OBS_")
     val ai get() = this == AI_USAGE
     /** Progress widgets that can be drawn as a graph of their value over time (opts "look" = "graph"). */
-    val hasGraph get() = this == AI_USAGE
+    val hasGraph get() = this == AI_USAGE || this == WEB_PROGRESS || this == HA_METER
     val isSlider get() = kind == Kind.SLIDER
     val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
     /** Sliders that run along their longer side (web sliders can be either way). */

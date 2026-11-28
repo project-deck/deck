@@ -6,10 +6,12 @@ This is an example of how to write a plugin, not an official or stable one. It's
 
 ## Widgets
 
-- Print progress, with a countdown to the end of the print
+- Print progress, with a countdown to the end of the print and the layer under it
 - Print status (the file name), layer, elapsed time and finish time
-- Hotend and bed temperatures, and part fan speed
+- Hotend and bed temperatures, with a line at the target and the last 20 minutes for the Graph look, and part fan speed
 - Model preview (the slicer's thumbnail) and a webcam snapshot
+
+All the widgets share one request, so the deck asks the plugin once every few seconds, not once per widget.
 
 The plugin only reads from the printer. No widget can pause, cancel, heat or move anything.
 
@@ -21,7 +23,7 @@ It needs Python 3.10 or newer, and nothing else.
 python3 server.py --moonraker http://<printer>:7125
 ```
 
-Then, in the desktop editor, add `http://<this-computer>:8788/deck` under Add widget → Plugins. The deck talks to the plugin directly, so the plugin must keep running on a computer the deck can reach.
+Then add `http://<this-computer>:8788/deck` as a plugin: on the deck in Settings → Integrations, or in the desktop editor. The deck talks to the plugin directly, so the plugin must keep running on a computer the deck can reach.
 
 Options:
 

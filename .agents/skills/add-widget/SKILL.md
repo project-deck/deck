@@ -21,7 +21,7 @@ Add widget lists types by their flags (`app/.../ui/Panels.kt`, `desktop/.../ui/P
 
 ## 3. Draw it
 
-In `shared/ui/.../ui/common/Widgets.kt`: its default icon (`defaultGlyph`, or `toggleIcons` for a toggle's on and off icons) and its branch in `WidgetContent` if the kind's standard drawing isn't enough. Drawing specific to an integration goes in that integration's file (`ObsWidgets.kt`, `AiWidgets.kt`).
+In `shared/ui/.../ui/common/Widgets.kt`: its default icon (`defaultGlyph`, or `toggleIcons` for a toggle's on and off icons) and its branch in `WidgetContent` if the kind's standard drawing isn't enough. An integration's widget builds a `ViewState` in that integration's file (`ObsWidgets.kt`, `AiWidgets.kt`) and draws through `viewLive`. If it shows something no field covers yet, add the field to `ViewState` and map it in `viewLive`, so web widgets and plugins get it too ([architecture](../deck-engineering/guides/code/architecture.md)).
 
 Done when it draws correctly at its smallest and largest size, with and without a label, in a bright, a dim and a flat tone.
 

@@ -48,6 +48,7 @@ import dev.ryly.deck.data.Settings
 import dev.ryly.deck.data.SettingsStore
 import dev.ryly.deck.res.*
 import dev.ryly.deck.sys.DeviceState
+import dev.ryly.deck.ui.common.glyph
 import dev.ryly.deck.ui.common.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -193,14 +194,14 @@ private fun SidebarContent(
             ) {
                 val slider = Modifier.width(96.dp).fillMaxHeight()
                 BigSlider(
-                    brightness, device::setBrightness, Res.drawable.ic_brightness_high, colors,
+                    brightness, device::setBrightness, Res.drawable.ic_brightness_high.glyph, colors,
                     slider.focusRequester(brightnessFocus).onFocusChanged { if (it.hasFocus) focused(QuickSidebar.Slider.BRIGHTNESS) },
                     enabled = canBrightness,
                     corner = 28.dp,
                     track = c.surfaceContainerHighest,
                 )
                 BigSlider(
-                    volume, device::setVolume, if (volume <= 0f) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up, colors,
+                    volume, device::setVolume, (if (volume <= 0f) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up).glyph, colors,
                     slider.focusRequester(volumeFocus).onFocusChanged { if (it.hasFocus) focused(QuickSidebar.Slider.VOLUME) },
                     corner = 28.dp,
                     track = c.surfaceContainerHighest,

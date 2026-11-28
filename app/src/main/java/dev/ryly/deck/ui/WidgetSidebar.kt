@@ -62,6 +62,7 @@ import dev.ryly.deck.Panel
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.AUTO_COLOR
 import dev.ryly.deck.web.ImageStore
+import dev.ryly.deck.web.withPlugin
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -142,6 +143,9 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     IconButton({ vm.editingWidget = null }, IconButtonDefaults.shapes()) { Ico(Res.drawable.ic_close) }
                 }
 
+                // What was wrong with the source's last answer, so whoever set it up can fix it.
+                vm.web.problems[w.id]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
+                if (w.opt("plugin") != null) PluginFields(vm, w, ::set)
                 if (w.type.remote) RemoteFields(vm, w, ::set)
                 if (w.type.ha) Field("Entity") { HaEntityField(vm, w) }
                 if (w.type == WidgetType.TEXT) {
@@ -185,7 +189,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                                     when {
                                         glyph != null -> Ico(GLYPHS.getValue(glyph), tint = c.onSurface)
                                         app != null -> Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
-                                        else -> Ico(defaultGlyph(w), tint = c.onSurface)
+                                        else -> Ico(defaultGlyph(w.withPlugin(vm.plugins.plugins)), tint = c.onSurface)
                                     }
                                 }
                             }
@@ -241,10 +245,20 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     Choice(listOf(true to "Left", false to "Used"), w.opt("show") != "used") { set(w.withOpt("show", if (it) null else "used")) }
                 }
                 if (w.type.hasGraph) Field("Look") {
-                    Choice(listOf(false to "Bar", true to "Graph"), w.opt("look") == "graph") { set(w.withOpt("look", if (it) "graph" else null)) }
+                    // A web widget's endpoint can ask for a graph; picking either look here wins over it.
+                    val graph = (w.opt("look") ?: vm.web.views[w.id]?.look.takeIf { w.type.web }) == "graph"
+                    Choice(listOf(false to "Bar", true to "Graph"), graph) { set(w.withOpt("look", if (it) "graph" else if (w.type.web) "bar" else null)) }
                 }
                 if (w.type.ai) {
                     SwitchLine("Pace", w.opt("pace") == "1") { set(w.withOpt("pace", if (it) "1" else null)) }
+                }
+                if (w.type.canConfirm) {
+                    // Stored only when it differs from what the source (or plugin) asks for.
+                    val resolved = w.withPlugin(vm.plugins.plugins)
+                    val source = resolved.copy(opts = resolved.opts - "confirm").confirms(vm.web.views[w.id].takeIf { w.type.web })
+                    SwitchLine("Confirm taps", resolved.confirms(vm.web.views[w.id].takeIf { w.type.web })) {
+                        set(w.withOpt("confirm", if (it == source) null else if (it) "1" else "0"))
+                    }
                 }
 
                 if (w.type.hasColor) Field("Color") {
@@ -529,5 +543,65 @@ private fun Field(title: String, content: @Composable () -> Unit) {
             modifier = Modifier.padding(bottom = 10.dp),
         )
         content()
+    }
+}
+
+/** A source's problems, one per line, in the error color. */
+@Composable
+private fun ProblemList(problems: List<String>) {
+    val c = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.Top) {
+        Ico(Res.drawable.ic_g_warning, tint = c.error, size = 20.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            problems.take(6).forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
+            if (problems.size > 6) Text("${problems.size - 6} more", style = MaterialTheme.typography.bodyMedium, color = c.error)
+        }
+    }
+}
+
+/** A plugin widget's options, as its manifest describes them. */
+@Composable
+private fun PluginFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
+    val entry = dev.ryly.deck.web.pluginEntry(w, vm.plugins.plugins)
+    if (entry == null) {
+        // The manifest hasn't loaded, or no longer has this widget: it keeps running as it was added.
+        if (vm.plugins.plugins.find { it.url == w.opt("plugin") }?.manifest != null) {
+            Text("The plugin no longer has this widget", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    val c = MaterialTheme.colorScheme
+    for (o in entry.options) {
+        val value = w.opt("o.${o.key}") ?: o.default.orEmpty()
+        fun put(v: String?) = set(w.withOpt("o.${o.key}", v?.takeIf { it.isNotEmpty() }))
+        when (o.type) {
+            "bool" -> SwitchLine(o.title, value == "true" || value == "1") { put(if (it) "true" else "false") }
+            "choice", "secret" -> Field(o.title) {
+                val options = if (o.type == "secret") vm.secrets.names.map { "secret:$it" to it } else o.choices.map { it.value to it.title }
+                PickerButton(
+                    title = options.find { it.first == value }?.second ?: if (o.type == "secret") "Choose a secret" else value.ifEmpty { "Choose" },
+                    isDefault = false,
+                    onClick = {
+                        if (options.isNotEmpty()) openChoice = ChoicePopup(o.title, options.map { ChoiceOption(it.second) }, options.indexOfFirst { it.first == value }) { i -> put(options[i].first) }
+                    },
+                ) { Ico(if (o.type == "secret") Res.drawable.ic_g_lock else Res.drawable.ic_g_expand_more, tint = c.onSurface) }
+            }
+            else -> Field(o.title) {
+                KeyboardField(o.title) {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { put(it.take(500)) },
+                        placeholder = { Text(o.default ?: o.title) },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = if (o.type == "number") androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Text,
+                        ),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 }

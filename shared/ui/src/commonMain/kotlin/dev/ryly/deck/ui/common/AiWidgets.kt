@@ -43,30 +43,24 @@ fun aiLive(w: Widget, ai: AiState?, online: Boolean, failedAt: Long? = null): Wi
         failedAt = failedAt,
     )
     val reset = win.resetsAt?.takeIf { it > now }
-    val span = win.spanMs
-    val whole = reset != null && span != null
-    val showPace = w.opt("pace") == "1"
+    val span = win.spanMs?.takeIf { reset != null }
     // Percent left by default (like the providers' own pages), or used ("show" = "used").
     val left = w.opt("show") != "used"
     val value = if (left) 100f - win.used else win.used
     val history = if (left) Series(win.history.t, win.history.v.map { 100f - it }) else win.history
-    return WidgetLive(
-        level = (value / 100f).coerceIn(0f, 1f),
+    val view = ViewState(
+        value = value.toDouble(), min = 0.0, max = 100.0, step = 1.0, unit = if (left) "% left" else "% used",
         label = win.title,
-        view = ViewState(value = value.toDouble(), min = 0.0, max = 100.0, step = 1.0, unit = if (left) "% left" else "% used"),
-        caption = reset?.let { formatLeft(it - now) },
-        captionIcon = if (reset != null) Res.drawable.ic_restart_alt else null,
-        graph = GraphData(
-            series = history,
-            from = if (whole) reset!! - span!! else history.t.firstOrNull() ?: now,
-            to = if (whole) reset!! else now,
-            now = now,
-            // An even pace: everything left at the start, nothing at the reset (opt-in via "pace" = "1").
-            pace = if (!whole || !showPace) null else if (left) 100f to 0f else 0f to 100f,
-        ),
-        online = online && now - ai.checkedAt < STALE_MS,
-        failedAt = failedAt,
+        // When it resets, counting down by the minute.
+        until = reset,
+        caption = reset?.let { "{until:short}" },
+        captionIcon = if (reset != null) "restart_alt" else null,
+        history = List(history.size) { listOf(history.t[it].toDouble(), history.v[it].toDouble()) },
+        span = span,
+        // An even pace: everything left at the start, nothing at the reset (opt-in via "pace" = "1").
+        pace = if (span == null || w.opt("pace") != "1") null else if (left) listOf(100.0, 0.0) else listOf(0.0, 100.0),
     )
+    return viewLive(w, view, online = online && now - ai.checkedAt < STALE_MS, failedAt = failedAt, now = now)
 }
 
 /** "45m", "2h 13m", "3d 4h". */

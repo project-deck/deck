@@ -27,7 +27,8 @@ import dev.ryly.deck.ui.common.MediaKey
 import dev.ryly.deck.ui.common.WidgetAction
 import dev.ryly.deck.ui.common.WidgetEnv
 import dev.ryly.deck.ui.common.WidgetLive
-import dev.ryly.deck.ui.common.webLive
+import dev.ryly.deck.ui.common.viewLive
+import dev.ryly.deck.web.withPlugin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -46,19 +47,31 @@ fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) =
 @Composable
 fun rememberDeckEnv(vm: MainViewModel): WidgetEnv {
     val scope = rememberCoroutineScope()
-    return remember(vm, scope) { DeckWidgetEnv(vm, scope) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(vm, scope, context) { DeckWidgetEnv(vm, scope, context) }
 }
 
-private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: CoroutineScope) : WidgetEnv {
+private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: CoroutineScope, private val context: android.content.Context) : WidgetEnv {
     override val editing get() = vm.editing
+
+    override val clock24 get() = when (vm.settings.clock) {
+        dev.ryly.deck.data.ClockFormat.AUTO -> android.text.format.DateFormat.is24HourFormat(context)
+        dev.ryly.deck.data.ClockFormat.H12 -> false
+        dev.ryly.deck.data.ClockFormat.H24 -> true
+    }
+
+    override fun resolve(w: Widget): Widget = w.withPlugin(vm.plugins.plugins)
 
     @Composable
     override fun live(w: Widget): WidgetLive = liveOf(w).also { shownOn[w.id] = it.on; shownMuted[w.id] = it.muted }
 
     @Composable
     private fun liveOf(w: Widget): WidgetLive = when {
-        w.type.web -> webLive(w, vm.web.views[w.id], online = vm.web.offline[w.id] != true, failedAt = vm.web.failed[w.id])
-        w.type == WidgetType.PICTURE -> WidgetLive(image = vm.web.pictures[w.id])
+        w.type.web -> viewLive(
+            w, vm.web.views[w.id], online = vm.web.offline[w.id] != true, failedAt = vm.web.failed[w.id],
+            problem = !vm.web.problems[w.id].isNullOrEmpty(),
+        )
+        w.type == WidgetType.PICTURE -> WidgetLive(image = vm.web.pictures[w.id], problem = !vm.web.problems[w.id].isNullOrEmpty())
         w.type.obs -> {
             val conn = vm.link.pc(w.src)
             dev.ryly.deck.ui.common.obsLive(

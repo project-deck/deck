@@ -76,6 +76,7 @@ import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.web.withPlugin
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
 import dev.ryly.deck.ui.common.obsName
@@ -98,6 +99,8 @@ import dev.ryly.deck.ui.common.aiProviderIcon
 import dev.ryly.deck.ui.common.badgeGlyph
 import dev.ryly.deck.ui.common.defaultBadgeGlyph
 import dev.ryly.deck.ui.common.defaultGlyph
+import dev.ryly.deck.ui.common.canConfirm
+import dev.ryly.deck.ui.common.confirms
 import dev.ryly.deck.ui.common.glyphName
 import dev.ryly.deck.ui.common.hex
 import dev.ryly.deck.ui.common.iconOr
@@ -197,7 +200,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { picking = true }.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Ico(w.iconOr(defaultGlyph(w)), tint = c.onSurface)
+                        Ico(w.iconOr(defaultGlyph(w.withPlugin(deck.plugins))), tint = c.onSurface)
                         Spacer(Modifier.width(12.dp))
                         Text(glyph?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
                         if (glyph != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("glyph", null)) }
@@ -243,10 +246,19 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             Choice(listOf(true to "Left", false to "Used"), w.opt("show") != "used") { set(w.withOpt("show", if (it) null else "used")) }
         }
         if (t.hasGraph) Field("Look") {
-            Choice(listOf(false to "Bar", true to "Graph"), w.opt("look") == "graph") { set(w.withOpt("look", if (it) "graph" else null)) }
+            // A web widget's endpoint can ask for a graph; picking either look here wins over it.
+            val graph = (w.opt("look") ?: deck.web.states[w.id]?.look.takeIf { t.web }) == "graph"
+            Choice(listOf(false to "Bar", true to "Graph"), graph) { set(w.withOpt("look", if (it) "graph" else if (t.web) "bar" else null)) }
         }
         if (t.ai) {
             SwitchLine("Pace", w.opt("pace") == "1") { set(w.withOpt("pace", if (it) "1" else null)) }
+        }
+        if (t.canConfirm) {
+            // Stored only when it differs from what the source (or plugin) asks for.
+            val resolved = w.withPlugin(deck.plugins)
+            val view = deck.web.states[w.id].takeIf { t.web }
+            val source = resolved.copy(opts = resolved.opts - "confirm").confirms(view)
+            SwitchLine("Confirm taps", resolved.confirms(view)) { set(w.withOpt("confirm", if (it == source) null else if (it) "1" else "0")) }
         }
         if (t.hasColor) Field("Color") {
             Column {

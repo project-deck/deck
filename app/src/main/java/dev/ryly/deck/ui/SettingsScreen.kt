@@ -702,7 +702,7 @@ private fun ScreenOffRows(
     }
 }
 
-/** Connected desktops and Home Assistant instances, with wizards to add more. */
+/** Connected desktops, Home Assistant instances and plugins, with ways to add more. */
 @Composable
 private fun IntegrationsSection(vm: MainViewModel) {
     val link = vm.link
@@ -764,6 +764,35 @@ private fun IntegrationsSection(vm: MainViewModel) {
             "Add Home Assistant",
             description = if (instances.isEmpty()) "Connect a Home Assistant server" else null,
         ) { vm.panel = Panel.HaSetup() }
+    }
+
+    Group("Plugins") {
+        val reg = vm.plugins
+        reg.plugins.forEach { p ->
+            // Removing takes a second press within 3 s; its widgets keep running as they were added.
+            var armed by remember(p.url) { mutableStateOf(false) }
+            LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(3000); armed = false } }
+            ActionRow(
+                if (armed) Res.drawable.ic_delete else Res.drawable.ic_g_extension,
+                pluginName(p),
+                description = when {
+                    armed -> "Press again to remove"
+                    p.error != null -> p.error
+                    else -> pluginHost(p)
+                },
+                detail = when {
+                    p.url in reg.loading -> "Loading"
+                    p.error != null -> "Error"
+                    else -> p.manifest?.widgets?.size?.let { if (it == 1) "1 widget" else "$it widgets" }
+                },
+            ) { if (armed) reg.remove(p.url) else armed = true }
+        }
+        if (reg.plugins.isNotEmpty()) ActionRow(Res.drawable.ic_g_refresh, "Reload plugins") { reg.refresh() }
+        ActionRow(
+            Res.drawable.ic_add,
+            "Add plugin",
+            description = if (reg.plugins.isEmpty()) "Widgets from a server on your network" else null,
+        ) { vm.panel = Panel.AddPlugin() }
     }
 }
 

@@ -1,11 +1,14 @@
 package dev.ryly.deck.web
 
+import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 // Plugins are HTTP servers. Their manifest (GET on the URL the user adds) lists widgets; adding one
-// makes an ordinary web widget whose opts point at the plugin's endpoints (docs/widgets.md).
+// makes an ordinary web widget whose opts point at the plugin's endpoints. The deck keeps each
+// plugin's last manifest and builds its widgets from it (withPlugin), so a plugin's changes reach
+// widgets already added; the copy in the widget's opts is what's used until the manifest is known.
 
 @Serializable
 data class PluginManifest(
@@ -23,6 +26,11 @@ data class PluginWidget(
     val icon: String? = null,
     /** State endpoint, relative to the manifest; may use {option} templates. */
     val url: String? = null,
+    /**
+     * This widget's part of the endpoint's answer. Widgets with the same url share one request (or
+     * stream), so one endpoint can serve all of a plugin's widgets: `{"progress": {...}, "bed": {...}}`.
+     */
+    val key: String? = null,
     val w: Int? = null,
     val h: Int? = null,
     /** Default refetch interval ("30s") when the endpoint doesn't send refreshIn. */
@@ -32,6 +40,12 @@ data class PluginWidget(
     /** A fixed tap action (otherwise the endpoint sends onPress). */
     val onPress: JsonElement? = null,
     val onValue: JsonElement? = null,
+    /** Buttons: a fixed action when the finger lifts (onPress is then sent when it goes down). */
+    val onRelease: JsonElement? = null,
+    /** Sliders: a fixed action for a tap on the icon. */
+    val onIconPress: JsonElement? = null,
+    /** Taps need a second tap within 3 s (the user can turn it off, or on for any widget). */
+    val confirm: Boolean? = null,
     val options: List<PluginOption> = emptyList(),
 )
 
@@ -73,7 +87,9 @@ fun pluginOpts(manifestUrl: String, w: PluginWidget): Map<String, String> = buil
     if (viewType(w.view) == WidgetType.PICTURE) url?.let { put("src", it) } else url?.let { put("url", it) }
     put("plugin", manifestUrl)
     put("pw", w.id)
+    w.key?.takeIf { it.isNotBlank() }?.let { put("key", it) }
     w.poll?.let { put("poll", it) }
+    if (w.confirm == true) put("pconfirm", "1")
     if (w.headers.isNotEmpty()) put("headers", w.headers.entries.joinToString("\n") { noSecrets("${it.key}: ${it.value}") })
     // The manifest icon is a default under the endpoint's, not the user's own choice (opts["glyph"]).
     w.icon?.let { put("defIcon", it) }
@@ -81,9 +97,35 @@ fun pluginOpts(manifestUrl: String, w: PluginWidget): Map<String, String> = buil
     parseAction(w.onPress, manifestUrl)?.let { a ->
         put("pressUrl", noSecrets(a.url)); put("pressMethod", a.method); a.body?.let { put("pressBody", noSecrets(it)) }
     }
-    parseAction(w.onValue, manifestUrl)?.let { a ->
-        put("valueUrl", noSecrets(a.url)); put("valueMethod", a.method); a.body?.let { put("valueBody", noSecrets(it)) }
+    for ((prefix, e) in listOf("value" to w.onValue, "release" to w.onRelease, "icon" to w.onIconPress)) parseAction(e, manifestUrl)?.let { a ->
+        put("${prefix}Url", noSecrets(a.url)); put("${prefix}Method", a.method); a.body?.let { put("${prefix}Body", noSecrets(it)) }
     }
+}
+
+/** Opts a plugin widget's manifest entry decides (see [pluginOpts]); the rest are the user's. */
+private val MANIFEST_KEYS = setOf("url", "src", "key", "poll", "headers", "defIcon", "pconfirm") +
+    listOf("press", "value", "release", "icon").flatMap { p -> listOf("${p}Url", "${p}Method", "${p}Body") }
+
+/** [w]'s entry in its plugin's manifest, when [plugins] has that manifest. */
+fun pluginEntry(w: Widget, plugins: List<PluginDto>): PluginWidget? {
+    val url = w.opt("plugin") ?: return null
+    return plugins.find { it.url == url }?.manifest?.widgets?.find { it.id == w.opt("pw") }
+}
+
+/**
+ * [this] built from its plugin's current manifest in [plugins]: its endpoint, actions, icon and
+ * refresh come from the manifest; its option values (`o.*`, the manifest's default for options it
+ * hasn't set) and its styling stay. Unchanged when the manifest isn't known or no longer has the
+ * widget, or the widget's view changed (its type is fixed).
+ */
+fun Widget.withPlugin(plugins: List<PluginDto>): Widget {
+    val url = opt("plugin") ?: return this
+    val pw = pluginEntry(this, plugins) ?: return this
+    if (viewType(pw.view) != type) return this
+    val fresh = pluginOpts(url, pw)
+    val mine = opts.filterKeys { it !in MANIFEST_KEYS }
+    val merged = fresh.filterKeys { it !in mine } + mine
+    return if (merged == opts) this else copy(opts = merged)
 }
 
 private val SECRET_TEMPLATE = Regex("""\{secret:[^}]*\}""")

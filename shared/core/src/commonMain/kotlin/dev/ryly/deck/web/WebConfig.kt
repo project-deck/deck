@@ -9,12 +9,16 @@ import kotlinx.serialization.json.contentOrNull
 // A web widget's own settings live in its opts (so the layout format and the protocol don't change):
 //
 //   url          state endpoint: http(s) (JSON, or an SSE stream) or ws(s) (WebSocket, JSON messages)
+//   key          this widget's part of the answer; widgets with the same url and headers share one request
 //   poll         refetch interval when the endpoint doesn't say ("30s"); empty = only on wake and after actions
 //   headers      "Name: value" lines, sent with every request to the url's origin
 //   pressUrl / pressMethod / pressBody    what a tap does (when the endpoint doesn't send onPress)
+//   releaseUrl / …Method / …Body          buttons: when the finger lifts (press is then on the way down)
 //   valueUrl / valueMethod / valueBody    what a slider or seek does ({value})
+//   iconUrl / iconMethod / iconBody       sliders: a tap on the icon
 //   min / max / unit / step               defaults for sliders and progress
-//   defIcon                               icon when the endpoint sends none (from a plugin manifest)
+//   confirm      "1" / "0": taps need a second tap (the user's choice, over the source's)
+//   defIcon / pconfirm                    a plugin manifest's icon and confirm, under the endpoint's
 //   plugin / pw / o.<key>                 plugin widgets: manifest URL, widget id, option values
 //
 // Pictures use src (a URL, or "file:<name>" for an image stored on the deck), fit and poll.

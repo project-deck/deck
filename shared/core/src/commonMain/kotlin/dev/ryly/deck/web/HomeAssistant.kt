@@ -14,7 +14,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-// Home Assistant (docs/widgets.md#home-assistant). The deck signs in to HA and keeps one WebSocket
+// Home Assistant. The deck signs in to HA and keeps one WebSocket
 // open. HA widgets (WidgetType.ha: Button, Slider, Meter, Value) store only which entity they show
 // (opts "entity"); what its state looks like and which service a tap or a drag calls follow from the
 // entity's domain and the widget's type, here, so both apps agree. Advanced opts: "service" and

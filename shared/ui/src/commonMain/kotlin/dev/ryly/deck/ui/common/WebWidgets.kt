@@ -45,7 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.ryly.deck.data.Series
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.nowMs
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_g_image
@@ -57,32 +59,56 @@ import kotlinx.coroutines.delay
 import kotlin.math.min
 import kotlin.math.round
 
-// Web widgets and pictures (docs/widgets.md). A web widget is drawn by the same primitives as the
-// built-in ones: its endpoint's ViewState is folded into the Widget (under the user's own styling)
-// and into WidgetLive (data), so buttons, toggles, sliders and text need nothing of their own.
+// Widgets drawn from a ViewState: web widgets, Home Assistant, AI usage and OBS. The state is
+// folded into the Widget (looks, under the user's own styling) and into WidgetLive (data) by the
+// functions here, so every source gets every feature, and buttons, toggles, sliders and text need
+// nothing of their own.
 
 /**
- * [w] as it should look with its endpoint's state [v]: the user's label, icon, color, tone and
- * fill direction win; the endpoint fills in what the user left unset. A timer replaces the label.
+ * [w] as it should look with its source's state [v]: the user's label, color, tone, fill direction
+ * and look win; a web widget's endpoint fills in what the user left unset. Times in the label
+ * ({until:time}) are filled in, and a web widget's timer replaces its label when no text uses it.
  */
-fun Widget.withView(v: ViewState?, now: Long): Widget {
-    if (!type.web) return this
+fun Widget.withView(v: ViewState?, now: Long, h24: Boolean): Widget {
     var o = opts
-    if (glyph == null) (v?.icon?.takeIf { it in GLYPHS } ?: o["defIcon"]?.takeIf { it in GLYPHS })?.let { o = o + ("glyph" to it) }
-    if (o["tone"] == null) when (v?.style?.lowercase()) {
-        "bright" -> o = o + ("tone" to "bright")
-        "flat" -> o = o + ("tone" to "flat")
+    var out = this
+    if (type.web) {
+        if (o["tone"] == null) when (v?.style?.lowercase()) {
+            "bright" -> o = o + ("tone" to "bright")
+            "flat" -> o = o + ("tone" to "flat")
+        }
+        if (o["dir"] == null) v?.fill?.lowercase()?.takeIf { it in FILL_DIRS }?.let { o = o + ("dir" to it) }
+        if (o["look"] == null) v?.look?.lowercase()?.takeIf { it == "graph" }?.let { o = o + ("look" to it) }
+        val timer = if (usesTimes(label, v?.label, v?.caption)) null else timerText(v, now)
+        out = copy(color = color.ifEmpty { colorKey(v?.color) ?: "primary" }, label = timer ?: label.ifBlank { v?.label.orEmpty() }, opts = o)
     }
-    if (o["dir"] == null) v?.fill?.lowercase()?.takeIf { it in FILL_DIRS }?.let { o = o + ("dir" to it) }
-    val timer = timerText(v, now)
-    return copy(
-        color = color.ifEmpty { colorKey(v?.color) ?: "primary" },
-        label = timer ?: label.ifBlank { v?.label.orEmpty() },
-        opts = o,
-    )
+    return if (v != null && TIME_TOKEN.containsMatchIn(out.label)) out.copy(label = expandTimes(out.label, v, now, h24)) else out
+}
+
+/** [this] with times in its label and caption filled in for [now]. */
+fun WidgetLive.withTimes(now: Long, h24: Boolean): WidgetLive {
+    val v = view ?: return this
+    fun ex(s: String?) = if (s != null && TIME_TOKEN.containsMatchIn(s)) expandTimes(s, v, now, h24) else s
+    return copy(label = ex(label), caption = ex(caption), graph = graph?.let { if (now > it.now) it.copy(now = now) else it })
 }
 
 private val FILL_DIRS = setOf("up", "down", "left", "right")
+
+// Times in text: {until} and {since} tick as "m:ss", {until:short} is "2h 13m", {until:time} "3:47 PM".
+private val TIME_TOKEN = Regex("""\{(until|since)(?::(time|short))?\}""")
+private val TICKING_TOKEN = Regex("""\{(until|since)\}""")
+
+private fun usesTimes(vararg texts: String?) = texts.any { it != null && TIME_TOKEN.containsMatchIn(it) }
+
+private fun expandTimes(text: String, v: ViewState, now: Long, h24: Boolean): String = TIME_TOKEN.replace(text) { m ->
+    val until = m.groupValues[1] == "until"
+    val t = (if (until) v.until else v.since) ?: return@replace "—"
+    when (m.groupValues[2]) {
+        "time" -> clockTime(t, now, h24)
+        "short" -> formatLeft(if (until) t - now else now - t)
+        else -> if (until) formatDuration(((t - now).coerceAtLeast(0) + 999) / 1000 * 1000) else formatDuration(now - t)
+    }
+}
 
 /** The label for a countdown (`until`) or count-up (`since`), or null without one. */
 fun timerText(v: ViewState?, now: Long): String? {
@@ -92,28 +118,38 @@ fun timerText(v: ViewState?, now: Long): String? {
     return null
 }
 
+/** Local clock time: "3:47 PM" or "15:47", with the weekday when it isn't today ("Tue 3:47 PM"). */
+expect fun clockTime(ms: Long, now: Long, h24: Boolean): String
+
 /**
- * The time for [v]'s timer, ticking once a second while it has one (and stopping once a countdown
- * is done); 0 without a timer, so nothing recomposes.
+ * The time [w]'s text and graph are drawn for: ticking each second while a timer shows, each
+ * minute while only coarse times ({until:short}, {until:time}) or a graph do, and 0 (nothing
+ * recomposes) otherwise. A countdown stops ticking when it's done.
  */
 @Composable
-fun rememberTimerNow(v: ViewState?): Long {
-    val until = v?.until
-    val since = v?.since
-    if (until == null && since == null) return 0L
-    val now by produceState(nowMs(), until, since) {
-        // Ticks just after each second of the timer itself, not of the clock, so no second is skipped.
-        val origin = since ?: until!!
+fun rememberViewNow(w: Widget, live: WidgetLive): Long {
+    val v = live.view ?: return 0L
+    val texts = listOf(w.label, live.label, live.caption)
+    val seconds = (v.until != null || v.since != null) &&
+        (texts.any { it != null && TICKING_TOKEN.containsMatchIn(it) } || (w.type.web && !usesTimes(*texts.toTypedArray())))
+    val minutes = live.graph != null || usesTimes(*texts.toTypedArray())
+    if (!seconds && !minutes) return 0L
+    val until = v.until
+    val since = v.since
+    val now by produceState(nowMs(), until, since, seconds, minutes) {
+        // Ticks just after each second (or minute) of the timer itself, not of the clock, so none is skipped.
+        val origin = since ?: until ?: 0L
+        val step = if (seconds) 1000L else 60_000L
         while (true) {
             value = nowMs()
-            if (since == null && value >= origin) break
-            delay(1000 - (value - origin).mod(1000L) + 5)
+            if (seconds && !minutes && since == null && until != null && value >= until) break
+            delay(step - (value - origin).mod(step) + 5)
         }
     }
     return now
 }
 
-/** Slider and progress range: the endpoint's, else the widget's opts, else 0..100. */
+/** Slider and progress range: the source's, else the widget's opts, else 0..100. */
 private fun range(w: Widget, v: ViewState?): Pair<Double, Double> {
     val min = v?.min ?: w.opt("min")?.toDoubleOrNull() ?: 0.0
     val max = v?.max ?: w.opt("max")?.toDoubleOrNull() ?: 100.0
@@ -128,24 +164,69 @@ fun webValue(w: Widget, v: ViewState?, fraction: Float): Double {
     return if (step != null && step > 0) round((raw - min) / step) * step + min else raw
 }
 
-/** The data side of a web widget's state, for the shared drawing. */
-fun webLive(w: Widget, v: ViewState?, online: Boolean = true, failedAt: Long? = null): WidgetLive {
+/** A value as the widget writes it: with its unit, or as a duration ("1:23") for format "duration". */
+fun formatValue(w: Widget, v: ViewState?, value: Double): String =
+    if (v?.format == "duration") formatDuration((value * 1000).toLong()) else formatNumber(value) + (v?.unit ?: w.opt("unit").orEmpty())
+
+/**
+ * The data side of a widget with a ViewState, for the shared drawing: every field a source can send
+ * becomes what the built-in widgets use. [problem]: its last answer had problems.
+ */
+fun viewLive(w: Widget, v: ViewState?, online: Boolean = true, failedAt: Long? = null, problem: Boolean = false, now: Long = nowMs()): WidgetLive {
     val (min, max) = range(w, v)
     val value = v?.value ?: min
-    val unit = v?.unit ?: w.opt("unit").orEmpty()
+    fun fraction(x: Double) = ((x - min) / (max - min)).toFloat().coerceIn(0f, 1f)
+    val fallback = w.type.iconRes
     return WidgetLive(
-        level = ((value - min) / (max - min)).toFloat().coerceIn(0f, 1f),
+        level = fraction(value),
         on = v?.on == true,
-        format = { f -> formatNumber(webValue(w, v, f)) + unit },
+        muted = v?.muted == true,
+        format = { f -> formatValue(w, v, webValue(w, v, f)) },
+        label = v?.label,
+        caption = v?.caption,
+        captionIcon = glyphOf(v?.captionIcon, null),
+        icon = glyphOf(if (v?.on == false && v.iconOff != null) v.iconOff else v?.icon, fallback),
+        marker = v?.marker?.let(::fraction),
+        meter = v?.meter?.takeIf { it.isNotEmpty() }?.map { it.toFloat() }?.let { m -> { m } },
+        graph = v?.let { graphOf(it, min, max, now) },
+        hasValue = v?.value != null,
         online = online && v?.enabled != false,
         failedAt = failedAt,
+        problem = problem,
         view = v,
+    )
+}
+
+/** Kept for the callers that predate [viewLive]. */
+fun webLive(w: Widget, v: ViewState?, online: Boolean = true, failedAt: Long? = null, problem: Boolean = false): WidgetLive =
+    viewLive(w, v, online, failedAt, problem)
+
+/**
+ * [v]'s history as a graph: over its span, ending at its `until` (a limit that resets) or now; else
+ * from the first sample to now. Null without a history (or with an empty one and no span).
+ */
+private fun graphOf(v: ViewState, min: Double, max: Double, now: Long): GraphData? {
+    val h = v.history?.filter { it.size == 2 } ?: return null
+    val series = Series(h.map { it[0].toLong() }, h.map { it[1].toFloat() })
+    val span = v.span?.takeIf { it > 0 }
+    if (series.isEmpty() && span == null) return null
+    val to = v.until?.takeIf { span != null } ?: now
+    val from = if (span != null) to - span else series.t.first()
+    return GraphData(
+        series = series, from = from, to = to, now = now, min = min.toFloat(), max = max.toFloat(),
+        pace = v.pace?.takeIf { it.size == 2 }?.let { it[0].toFloat() to it[1].toFloat() },
     )
 }
 
 /** Progress widgets react to taps when they have somewhere to send them. */
 private fun Widget.seekable(v: ViewState?) = v?.onValue != null || configuredAction("value") != null
 private fun Widget.pressable(v: ViewState?) = v?.onPress != null || configuredAction("press") != null
+
+/** Web buttons with a release action act while held (press on the way down, release on the way up). */
+fun Widget.holds(v: ViewState?) = type == WidgetType.WEB_BUTTON && (v?.onRelease != null || configuredAction("release") != null)
+
+/** Web sliders whose icon does something of its own (mute). */
+fun Widget.iconTappable(v: ViewState?) = type == WidgetType.WEB_SLIDER && (v?.onIconPress != null || configuredAction("icon") != null)
 
 /**
  * A fill bar with its value in the middle (like Battery, which it generalizes). Tapping seeks when
@@ -194,18 +275,31 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
         val paceColor = c.onSurface.copy(alpha = 0.35f)
         val paceOnFillColor = colors.onFill.copy(alpha = 0.45f)
         Canvas(Modifier.fillMaxSize()) {
-            if (graph != null) drawGraph(graph, colors.fill, paceColor, paceOnFillColor) else {
+            if (graph != null) {
+                drawGraph(graph, colors.fill, paceColor, paceOnFillColor)
+                // A marker (a target) is a line across the graph at its value.
+                live.marker?.let { f ->
+                    val y = graphY(f, size.height)
+                    drawLine(paceColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5.dp.toPx())
+                }
+            } else {
                 drawBatteryFill(level, dir, false, colors.fill)
-                // Where the value should be by now (a usage limit's even pace), on sideways bars.
-                live.graph?.paceNow?.takeIf { dir == "right" || dir == "left" }?.let { f ->
-                    val x = (if (dir == "left") 1f - f else f) * size.width
-                    // Both bars grow from their start edge, so the line is covered below the level.
-                    val covered = f < level
-                    drawLine(
-                        (if (covered) colors.onFill else c.onSurface).copy(alpha = 0.7f),
-                        Offset(x, size.height * 0.25f), Offset(x, size.height * 0.75f), strokeWidth = 2.dp.toPx(),
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                    )
+                // A marker: the source's (a target), else where the value should be by now (a usage limit's even pace).
+                (live.marker ?: live.graph?.paceNow)?.let { f ->
+                    // Bars grow from their start edge, so the line is covered below the level.
+                    val color = (if (f < level) colors.onFill else c.onSurface).copy(alpha = 0.7f)
+                    val cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    val stroke = 2.dp.toPx()
+                    when (dir) {
+                        "up", "down" -> {
+                            val y = (if (dir == "up") 1f - f else f) * size.height
+                            drawLine(color, Offset(size.width * 0.25f, y), Offset(size.width * 0.75f, y), strokeWidth = stroke, cap = cap)
+                        }
+                        else -> {
+                            val x = (if (dir == "left") 1f - f else f) * size.width
+                            drawLine(color, Offset(x, size.height * 0.25f), Offset(x, size.height * 0.75f), strokeWidth = stroke, cap = cap)
+                        }
+                    }
                 }
             }
         }
@@ -215,7 +309,8 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
         val extras = (if (w.showIcon) 1 else 0) + (if (label != null) 1 else 0) + (if (caption != null) 1 else 0)
         val textSize = with(d) { min(maxHeight.toPx() * (0.36f - 0.07f * extras).coerceAtLeast(0.18f), maxWidth.toPx() * 0.22f).toSp() }
         val iconSize = (min(maxWidth.value, maxHeight.value) * if (live.hasValue) 0.22f else 0.28f).dp.coerceIn(20.dp, 48.dp)
-        val unit = v?.unit ?: w.opt("unit").orEmpty()
+        val duration = v?.format == "duration"
+        val unit = if (duration) "" else v?.unit ?: w.opt("unit").orEmpty()
         @Composable
         fun OverlayContent(fg: Color, modifier: Modifier = Modifier) {
             Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -224,7 +319,7 @@ internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors:
                     if (live.hasValue) {
                         Text(
                             buildAnnotatedString {
-                                append(formatNumber(webValue(w, v, live.level)))
+                                append(if (duration) formatValue(w, v, webValue(w, v, live.level)) else formatNumber(webValue(w, v, live.level)))
                                 if (unit.isNotEmpty()) withStyle(SpanStyle(fontSize = textSize * 0.5f)) { append(unit) }
                             },
                             fontSize = textSize, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1,

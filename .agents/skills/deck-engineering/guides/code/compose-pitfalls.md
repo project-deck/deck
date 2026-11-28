@@ -4,7 +4,7 @@ Bugs we've already hit. Check for these when touching state, gestures or input.
 
 ## State
 
-- **No state writes in constructors.** `MainViewModel` and `DeckLink` can be created inside a composition, where state can't be written. Pass the starting value to `mutableStateOf(initial)` instead.
+- **No state writes in constructors.** `MainViewModel` and `DeckLink` can be created inside a composition, where state can't be written. Pass the starting value to `mutableStateOf(initial)` instead. This covers everything they call while starting, too: write inside the coroutine they launch. It only crashes once there's data to load (a plugin added), so test with some.
 - **Pagers keep their page by key** when pages are reordered. Track pages by id, never by index.
 - **Pass a lambda, not `::localFun`,** as a composable's callback. Compose can keep a reference to a local function from an earlier composition, still holding the values it saw then: the UI scale stepper used to step from a stale scale, so it skipped back over 100%.
 

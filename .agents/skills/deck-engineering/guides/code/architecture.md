@@ -15,6 +15,7 @@ One Gradle build, Kotlin and Compose:
 
 - **Shared code first.** Anything both apps draw or compute goes in `shared/`, with platform parts behind `expect`/`actual`. Never copy deck code into `desktop/`. The desktop editor must show exactly what the deck shows.
 - **Widgets draw once, in `shared/ui`.** They get live values and actions through `WidgetEnv`. The deck's env is in `app/.../ui/Widgets.kt`. The desktop's `PreviewEnv` uses the state the deck reports and ignores actions.
+- **Data-driven widgets share one state.** Web widgets, Home Assistant, AI usage and OBS describe what they show as a `ViewState` (`shared/core/.../web/ViewState.kt`), and `viewLive` (`WebWidgets.kt`) turns it into what the drawing uses. Anything new a widget can show gets a `ViewState` field and its mapping there, so plugins can show it too. Live values read while drawing (OBS meters) and formats with no field (dB) stay extras on `WidgetLive`.
 - **The deck owns the layout.** Desktops send edits, and the deck applies them with its own rules ([protocol](protocol.md)).
 - **Each desktop owns its actions and commands.** PC widgets point at their desktop with `opts["src"]`.
 - **Web widgets, plugins and Home Assistant run on the deck.** Desktops only set them up.

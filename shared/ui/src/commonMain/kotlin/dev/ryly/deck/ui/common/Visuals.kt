@@ -254,7 +254,7 @@ data class AccentColors(val container: Color, val onContainer: Color, val fill: 
 fun BigSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
-    icon: DrawableResource,
+    icon: Glyph,
     colors: AccentColors,
     modifier: Modifier = Modifier,
     vertical: Boolean = true,

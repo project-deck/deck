@@ -73,6 +73,8 @@ fun main(args: Array<String>) {
     // Dev aid: `--snapshot out.png` renders the window offscreen to a PNG every 2 s (no screen capture).
     // It shows no window and no tray icon: the real session isn't touched.
     val snapshot = args.indexOf("--snapshot").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+    // Icons the deck's sources name that aren't bundled are downloaded once and kept here.
+    dev.ryly.deck.ui.common.DynamicIcons.cacheDir = java.io.File(dev.ryly.deck.desktop.link.Paths.dir, "icons").path
     application {
         val scope = rememberCoroutineScope()
         val hub = remember { Hub(scope).also { it.start() } }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A Deck plugin: one widget of each kind, standard library only (see docs/widgets.md).
+"""A Deck plugin: one widget of each kind, standard library only (see docs/plugins.md).
 
     python3 examples/plugin-demo/server.py [port]
 
@@ -33,10 +33,17 @@ MANIFEST = {
         {"id": "level", "title": "Level", "view": "slider", "icon": "tune", "url": "level", "w": 1, "h": 3},
         {"id": "lamp", "title": "Lamp", "view": "toggle", "icon": "lightbulb", "url": "lamp"},
         {"id": "picture", "title": "Snapshot", "view": "picture", "url": "snapshot.png", "poll": "10s", "w": 2, "h": 2},
+        # A pretend machine: one endpoint serves all of these, each widget taking its part by key,
+        # so the deck makes one request for all five.
+        {"id": "temp", "title": "Temperature", "view": "progress", "icon": "thermostat", "url": "machine", "key": "temp", "poll": "5s", "w": 1, "h": 2},
+        {"id": "job", "title": "Job", "view": "progress", "icon": "work", "url": "machine", "key": "job", "w": 3, "h": 1},
+        {"id": "fan", "title": "Fan", "view": "toggle", "icon": "mode_fan", "url": "machine", "key": "fan"},
+        {"id": "stop", "title": "Stop", "view": "button", "icon": "stop_circle", "url": "machine", "key": "stop"},
+        {"id": "horn", "title": "Horn", "view": "button", "icon": "campaign", "url": "machine", "key": "horn"},
     ],
 }
 
-state = {"timer_until": None, "level": 40.0, "lamp": False}
+state = {"timer_until": None, "level": 40.0, "lamp": False, "fan": True, "job_start": time.time(), "horn": False}
 lock = threading.Lock()
 TEA = 3 * 60  # seconds
 
@@ -80,6 +87,40 @@ def lamp() -> dict:
     with lock:
         on = state["lamp"]
     return {"on": on, "label": "On" if on else "Off", "color": "yellow", "onPress": {"method": "POST", "url": "lamp", "body": {"on": "{on}"}}}
+
+
+JOB = 20 * 60  # seconds
+TARGET = 60.0
+
+
+def temperature(t: float) -> float:
+    """A temperature wandering around the target."""
+    return round(TARGET + 6 * math.sin(t / 90) + 2 * math.sin(t / 17), 1)
+
+
+def machine() -> dict:
+    """Every machine widget's state in one answer, by key."""
+    now = time.time()
+    with lock:
+        fan, start, horn = state["fan"], state["job_start"], state["horn"]
+    done = min(1.0, (now - start) / JOB)
+    return {
+        # The last 10 minutes, so the Graph look starts full ("600s" is ten minutes ago).
+        "temp": {"value": temperature(now), "min": 0, "max": 100, "unit": "°", "fill": "up", "color": "orange",
+                 "marker": TARGET, "caption": f"Target {TARGET:g}°",
+                 "history": [[f"{600 - i * 15}s", temperature(now - 600 + i * 15)] for i in range(40)]},
+        # The deck writes the finish time in its own clock format.
+        "job": {"value": round(done * 100), "unit": "%", "label": "Job", "color": "green" if done >= 1 else "primary",
+                "caption": "Done" if done >= 1 else "Ends {until:time}", "captionIcon": "flag",
+                "until": int((start + JOB) * 1000), "onPress": "POST machine/restart"},
+        # mode_fan isn't one of the deck's bundled icons: it downloads it.
+        "fan": {"on": fan, "label": "Fan", "icon": "mode_fan", "iconOff": "mode_fan_off", "color": "cyan", "onPress": "POST machine/fan"},
+        # Asks for a second tap before it acts.
+        "stop": {"icon": "stop_circle", "label": "Stop", "color": "error", "confirm": True, "onPress": "POST machine/stop"},
+        # Held: on while the finger is down.
+        "horn": {"icon": "campaign", "label": "Honking" if horn else "Horn", "style": "bright" if horn else "dim",
+                 "onPress": "POST machine/horn?on=1", "onRelease": "POST machine/horn?on=0"},
+    }
 
 
 def png(width: int, height: int, pixel) -> bytes:
@@ -129,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(level())
         if u.path == "/lamp":
             return self.send_json(lamp())
+        if u.path == "/machine":
+            return self.send_json(machine())
         if u.path == "/snapshot.png":
             body = snapshot()
             self.send_response(200)
@@ -177,10 +220,16 @@ class Handler(BaseHTTPRequestHandler):
                 state["level"] = float(q.get("v", state["level"]))
             elif u.path == "/lamp":
                 state["lamp"] = json.loads(body or b"{}").get("on") == "true"
+            elif u.path == "/machine/fan":
+                state["fan"] = not state["fan"]
+            elif u.path in ("/machine/restart", "/machine/stop"):
+                state["job_start"] = time.time()
+            elif u.path == "/machine/horn":
+                state["horn"] = q.get("on") == "1"
             else:
                 return self.send_json({"error": "not found"}, 404)
         # Answering with the new state updates the widget right away.
-        answer = {"/timer/start": timer, "/timer/stop": timer, "/level": level, "/lamp": lamp}[u.path]
+        answer = {"/timer/start": timer, "/timer/stop": timer, "/level": level, "/lamp": lamp}.get(u.path, machine)
         self.send_json(answer())
 
     def log_message(self, fmt, *args):

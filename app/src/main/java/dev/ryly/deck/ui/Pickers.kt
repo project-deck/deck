@@ -2,6 +2,7 @@ package dev.ryly.deck.ui
 
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.*
+import dev.ryly.deck.web.withPlugin
 
 import android.content.ComponentName
 import androidx.compose.foundation.background
@@ -172,7 +173,7 @@ private fun PickTile(selected: Boolean, modifier: Modifier = Modifier, onClick: 
 fun IconPickerPanel(vm: MainViewModel, w: Widget, badge: Boolean = false) {
     var query by remember { mutableStateOf("") }
     val optKey = if (badge) "badgeGlyph" else "glyph"
-    val default = if (badge) defaultBadgeGlyph(w) else defaultGlyph(w)
+    val default = if (badge) defaultBadgeGlyph(w).glyph else defaultGlyph(w.withPlugin(vm.plugins.plugins))
     val selected = w.opt(optKey)?.takeIf { it in GLYPHS }
     val results = GLYPHS.entries.filter { (k, _) -> query.isBlank() || matches(query, "${glyphName(k)} ${GLYPH_KEYWORDS[k].orEmpty()}") }
     val c = MaterialTheme.colorScheme

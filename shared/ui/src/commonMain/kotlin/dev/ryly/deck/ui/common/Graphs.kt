@@ -40,6 +40,9 @@ data class GraphData(
 /** Room left above [GraphData.max], so a full graph's line stays visible. */
 private const val HEADROOM = 0.12f
 
+/** Where a value at [fraction] (0..1 of the graph's range) is drawn, from the top of a graph [height] tall. */
+fun graphY(fraction: Float, height: Float): Float = height - fraction.coerceIn(0f, 1f) * height * (1f - HEADROOM)
+
 /** The filled area under [g]'s line, or null when there's no span to fill (empty or single point). */
 fun graphAreaPath(g: GraphData, size: Size): Path? {
     val s = g.series

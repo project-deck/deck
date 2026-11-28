@@ -50,7 +50,7 @@ private data class StoredHa(
 )
 
 /**
- * The deck's Home Assistant connections (docs/widgets.md#home-assistant).
+ * The deck's Home Assistant connections.
  *
  * Supports multiple Home Assistant instances simultaneously. Each instance keeps its own OAuth
  * refresh token or long-lived token in [SecretStore] and its own WebSocket (`subscribe_entities`,
@@ -68,6 +68,10 @@ class HaClient(
     private val views: SnapshotStateMap<Long, ViewState>,
     private val offline: SnapshotStateMap<Long, Boolean>,
     private val failed: SnapshotStateMap<Long, Long>,
+    /** What was wrong with each widget's template (an error, fields left out). */
+    private val problems: SnapshotStateMap<Long, List<String>>,
+    /** Keeps the values of meters drawn as graphs. */
+    private val recorder: Recorder,
 ) {
     private val prefs = context.getSharedPreferences("homeassistant", Context.MODE_PRIVATE)
     private val entries = mutableListOf<Instance>()
@@ -315,7 +319,7 @@ class HaClient(
 
     private fun resyncAll() {
         // Not set up yet: nothing to show, nothing to dim.
-        allWidgets.values.filter { it.haEntity == null && it.haTemplate == null }.forEach { views.remove(it.id); offline.remove(it.id) }
+        allWidgets.values.filter { it.haEntity == null && it.haTemplate == null }.forEach { views.remove(it.id); offline.remove(it.id); problems.remove(it.id) }
         val byInst = mutableMapOf<String, MutableMap<Long, Widget>>()
         allWidgets.values.forEach { w ->
             val inst = instanceFor(w)
@@ -632,6 +636,7 @@ class HaClient(
             private val templates = mutableMapOf<Long, Pair<Int, String>>()
             private val templateWidget = mutableMapOf<Int, Long>()
             private val templateResults = mutableMapOf<Long, JsonObject>()
+            private val templateErrors = mutableMapOf<Long, String>()
 
             fun state(entity: String) = states[entity]
 
@@ -685,7 +690,7 @@ class HaClient(
                 pending[id]?.let { if (ok) it.complete(m["result"]) else it.completeExceptionally(IOException(error ?: "Failed")); return }
                 if (ok) return
                 Log.w(TAG, "request $id failed: $error")
-                templateWidget[id]?.let { offline[it] = true }
+                templateWidget[id]?.let { offline[it] = true; problems[it] = listOf("template: ${error ?: "failed"}") }
                 if (id == entitySub) widgets.values.filter { it.haEntity != null }.forEach { offline[it.id] = true }
             }
 
@@ -694,8 +699,12 @@ class HaClient(
                 val ev = m["event"] as? JsonObject ?: return
                 if (id == entitySub) { onEntities(ev); return }
                 val wid = templateWidget[id] ?: return
-                (ev["error"] as? JsonPrimitive)?.contentOrNull?.let { Log.w(TAG, "template of $wid: $it") }
-                templateResults[wid] = haTemplateResult(ev["result"]) ?: return
+                val error = (ev["error"] as? JsonPrimitive)?.contentOrNull
+                if (error != null) Log.w(TAG, "template of $wid: $error")
+                if (error != null) templateErrors[wid] = "template: $error" else templateErrors.remove(wid)
+                val result = haTemplateResult(ev["result"])
+                if (result == null) { if (error != null) problems[wid] = listOf(templateErrors[wid]!!); return }
+                templateResults[wid] = result
                 render(wid, fresh = true)
             }
 
@@ -741,7 +750,10 @@ class HaClient(
                 }
                 var obj = st?.let { haViewState(view, entity, it, w.opts) }
                 templateResults[id]?.let { obj = mergeJson(obj, it) }
-                var v = decodeViewState(obj ?: return)
+                val checked = checkView(obj ?: return)
+                val wrong = listOfNotNull(templateErrors[id]) + checked.problems
+                if (wrong.isEmpty()) problems.remove(id) else problems[id] = wrong
+                var v = recorder.record(w, checked.view)
                 holds[id]?.let { h ->
                     val now = System.currentTimeMillis()
                     // Lights round brightness (0–255 in HA, 0–100 in Cync), so close is the same.

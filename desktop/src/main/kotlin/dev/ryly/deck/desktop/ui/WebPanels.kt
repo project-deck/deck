@@ -49,7 +49,7 @@ import java.io.File
 import java.util.Base64
 import javax.imageio.ImageIO
 
-// The desktop is where web widgets are set up (docs/widgets.md): endpoints, actions, headers,
+// Web widgets are set up here: endpoints, actions, headers,
 // plugin options, secrets and pictures. Everything is stored on the deck; this only edits it.
 
 private val METHODS = listOf("GET", "POST", "PUT")
@@ -62,34 +62,44 @@ private fun pluginOf(deck: DeckConn, w: Widget): Pair<PluginDto, PluginWidget>? 
     return p to pw
 }
 
-/** Settings of a web widget: plugin options, endpoint, actions, headers. */
+/**
+ * Settings of a web widget. A plugin's widget shows only the plugin's options: its endpoint,
+ * actions, refresh and headers come from the plugin's manifest.
+ */
 @Composable
 fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
     val c = MaterialTheme.colorScheme
+    val fromPlugin = w.opt("plugin") != null
     val plugin = pluginOf(deck, w)
+    deck.web.problems[w.id]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
     if (plugin != null) {
         val (p, pw) = plugin
         for (o in pw.options) OptionField(deck, w, o) { opt("o.${o.key}", it) }
         if (pw.options.isEmpty()) Text(p.manifest?.name?.ifBlank { null } ?: p.url, color = c.onSurfaceVariant)
+    } else if (fromPlugin && deck.plugins.find { it.url == w.opt("plugin") }?.manifest != null) {
+        // It keeps running as it was added.
+        Text("The plugin no longer has this widget", color = c.onSurfaceVariant)
     }
-    if (plugin == null || w.stateUrlOrNull() == null) {
+    if (!fromPlugin) {
         LocalText("Endpoint", w.id, w.opt("url").orEmpty(), 2000, placeholder = "https://…") { opt("url", it) }
-    }
-    if (w.id in deck.web.offline) {
-        Text("Can't reach the endpoint", color = c.error, style = MaterialTheme.typography.bodyMedium)
+        if (w.opt("url") != null) {
+            LocalText("Key", w.id, w.opt("key").orEmpty(), 100, placeholder = "The whole answer") { opt("key", it) }
+        }
     }
     if (w.opt("url") != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { LocalText("Refresh", w.id, w.opt("poll").orEmpty(), 16, placeholder = "30s") { opt("poll", it) } }
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.padding(top = 30.dp)) { IconAction(Res.drawable.ic_g_refresh, "Refresh now", tonal = true) { hub.send(deck, PcMsg.RefreshWidget(w.id)) } }
+            if (!fromPlugin) Column(Modifier.weight(1f)) { LocalText("Refresh", w.id, w.opt("poll").orEmpty(), 16, placeholder = "30s") { opt("poll", it) } }
+            if (!fromPlugin) Spacer(Modifier.width(8.dp))
+            Column(Modifier.padding(top = if (fromPlugin) 0.dp else 30.dp)) { IconAction(Res.drawable.ic_g_refresh, "Refresh now", tonal = true) { hub.send(deck, PcMsg.RefreshWidget(w.id)) } }
         }
     }
     val kind = w.type.kind
-    if (plugin == null || w.opt("pressUrl") != null) {
+    if (!fromPlugin) {
         if (kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS) ActionFields("On press", "press", w, ::opt)
+        if (w.type == WidgetType.WEB_BUTTON) ActionFields("On release", "release", w, ::opt)
         if (kind == Kind.SLIDER || kind == Kind.PROGRESS) ActionFields("On change", "value", w, ::opt)
+        if (w.type == WidgetType.WEB_SLIDER) ActionFields("On icon press", "icon", w, ::opt)
     }
     if (kind == Kind.SLIDER || kind == Kind.PROGRESS) {
         Field("Range") {
@@ -100,8 +110,23 @@ fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
             }
         }
     }
-    LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, placeholder = "Authorization: Bearer {secret:token}", singleLine = false) { opt("headers", it) }
+    if (!fromPlugin) {
+        LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, placeholder = "Authorization: Bearer {secret:token}", singleLine = false) { opt("headers", it) }
+    }
     SecretsRow(deck)
+}
+
+/** A source's problems, one per line, in the error color. */
+@Composable
+fun ProblemList(problems: List<String>) {
+    val c = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.Top) {
+        Ico(Res.drawable.ic_g_warning, tint = c.error, size = 20.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            problems.forEach { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
 }
 
 @Composable
@@ -172,6 +197,13 @@ fun PictureFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
     var error by remember(w.id) { mutableStateOf<String?>(null) }
     val src = w.opt("src").orEmpty()
+    deck.web.problems[w.id]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
+    // A plugin's picture: the plugin decides what it shows, the user only how it fits.
+    if (w.opt("plugin") != null) {
+        pluginOf(deck, w)?.let { (p, pw) -> for (o in pw.options) OptionField(deck, w, o) { opt("o.${o.key}", it) } }
+        Field("Fit") { Choice(listOf("cover" to "Cover", "contain" to "Contain", "fill" to "Fill"), w.opt("fit") ?: "cover") { opt("fit", if (it == "cover") null else it) } }
+        return
+    }
     FilledTonalButton(
         {
             error = null

@@ -37,6 +37,7 @@ import dev.ryly.deck.protocol.toWidget
 import dev.ryly.deck.protocol.DeckMsg
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.PcMsg
+import dev.ryly.deck.web.withPlugin
 import dev.ryly.deck.web.ImageStore
 import dev.ryly.deck.web.PluginRegistry
 import dev.ryly.deck.web.SecretStore
@@ -90,6 +91,8 @@ sealed interface Panel {
         val url: String? = null,
         val returnToAddWidget: Boolean = false,
     ) : Panel
+    /** Adding a plugin by its address. */
+    data class AddPlugin(val returnToAddWidget: Boolean = false) : Panel
     /** A new shell command on a command widget's desktop. */
     data class NewCommand(val widget: Long) : Panel
     /** Colors of one deck page. */
@@ -111,6 +114,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Secrets for web widgets; only their names reach desktops. */
     val secrets = SecretStore(app)
     private val images = ImageStore(app)
+
+    init {
+        // Icons sources name that aren't bundled are downloaded once and kept here.
+        dev.ryly.deck.ui.common.DynamicIcons.cacheDir = java.io.File(app.filesDir, "icons").path
+    }
     /** Web widgets and pictures: fetching, push, actions (see web/WebSources.kt). */
     val web = WebSources(app, viewModelScope, secrets, images)
     val plugins = PluginRegistry(app, viewModelScope, web.http)
@@ -957,7 +965,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         images.gc((layout.widgets + layout.parked).mapNotNull { it.opt("src") }.filter { it.startsWith("file:") }.toSet())
         plugins.refresh()
         web.ha.start()
-        viewModelScope.launch { snapshotFlow { layout.widgets }.collect { web.sync(it) } }
+        // Plugin widgets run as their plugin's current manifest describes them.
+        viewModelScope.launch {
+            snapshotFlow { layout.widgets to plugins.plugins }.collect { (widgets, ps) -> web.sync(widgets.map { it.withPlugin(ps) }) }
+        }
         // Deck mode's widgets refresh only while they're live (see deckLive).
         viewModelScope.launch {
             snapshotFlow { (foreground && idle != Idle.OFF && (screen == Screen.DECK || settingsOpen)) to link.watched }
@@ -971,6 +982,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             snapshotFlow { deckLive }.collect { live ->
                 web.setActive(live)
                 web.ha.setActive(live)
+                // A plugin may have changed while Deck mode was away.
+                if (live) plugins.refreshIfOld()
                 device.setMediaPolling(live)
                 link.retain("active", DeckMsg.Active(live))
             }
@@ -985,7 +998,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         // What desktops need to draw web widgets and pictures, and to offer plugins and secrets.
         viewModelScope.launch {
-            snapshotFlow { DeckMsg.Web(web.views.toMap(), web.offline.filterValues { it }.keys) }.collect { link.retain("web", it) }
+            snapshotFlow { DeckMsg.Web(web.views.toMap(), web.offline.filterValues { it }.keys, web.problems.toMap()) }.collect { link.retain("web", it) }
         }
         viewModelScope.launch {
             var sent = emptyMap<Long, String>()

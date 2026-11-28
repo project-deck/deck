@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import dev.ryly.deck.web.ImageStore
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.compose.resources.DrawableResource
+import dev.ryly.deck.ui.common.glyph
 import dev.ryly.deck.ui.common.*
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -139,6 +140,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.PickAiLimit -> vm.layout.widgets.find { it.id == p.widget }?.let { AiLimitPickerPanel(vm, it) }
             Panel.AddDesktop -> AddDesktopPanel(vm)
             is Panel.HaSetup -> HaSetupPanel(vm, p)
+            is Panel.AddPlugin -> AddPluginPanel(vm, p)
             is Panel.NewCommand -> vm.layout.widgets.find { it.id == p.widget }?.let { NewCommandPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)
             is Panel.DeletePage -> DeletePagePanel(vm, p.page)
@@ -150,7 +152,7 @@ fun BoxScope.Panels(vm: MainViewModel) {
 @Composable
 private fun SliderPanel(value: Float, onChange: (Float) -> Unit, icon: DrawableResource) {
     BigSlider(
-        value, onChange, icon, AccentColors(
+        value, onChange, icon.glyph, AccentColors(
             MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface,
             MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary,
         ),

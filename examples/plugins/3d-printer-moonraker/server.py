@@ -3,23 +3,20 @@
 
     python3 examples/plugins/3d-printer-moonraker/server.py [--moonraker http://printer:7125] [--webcam URL] [--port 8788]
 
-Then add http://<this-pc>:8788/deck as a plugin in the desktop editor (Add widget → Plugins).
-Over USB, `adb reverse tcp:8788 tcp:8788` lets the deck use http://127.0.0.1:8788/deck.
+Then add http://<this-pc>:8788/deck as a plugin: on the deck (Settings → Integrations → Add plugin)
+or in the desktop editor. Over USB, `adb reverse tcp:8788 tcp:8788` lets the deck use
+http://127.0.0.1:8788/deck.
 
-Read-only on purpose: no widget pauses, cancels or heats anything. The deck can't ask "are you
-sure?" before an action, and a stray tap on a printer is worse than on a light.
+Read-only on purpose: no widget pauses, cancels or heats anything.
 
-Every widget is its own endpoint, and the deck fetches each one on its own. One Moonraker query
-(cached for a second) serves them all, so six widgets don't mean six queries.
+Every widget reads its part of one endpoint (/state, by its key), so the deck makes one request
+for all of them, and one Moonraker query (cached for a second) answers it.
 """
 import argparse
 import json
-import struct
 import sys
 import threading
 import time
-import zlib
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import urlopen
@@ -27,7 +24,7 @@ from urllib.request import urlopen
 OBJECTS = ["print_stats", "display_status", "virtual_sdcard", "extruder", "heater_bed", "fan", "webhooks", "gcode_macro M73"]
 
 args = None
-cache = {"at": 0.0, "status": None, "error": None}
+cache = {"at": 0.0, "status": None, "temps": None, "error": None}
 meta_cache = {"file": None, "meta": None}
 # When M73's minutes-left last changed, so the countdown runs smoothly between whole minutes.
 eta = {"key": None, "until": None}
@@ -39,19 +36,23 @@ def moonraker(path: str, timeout: float = 4) -> dict:
         return json.load(r)["result"]
 
 
-def status() -> dict:
-    """Moonraker's printer objects, at most a second old. Raises if the printer can't be reached."""
+def status() -> tuple[dict, dict]:
+    """Moonraker's printer objects and temperature history, at most a second old. Raises if the printer can't be reached."""
     with lock:
         if time.time() - cache["at"] < 1.0:
             if cache["error"]:
                 raise cache["error"]
-            return cache["status"]
+            return cache["status"], cache["temps"]
         try:
             s = moonraker("/printer/objects/query?" + "&".join(quote(o) for o in OBJECTS))["status"]
-            cache.update(at=time.time(), status=s, error=None)
-            return s
+            try:
+                temps = moonraker("/server/temperature_store")
+            except Exception:  # noqa: BLE001 - graphs are a nice-to-have
+                temps = {}
+            cache.update(at=time.time(), status=s, temps=temps, error=None)
+            return s, temps
         except Exception as e:  # noqa: BLE001 - any failure means "offline" to the deck
-            cache.update(at=time.time(), status=None, error=e)
+            cache.update(at=time.time(), status=None, temps=None, error=e)
             raise
 
 
@@ -113,115 +114,109 @@ def poll_for(s: dict | None) -> str:
     return "5s" if s and state(s) in ACTIVE else "30s"
 
 
-def offline() -> dict:
-    # Answering with a state (not an error) keeps the widget readable; enabled: false dims it.
-    return {"label": "Offline", "icon": "warning", "color": "error", "enabled": False, "value": 0, "refreshIn": "30s"}
+def layer_text(s: dict) -> str | None:
+    info = s["print_stats"].get("info") or {}
+    total, cur = info.get("total_layer"), info.get("current_layer")
+    return f"{cur or 1} / {total}" if state(s) in ACTIVE and total else None
 
 
-# --- widgets ---------------------------------------------------------------------------------------
+# --- each widget's part of /state ------------------------------------------------------------------
 
-def w_progress() -> dict:
-    s = status()
+def p_progress(s: dict) -> dict:
     st = state(s)
-    p = progress_of(s)
-    v = {"value": round(p * 100), "min": 0, "max": 100, "unit": "%", "fill": "right", "color": COLORS.get(st, "primary"), "refreshIn": poll_for(s)}
-    if st == "printing":
-        until = until_ms(s)
-        if until:
-            v["until"] = until  # The label counts down to the end
-        else:
-            v["label"] = "Printing"
+    v = {"value": round(progress_of(s) * 100), "min": 0, "max": 100, "unit": "%", "fill": "right", "color": COLORS.get(st, "primary")}
+    until = until_ms(s) if st == "printing" else None
+    if until:
+        # The deck counts down by itself, and the layer goes on the second line.
+        v.update(until=until, label="{until} left")
     else:
         v["label"] = WORDS.get(st, st)
-        if st == "complete":
-            v["value"] = 100
-        if st not in ACTIVE + ("complete",):
-            v["value"] = 0
+    layer = layer_text(s)
+    if layer:
+        v.update(caption=f"Layer {layer}", captionIcon="layers")
+    if st == "complete":
+        v["value"] = 100
+    if st in ("standby", "offline"):  # Cancelled and failed prints keep where they stopped
+        v["value"] = 0
     return v
 
 
-def w_layer() -> dict:
-    s = status()
-    info = s["print_stats"].get("info") or {}
-    total, cur = info.get("total_layer"), info.get("current_layer")
-    if state(s) not in ACTIVE or not total:
-        return {"label": "No print", "icon": "layers", "style": "dim", "refreshIn": poll_for(s)}
-    return {"label": f"{cur or 1} / {total}", "icon": "layers", "refreshIn": poll_for(s)}
+def p_layer(s: dict) -> dict:
+    layer = layer_text(s)
+    return {"label": layer or "No print", "icon": "layers", "style": None if layer else "dim"}
 
 
-def heater(name: str, top: float, title: str) -> dict:
-    s = status()
+def history(temps: dict, name: str) -> list | None:
+    """The last 20 minutes (Moonraker keeps one reading a second), a reading every 15 s, as [seconds ago, °C]."""
+    t = (temps.get(name) or {}).get("temperatures") or []
+    if not t:
+        return None
+    step = 15
+    picked = t[-1::-step][::-1]
+    return [[f"{(len(picked) - 1 - i) * step}s", round(v, 1)] for i, v in enumerate(picked)]
+
+
+def heater(s: dict, temps: dict, name: str, top: float, title: str) -> dict:
     h = s[name]
     t, target = h["temperature"], h["target"]
-    v = {"value": round(t), "min": 0, "max": top, "unit": "°", "fill": "up", "refreshIn": "5s" if target or t > 40 else "30s"}
+    v = {"value": round(t), "min": 0, "max": top, "unit": "°", "fill": "up", "label": title, "span": "20min"}
+    graph = history(temps, name)
+    if graph:
+        v["history"] = graph
     if target > 0:
-        v["label"] = f"{title} → {round(target)}°"
-        # Close to the target: steady color. Still heating: orange.
-        v["color"] = "red" if abs(t - target) <= 3 else "orange"
+        # The target is a line on the bar; close to it, a steady color, else orange while heating.
+        v.update(marker=target, caption=f"→ {round(target)}°", color="red" if abs(t - target) <= 3 else "orange")
     else:
-        v["label"] = title
         v["color"] = "grey"
     return v
 
 
-def w_hotend() -> dict:
-    return heater("extruder", 300, "Hotend")
-
-
-def w_bed() -> dict:
-    return heater("heater_bed", 110, "Bed")
-
-
-def w_fan() -> dict:
-    s = status()
+def p_fan(s: dict) -> dict:
     speed = round(s["fan"]["speed"] * 100)
-    return {"value": speed, "unit": "%", "label": "Fan", "color": "cyan" if speed else "grey", "refreshIn": poll_for(s)}
+    return {"value": speed, "unit": "%", "label": "Fan", "icon": "mode_fan", "color": "cyan" if speed else "grey"}
 
 
-def w_status() -> dict:
-    s = status()
+def p_status(s: dict) -> dict:
     st = state(s)
     name = s["print_stats"]["filename"]
     shown = name.rsplit("/", 1)[-1].removesuffix(".gcode") if name and st != "standby" else WORDS[st]
-    return {"label": shown, "icon": {"paused": "pause", "complete": "check_circle", "error": "warning", "offline": "warning"}.get(st, "layers"),
-            "color": COLORS.get(st, "primary"), "style": "bright" if st == "printing" else "dim", "refreshIn": poll_for(s)}
+    return {"label": shown, "icon": {"paused": "pause", "complete": "check_circle", "error": "warning", "offline": "warning"}.get(st, "print"),
+            "color": COLORS.get(st, "primary"), "style": "bright" if st == "printing" else "dim"}
 
 
-def w_elapsed() -> dict:
-    s = status()
+def p_elapsed(s: dict) -> dict:
     ps = s["print_stats"]
-    if state(s) not in ACTIVE:
-        return {"label": "—", "icon": "schedule", "style": "dim", "refreshIn": poll_for(s)}
-    # A relative time, so the deck's clock and this server's don't have to agree.
-    v = {"since": f"{ps['total_duration']:.1f}s", "icon": "schedule", "refreshIn": "60s"}
     if state(s) == "paused":
-        # Paused: the count-up would keep going, so show a fixed time instead.
-        v = {"label": fmt_duration(ps["total_duration"]), "icon": "pause", "color": "yellow", "refreshIn": "5s"}
-    return v
+        # Paused: a count-up would keep going, so a fixed time instead.
+        return {"label": fmt_duration(ps["total_duration"]), "icon": "pause", "color": "yellow"}
+    if state(s) not in ACTIVE:
+        return {"label": "—", "icon": "schedule", "style": "dim"}
+    # A relative time, so the deck's clock and this server's don't have to agree.
+    return {"since": f"{ps['total_duration']:.1f}s", "icon": "schedule"}
 
 
-def w_finish() -> dict:
-    """The clock time the print should end, in this server's time zone (the deck can't format it)."""
-    s = status()
+def p_finish(s: dict) -> dict:
+    """When the print should end, written by the deck in its own clock format."""
     until = until_ms(s)
     if not until:
-        return {"label": "—", "icon": "flag", "style": "dim", "refreshIn": poll_for(s)}
-    at = datetime.fromtimestamp(until / 1000)
-    return {"label": at.strftime("%-I:%M %p"), "icon": "flag", "refreshIn": "60s"}
+        return {"label": "—", "icon": "flag", "style": "dim"}
+    return {"until": until, "label": "{until:time}", "icon": "flag"}
 
 
-def w_thumbnail() -> dict:
-    """The sliced model's preview, for the picture view (JSON with an image URL)."""
-    s = status()
+def p_thumbnail(s: dict) -> dict:
+    """The sliced model's preview, through this plugin (so the deck needn't reach the printer). No image: nothing to show."""
+    return {"image": "thumbnail.png"} if thumbnail_url(s) else {}
+
+
+def thumbnail_url(s: dict) -> str | None:
+    """Moonraker's URL for the current print's largest thumbnail, or None."""
     name = s["print_stats"]["filename"]
     m = metadata(name)
     thumbs = sorted((m or {}).get("thumbnails") or [], key=lambda t: t["width"])
     if not thumbs:
-        # Not an error: an error would make the deck back off for minutes, and miss the next print.
-        return {"image": "blank.png", "refreshIn": poll_for(s)}
+        return None
     folder = name.rsplit("/", 1)[0] + "/" if "/" in name else ""
-    path = quote(folder + thumbs[-1]["relative_path"])
-    return {"image": f"{args.moonraker.rstrip('/')}/server/files/gcodes/{path}", "refreshIn": "60s"}
+    return f"{args.moonraker.rstrip('/')}/server/files/gcodes/{quote(folder + thumbs[-1]['relative_path'])}"
 
 
 def fmt_duration(sec: float) -> str:
@@ -229,37 +224,44 @@ def fmt_duration(sec: float) -> str:
     return f"{sec // 3600}:{sec // 60 % 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60}:{sec % 60:02d}"
 
 
-def _png_1x1() -> bytes:
-    """A transparent 1x1 PNG: what the picture shows when there's no print."""
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\x00")) + chunk(b"IEND", b""))
+def whole_state() -> dict:
+    """Every widget's part, by key; refreshIn (for all of them) is quicker while printing."""
+    try:
+        s, temps = status()
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write(f"printer: {e}\n")
+        # Answering with a state (not an error) keeps the widgets readable; enabled: false dims them.
+        off = {"label": "Offline", "icon": "warning", "color": "error", "enabled": False}
+        return {k: off for k in KEYS} | {"thumbnail": {}, "refreshIn": "30s"}
+    parts = {
+        "progress": p_progress(s), "status": p_status(s), "layer": p_layer(s), "elapsed": p_elapsed(s), "finish": p_finish(s),
+        "hotend": heater(s, temps, "extruder", 300, "Hotend"), "bed": heater(s, temps, "heater_bed", 110, "Bed"),
+        "fan": p_fan(s), "thumbnail": p_thumbnail(s),
+    }
+    # Fields set to None are left out.
+    return {k: {f: x for f, x in v.items() if x is not None} for k, v in parts.items()} | {"refreshIn": poll_for(s)}
 
 
-BLANK_PNG = _png_1x1()
-
-ENDPOINTS = {
-    "/progress": w_progress, "/layer": w_layer, "/hotend": w_hotend, "/bed": w_bed, "/fan": w_fan,
-    "/status": w_status, "/elapsed": w_elapsed, "/finish": w_finish, "/thumbnail": w_thumbnail,
-}
+KEYS = ["progress", "status", "layer", "elapsed", "finish", "hotend", "bed", "fan"]
 
 
 def manifest() -> dict:
+    def w(key, title, view, wd, h, icon=None):
+        return {"id": key, "title": title, "view": view, "url": "state", "key": key, "w": wd, "h": h} | ({"icon": icon} if icon else {})
     widgets = [
-        {"id": "progress", "title": "Print progress", "view": "progress", "icon": "layers", "url": "progress", "w": 4, "h": 1},
-        {"id": "status", "title": "Print status", "view": "text", "url": "status", "w": 3, "h": 1},
-        {"id": "layer", "title": "Layer", "view": "text", "url": "layer", "w": 2, "h": 1},
-        {"id": "elapsed", "title": "Elapsed", "view": "text", "url": "elapsed", "w": 2, "h": 1},
-        {"id": "finish", "title": "Finishes at", "view": "text", "url": "finish", "w": 2, "h": 1},
-        {"id": "hotend", "title": "Hotend", "view": "progress", "icon": "local_fire_department", "url": "hotend", "w": 1, "h": 2},
-        {"id": "bed", "title": "Bed", "view": "progress", "icon": "thermostat", "url": "bed", "w": 1, "h": 2},
-        {"id": "fan", "title": "Part fan", "view": "progress", "icon": "sync", "url": "fan", "w": 2, "h": 1},
-        {"id": "thumbnail", "title": "Model preview", "view": "picture", "url": "thumbnail", "w": 2, "h": 2},
+        w("progress", "Print progress", "progress", 4, 1, "print"),
+        w("status", "Print status", "text", 3, 1),
+        w("layer", "Layer", "text", 2, 1),
+        w("elapsed", "Elapsed", "text", 2, 1),
+        w("finish", "Finishes at", "text", 2, 1),
+        w("hotend", "Hotend", "progress", 1, 2, "local_fire_department"),
+        w("bed", "Bed", "progress", 1, 2, "heat"),
+        w("fan", "Part fan", "progress", 2, 1, "mode_fan"),
+        w("thumbnail", "Model preview", "picture", 2, 2),
     ]
     if args.webcam:
-        widgets.append({"id": "webcam", "title": "Webcam", "view": "picture", "url": args.webcam, "poll": "10s", "w": 3, "h": 2})
-    return {"name": "Printer", "icon": "layers", "widgets": widgets}
+        widgets.append({"id": "webcam", "title": "Webcam", "view": "picture", "url": "webcam.jpg", "poll": "10s", "w": 3, "h": 2})
+    return {"name": "Printer", "icon": "print", "widgets": widgets}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -273,26 +275,39 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_bytes(self, body: bytes, kind: str):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def proxy(self, url: str | None):
+        """Passes an image from the printer through, so the deck needn't resolve the printer's name."""
+        try:
+            if not url:
+                raise LookupError("no image")
+            with urlopen(url, timeout=5) as r:
+                return self.send_bytes(r.read(8 * 1024 * 1024), r.headers.get_content_type())
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write(f"{url}: {e}\n")
+            return self.send_json({"error": "image unavailable"}, 502)
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/deck":
             return self.send_json(manifest())
-        if path == "/blank.png":
-            self.send_response(200)
-            self.send_header("Content-Type", "image/png")
-            self.send_header("Content-Length", str(len(BLANK_PNG)))
-            self.end_headers()
-            return self.wfile.write(BLANK_PNG)
-        fn = ENDPOINTS.get(path)
-        if fn is None:
-            return self.send_json({"error": "not found"}, 404)
-        try:
-            return self.send_json(fn())
-        except Exception as e:  # noqa: BLE001
-            sys.stderr.write(f"{path}: {e}\n")
-            if path == "/thumbnail":
+        if path == "/state":
+            return self.send_json(whole_state())
+        if path == "/thumbnail.png":
+            try:
+                return self.proxy(thumbnail_url(status()[0]))
+            except Exception:  # noqa: BLE001
                 return self.send_json({"error": "printer offline"}, 502)
-            return self.send_json(offline())
+        if path == "/webcam.jpg" and args.webcam:
+            return self.proxy(args.webcam)
+        return self.send_json({"error": "not found"}, 404)
 
     def log_message(self, fmt, *a):
         sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), fmt % a))

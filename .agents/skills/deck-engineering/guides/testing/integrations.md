@@ -9,6 +9,9 @@ Web widgets, plugins and Home Assistant run on the deck. They're set up from the
 3. Back up `deck.xml` ([deck-device](deck-device.md)). In a copy, add a temporary first page with test widgets pointing at `http://127.0.0.1:8787/...`, then restore that copy to the deck.
 4. Afterwards, restore the original backup. Delete `plugins.xml` and `secrets.xml` if you created them.
 
+- The deck keeps each plugin's last manifest in `plugins.xml` and builds plugin widgets from it, so a manifest change shows after Reload plugins (or when Deck mode next opens), not straight away.
+- Icons a source names that aren't bundled are downloaded to `files/icons/` on the deck (and `icons/` in the desktop's config folder). Delete that folder to download them again.
+
 ## Home Assistant
 
 - These are the user's real lights and switches. Keep tests short and put everything back.

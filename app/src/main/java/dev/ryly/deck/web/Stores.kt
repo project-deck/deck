@@ -32,7 +32,10 @@ class SecretStore(context: Context) {
     }
 }
 
-/** Plugin manifest URLs the user added (the manifests themselves are fetched, see PluginRegistry). */
+/**
+ * Plugin manifest URLs the user added, and each one's last manifest, so plugin widgets are built from
+ * it even before (or without) the plugin answering again.
+ */
 class PluginStore(context: Context) {
     private val prefs = context.getSharedPreferences("plugins", Context.MODE_PRIVATE)
 
@@ -41,7 +44,19 @@ class PluginStore(context: Context) {
         (0 until a.length()).map { a.getString(it) }
     }.getOrDefault(emptyList())
 
-    fun save(urls: List<String>) = prefs.edit { putString("urls", org.json.JSONArray(urls).toString()) }
+    fun save(urls: List<String>) = prefs.edit {
+        putString("urls", org.json.JSONArray(urls).toString())
+        // Manifests of plugins that were removed go too.
+        prefs.all.keys.filter { it.startsWith(MANIFEST) && it.removePrefix(MANIFEST) !in urls }.forEach { remove(it) }
+    }
+
+    fun manifest(url: String): String? = prefs.getString(MANIFEST + url, null)
+
+    fun saveManifest(url: String, json: String) = prefs.edit { putString(MANIFEST + url, json) }
+
+    private companion object {
+        const val MANIFEST = "manifest:"
+    }
 }
 
 /**

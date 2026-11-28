@@ -98,7 +98,12 @@ sealed interface DeckMsg {
 
     /** What every web widget shows now, by widget id (sent whole on change). */
     @Serializable @SerialName("web")
-    data class Web(val states: Map<Long, ViewState> = emptyMap(), val offline: Set<Long> = emptySet()) : DeckMsg
+    data class Web(
+        val states: Map<Long, ViewState> = emptyMap(),
+        val offline: Set<Long> = emptySet(),
+        /** What was wrong with each widget's last answer (fields left out, an error). */
+        val problems: Map<Long, List<String>> = emptyMap(),
+    ) : DeckMsg
 
     /** A picture widget's image as a small JPEG (base64) for the editor's preview; null = none. */
     @Serializable @SerialName("image")

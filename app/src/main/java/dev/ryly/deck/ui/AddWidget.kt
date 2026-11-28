@@ -111,6 +111,7 @@ private const val HA_SOURCE = "ha"
 private const val REMOVED = "\u0000removed"
 private const val BASICS = "\u0000basics"
 private const val WEB = "\u0000web"
+private const val PLUGINS = "\u0000plugins"
 
 /** Separates a source's key from a group's name in scroll anchors. */
 private const val SEP = '\n'
@@ -125,7 +126,15 @@ private class Source(
     val src: String = key,
     /** Home Assistant before it's connected: offers to connect instead. */
     val connect: Boolean = false,
+    /** Plugins: a card for each added plugin's widgets, and a button to add one. */
+    val plugins: Boolean = false,
 )
+
+/** One preview in a card, and the widget it adds. */
+private class Item(val key: String, val size: Pair<Int, Int>, val preview: Widget, val make: () -> Widget)
+
+/** A card of related widgets: a group of a source's types, or one plugin's widgets. */
+private class Card(val name: String, val description: String, val items: List<Item>)
 
 private fun span(cells: Int): Dp = CELL * cells + GAP * (cells - 1)
 private fun cardWidth(cols: Int): Dp = span(cols) + CARD_PAD * 2
@@ -145,21 +154,9 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         }
         vm.link.pcs.forEach { add(Source(it.pc.id, it.pc.name, Res.drawable.ic_g_computer, WidgetCatalog.desktop)) }
         add(Source(WEB, "Web", Res.drawable.ic_g_link, listOf(WidgetCatalog.web), src = ""))
+        add(Source(PLUGINS, "Plugins", Res.drawable.ic_g_extension, emptyList(), src = "", plugins = true))
     }
     fun matches(vararg names: String) = q.isEmpty() || names.any { it.contains(q, ignoreCase = true) }
-    // Each source with the groups (and widgets in them) that match the search.
-    val shown = sources.mapNotNull { s ->
-        val groups = s.groups.mapNotNull { g ->
-            g.types.filter { matches(it.pickerName, it.title, g.name, s.title) }.takeIf { it.isNotEmpty() }?.let { g.copy(types = it) }
-        }
-        when {
-            s.connect -> s.takeIf { matches(s.title) }?.let { it to emptyList<WidgetGroup>() }
-            groups.isEmpty() -> null
-            else -> s to groups
-        }
-    }
-    // Removed widgets keep their settings for a day, newest first.
-    val removed = vm.layout.pruned().parked.filter { matches(parkedName(vm, it), it.type.title) }
 
     fun haSourceId(key: String): String? = key.removePrefix("$HA_SOURCE:").takeIf { key.startsWith("$HA_SOURCE:") }
     fun make(t: WidgetType, src: String) = vm.newWidget(t).let {
@@ -174,6 +171,47 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         val first = a?.windows?.firstOrNull()
         if (a == null || first == null) w else w.withOpt("ai", a.provider).withOpt("win", first.id).withOpt("title", first.title)
     }
+
+    // Each source with the cards (and widgets in them) that match the search.
+    val shown = sources.mapNotNull { s ->
+        val cards = if (s.plugins) {
+            vm.plugins.plugins.mapNotNull { p ->
+                val m = p.manifest ?: return@mapNotNull null
+                val items = m.widgets.mapIndexedNotNull { i, pw ->
+                    val t = dev.ryly.deck.web.viewType(pw.view) ?: return@mapIndexedNotNull null
+                    if (!matches(pw.title, pluginName(p), s.title)) return@mapIndexedNotNull null
+                    val opts = dev.ryly.deck.web.pluginOpts(p.url, pw)
+                    val (w, h) = t.previewSize
+                    Item(
+                        "${p.url}\n${pw.id}", t.previewSize,
+                        newWidget(t, -1000L - i, 0).copy(w = w, h = h, opts = opts).asPreview().copy(label = pw.title),
+                    ) {
+                        vm.newWidget(t).let { n -> n.copy(w = (pw.w ?: t.defW).coerceAtLeast(t.minW), h = (pw.h ?: t.defH).coerceAtLeast(t.minH), opts = n.opts + opts) }
+                    }
+                }
+                items.takeIf { it.isNotEmpty() }?.let { Card(pluginName(p), pluginHost(p), it) }
+            }
+        } else {
+            s.groups.mapNotNull { g ->
+                g.types.filter { matches(it.pickerName, it.title, g.name, s.title) }.takeIf { it.isNotEmpty() }?.let { types ->
+                    Card(g.name, g.description, types.map { t ->
+                        val (w, h) = t.previewSize
+                        Item(t.name, t.previewSize, newWidget(t, -1L - t.ordinal, 0).copy(w = w, h = h).asPreview()) { make(t, s.src) }
+                    })
+                }
+            }
+        }
+        when {
+            s.connect -> s.takeIf { matches(s.title) }?.let { it to emptyList<Card>() }
+            // Plugins always offer to add one, unless the search is for something else.
+            s.plugins -> s.takeIf { cards.isNotEmpty() || matches(s.title, "plugin") }?.let { it to cards }
+            cards.isEmpty() -> null
+            else -> s to cards
+        }
+    }
+    // Removed widgets keep their settings for a day, newest first.
+    val removed = vm.layout.pruned().parked.filter { matches(parkedName(vm, it), it.type.title) }
+
     /** Close the panel; if the page was full, overflow mode has taken over. An HA widget asks for its entity next. */
     fun added(w: Widget?) {
         vm.panel = if (w != null && w.type.ha) Panel.PickEntity(w.id) else null
@@ -303,8 +341,8 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                                     Modifier.padding(start = CARD_PAD), size = CELL,
                                 ) { vm.panel = Panel.HaSetup(returnToAddWidget = true) }
                             } else {
-                                val rows = remember(groups, cols) {
-                                    Packing.rows(groups.map { g -> g.types.map { it.previewSize } }, cols, MIN_CARD_COLS, HEADER_CELLS)
+                                val rows = remember(groups.map { g -> g.items.map { it.key } }, cols) {
+                                    Packing.rows(groups.map { g -> g.items.map { it.size } }, cols, MIN_CARD_COLS, HEADER_CELLS)
                                 }
                                 rows.forEach { row ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
@@ -319,10 +357,17 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                                                     anchors[anchor] = it
                                                     if (single) anchors[s.key] = it
                                                 },
-                                                carry = { t -> carryOut(vm) { make(t, s.src) } },
-                                            ) { t -> added(vm.addWidget(make(t, s.src), p.cell)) }
+                                                carry = { item -> carryOut(vm) { item.make() } },
+                                            ) { item -> added(vm.addWidget(item.make(), p.cell)) }
                                         }
                                     }
+                                }
+                                if (s.plugins) {
+                                    ShapeAction(
+                                        Res.drawable.ic_add, "Add plugin", RoundedCornerShape(20.dp),
+                                        MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer,
+                                        Modifier.padding(start = CARD_PAD).then(if (groups.isEmpty()) Modifier.onPlaced { anchors[s.key] = it } else Modifier), size = CELL,
+                                    ) { vm.panel = Panel.AddPlugin(returnToAddWidget = true) }
                                 }
                             }
                         }
@@ -358,29 +403,28 @@ private fun CardHeader(title: String, description: String) {
 @Composable
 private fun cardModifier() = Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.background).padding(CARD_PAD)
 
-/** One group's widgets, packed into [rows] rows of cells as [card] places them. */
+/** One card's widgets, packed into [rows] rows of cells as [card] places them. */
 @Composable
 private fun GroupCard(
-    g: WidgetGroup,
+    g: Card,
     card: PackedCard,
     rows: Int,
     env: WidgetEnv,
     modifier: Modifier,
-    carry: @Composable (WidgetType) -> Modifier,
-    onAdd: (WidgetType) -> Unit,
+    carry: @Composable (Item) -> Modifier,
+    onAdd: (Item) -> Unit,
 ) {
     Column(modifier.then(cardModifier())) {
         CardHeader(g.name, g.description)
         Box(Modifier.size(span(card.block.cols), span(rows))) {
-            g.types.forEachIndexed { i, t ->
-                key(t) {
-                    val (w, h) = t.previewSize
-                    val preview = remember(t) { newWidget(t, -1L - t.ordinal, 0).copy(w = w, h = h).asPreview() }
+            g.items.forEachIndexed { i, item ->
+                key(item.key) {
+                    val (w, h) = item.size
                     PreviewTile(
-                        env, preview, PREVIEW_SCALE,
+                        env, item.preview, PREVIEW_SCALE,
                         Modifier.offset((CELL + GAP) * card.block.x[i], (CELL + GAP) * card.block.y[i]).size(span(w), span(h)),
-                        carry(t),
-                    ) { onAdd(t) }
+                        carry(item),
+                    ) { onAdd(item) }
                 }
             }
         }
