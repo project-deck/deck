@@ -40,6 +40,7 @@ enum class Saver(val label: String) {
     LAVA_LAMP("Lava lamp"),
     DRIFT("Drift"),
     FIREFLIES("Fireflies"),
+    SNOWFALL("Snowfall"),
     SYSTEM("Google TV"),
 }
 
@@ -295,6 +296,35 @@ data class FireflyOptions(
     val brightness: Float = 0.85f,
 )
 
+/** What sits behind the snow in the Snowfall screen saver. */
+enum class SnowfallScene(val label: String) {
+    TREELINE("Treeline"),
+    NIGHT_SKY("Night sky"),
+    PURE_BLACK("Pure black"),
+}
+
+/** How much snow falls at once in the Snowfall screen saver. */
+enum class SnowfallAmount(val label: String) {
+    LIGHT("Light"),
+    MEDIUM("Medium"),
+    HEAVY("Heavy"),
+}
+
+/** How strongly the wind pushes snow across the screen in the Snowfall screen saver. */
+enum class SnowfallWind(val label: String) {
+    CALM("Calm"),
+    BREEZE("Breeze"),
+    BLUSTERY("Blustery"),
+}
+
+/** The Snowfall screen saver's options: backdrop scene, snow amount, wind, and overall brightness. */
+data class SnowfallOptions(
+    val scene: SnowfallScene = SnowfallScene.TREELINE,
+    val amount: SnowfallAmount = SnowfallAmount.MEDIUM,
+    val wind: SnowfallWind = SnowfallWind.BREEZE,
+    val brightness: Float = 0.8f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -416,6 +446,16 @@ class TvSettings(context: Context) {
             density = prefs.getString(FIREFLIES_DENSITY, null)?.let { n -> FireflyDensity.entries.firstOrNull { it.name == n } } ?: FireflyDensity.MEDIUM,
             meadow = prefs.getString(FIREFLIES_MEADOW, null)?.let { n -> FireflyMeadow.entries.firstOrNull { it.name == n } } ?: FireflyMeadow.GRASS,
             brightness = prefs.getFloat(FIREFLIES_BRIGHTNESS, FireflyOptions().brightness),
+        ),
+    )
+        private set
+
+    var snowfall by mutableStateOf(
+        SnowfallOptions(
+            scene = prefs.getString(SNOWFALL_SCENE, null)?.let { n -> SnowfallScene.entries.firstOrNull { it.name == n } } ?: SnowfallScene.TREELINE,
+            amount = prefs.getString(SNOWFALL_AMOUNT, null)?.let { n -> SnowfallAmount.entries.firstOrNull { it.name == n } } ?: SnowfallAmount.MEDIUM,
+            wind = prefs.getString(SNOWFALL_WIND, null)?.let { n -> SnowfallWind.entries.firstOrNull { it.name == n } } ?: SnowfallWind.BREEZE,
+            brightness = prefs.getFloat(SNOWFALL_BRIGHTNESS, SnowfallOptions().brightness),
         ),
     )
         private set
@@ -543,6 +583,14 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateSnowfall(o: SnowfallOptions) {
+        snowfall = o
+        prefs.edit()
+            .putString(SNOWFALL_SCENE, o.scene.name).putString(SNOWFALL_AMOUNT, o.amount.name)
+            .putString(SNOWFALL_WIND, o.wind.name).putFloat(SNOWFALL_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -614,6 +662,10 @@ class TvSettings(context: Context) {
         private const val FIREFLIES_DENSITY = "fireflies_density"
         private const val FIREFLIES_MEADOW = "fireflies_meadow"
         private const val FIREFLIES_BRIGHTNESS = "fireflies_brightness"
+        private const val SNOWFALL_SCENE = "snowfall_scene"
+        private const val SNOWFALL_AMOUNT = "snowfall_amount"
+        private const val SNOWFALL_WIND = "snowfall_wind"
+        private const val SNOWFALL_BRIGHTNESS = "snowfall_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"

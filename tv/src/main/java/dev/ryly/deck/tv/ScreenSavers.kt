@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
 import dev.ryly.deck.res.Res
+import dev.ryly.deck.res.ic_g_ac_unit
 import dev.ryly.deck.res.ic_g_auto_awesome
 import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
@@ -113,6 +114,7 @@ private val Saver.icon: DrawableResource
         Saver.LAVA_LAMP -> Res.drawable.ic_g_water_drop
         Saver.DRIFT -> Res.drawable.ic_g_stream
         Saver.FIREFLIES -> Res.drawable.ic_g_nightlight
+        Saver.SNOWFALL -> Res.drawable.ic_g_ac_unit
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -173,6 +175,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
             Saver.DRIFT -> Drift(s.drift)
             Saver.FIREFLIES -> Fireflies(s.fireflies)
+            Saver.SNOWFALL -> Snowfall(s.snowfall)
             else -> ClockSaver(s.clock)
         }
     }
@@ -338,6 +341,14 @@ private fun FireflyOptionsList(o: FireflyOptions, change: (FireflyOptions) -> Un
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun SnowfallOptionsList(o: SnowfallOptions, change: (SnowfallOptions) -> Unit) {
+    Translucent { ChoiceRow("Scene", SnowfallScene.entries.map { it to it.label }, o.scene) { change(o.copy(scene = it)) } }
+    Translucent { ChoiceRow("Snow", SnowfallAmount.entries.map { it to it.label }, o.amount) { change(o.copy(amount = it)) } }
+    Translucent { ChoiceRow("Wind", SnowfallWind.entries.map { it to it.label }, o.wind) { change(o.copy(wind = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -381,6 +392,7 @@ fun SaversScreen(state: TvState) {
                 Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
                 Saver.DRIFT -> Drift(s.drift)
                 Saver.FIREFLIES -> Fireflies(s.fireflies)
+                Saver.SNOWFALL -> Snowfall(s.snowfall)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -452,6 +464,7 @@ fun SaversScreen(state: TvState) {
                     Saver.LAVA_LAMP -> LavaLampOptionsList(s.lavaLamp, s::updateLavaLamp)
                     Saver.DRIFT -> DriftOptionsList(s.drift, s::updateDrift)
                     Saver.FIREFLIES -> FireflyOptionsList(s.fireflies, s::updateFireflies)
+                    Saver.SNOWFALL -> SnowfallOptionsList(s.snowfall, s::updateSnowfall)
                     Saver.SYSTEM -> {}
                 }
             }
