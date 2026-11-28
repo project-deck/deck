@@ -77,6 +77,7 @@ import dev.ryly.deck.res.ic_g_brush
 import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_gesture
+import dev.ryly.deck.res.ic_g_graphic_eq
 import dev.ryly.deck.res.ic_g_local_fire_department
 import dev.ryly.deck.res.ic_g_nightlight
 import dev.ryly.deck.res.ic_g_stream
@@ -119,6 +120,7 @@ private val Saver.icon: DrawableResource
         Saver.SNOWFALL -> Res.drawable.ic_g_ac_unit
         Saver.MESH_GRADIENT -> Res.drawable.ic_palette
         Saver.HARMONOGRAPH -> Res.drawable.ic_g_brush
+        Saver.PENDULUM_WAVE -> Res.drawable.ic_g_graphic_eq
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -182,6 +184,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.SNOWFALL -> Snowfall(s.snowfall)
             Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
             Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
+            Saver.PENDULUM_WAVE -> PendulumWave(s.pendulum)
             else -> ClockSaver(s.clock)
         }
     }
@@ -371,6 +374,15 @@ private fun HarmonographOptionsList(o: HarmonographOptions, change: (Harmonograp
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun PendulumOptionsList(o: PendulumOptions, change: (PendulumOptions) -> Unit) {
+    Translucent { ChoiceRow("Style", PendulumStyle.entries.map { it to it.label }, o.style) { change(o.copy(style = it)) } }
+    Translucent { ChoiceRow("Color", PendulumColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
+    Translucent { ChoiceRow("Pendulums", PendulumOptions.COUNTS.map { it to "$it" }, o.count) { change(o.copy(count = it)) } }
+    Translucent { ChoiceRow("Speed", PendulumSpeed.entries.map { it to it.label }, o.speed) { change(o.copy(speed = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -417,6 +429,7 @@ fun SaversScreen(state: TvState) {
                 Saver.SNOWFALL -> Snowfall(s.snowfall)
                 Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient)
                 Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph)
+                Saver.PENDULUM_WAVE -> PendulumWave(s.pendulum)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -491,6 +504,7 @@ fun SaversScreen(state: TvState) {
                     Saver.SNOWFALL -> SnowfallOptionsList(s.snowfall, s::updateSnowfall)
                     Saver.MESH_GRADIENT -> MeshGradientOptionsList(s.meshGradient, s::updateMeshGradient)
                     Saver.HARMONOGRAPH -> HarmonographOptionsList(s.harmonograph, s::updateHarmonograph)
+                    Saver.PENDULUM_WAVE -> PendulumOptionsList(s.pendulum, s::updatePendulum)
                     Saver.SYSTEM -> {}
                 }
             }
