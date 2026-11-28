@@ -76,6 +76,7 @@ import dev.ryly.deck.res.ic_g_bubble_chart
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
+import dev.ryly.deck.res.ic_g_nightlight
 import dev.ryly.deck.res.ic_g_stream
 import dev.ryly.deck.res.ic_g_text_fields
 import dev.ryly.deck.res.ic_g_tv
@@ -111,6 +112,7 @@ private val Saver.icon: DrawableResource
         Saver.SPLIT_FLAP -> Res.drawable.ic_grid_view
         Saver.LAVA_LAMP -> Res.drawable.ic_g_water_drop
         Saver.DRIFT -> Res.drawable.ic_g_stream
+        Saver.FIREFLIES -> Res.drawable.ic_g_nightlight
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -170,6 +172,7 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
             Saver.SPLIT_FLAP -> SplitFlap(s.splitFlap)
             Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
             Saver.DRIFT -> Drift(s.drift)
+            Saver.FIREFLIES -> Fireflies(s.fireflies)
             else -> ClockSaver(s.clock)
         }
     }
@@ -327,6 +330,14 @@ private fun DriftOptionsList(o: DriftOptions, change: (DriftOptions) -> Unit) {
     Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
 }
 
+@Composable
+private fun FireflyOptionsList(o: FireflyOptions, change: (FireflyOptions) -> Unit) {
+    Translucent { ChoiceRow("Color", FireflyColor.entries.map { it to it.label }, o.color) { change(o.copy(color = it)) } }
+    Translucent { ChoiceRow("Fireflies", FireflyDensity.entries.map { it to it.label }, o.density) { change(o.copy(density = it)) } }
+    Translucent { ChoiceRow("Meadow", FireflyMeadow.entries.map { it to it.label }, o.meadow) { change(o.copy(meadow = it)) } }
+    Translucent { SliderRow("Brightness", o.brightness, 0.2f..1f) { change(o.copy(brightness = it)) } }
+}
+
 /** The Bubbles preview fills up in a few seconds, not the screen saver's minute. */
 private const val PREVIEW_FILL = 6f
 
@@ -369,6 +380,7 @@ fun SaversScreen(state: TvState) {
                 Saver.SPLIT_FLAP -> SplitFlapPreview(s.splitFlap, top = showOptions)
                 Saver.LAVA_LAMP -> LavaLamp(s.lavaLamp)
                 Saver.DRIFT -> Drift(s.drift)
+                Saver.FIREFLIES -> Fireflies(s.fireflies)
                 Saver.SYSTEM -> SystemPreview()
             }
         }
@@ -439,6 +451,7 @@ fun SaversScreen(state: TvState) {
                     Saver.SPLIT_FLAP -> SplitFlapOptionsList(s.splitFlap, s::updateSplitFlap)
                     Saver.LAVA_LAMP -> LavaLampOptionsList(s.lavaLamp, s::updateLavaLamp)
                     Saver.DRIFT -> DriftOptionsList(s.drift, s::updateDrift)
+                    Saver.FIREFLIES -> FireflyOptionsList(s.fireflies, s::updateFireflies)
                     Saver.SYSTEM -> {}
                 }
             }
