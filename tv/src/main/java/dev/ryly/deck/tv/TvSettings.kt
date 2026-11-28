@@ -38,6 +38,7 @@ enum class Saver(val label: String) {
     BUBBLES("Bubbles"),
     SPLIT_FLAP("Split-flap board"),
     LAVA_LAMP("Lava lamp"),
+    DRIFT("Drift"),
     SYSTEM("Google TV"),
 }
 
@@ -223,6 +224,46 @@ data class LavaLampOptions(
     val brightness: Float = 0.85f,
 )
 
+/** How the Drift screen saver arranges its flow: folded silk waves, swirling fluid currents, or magnetic filings. */
+enum class DriftStyle(val label: String) {
+    SILK("Silk"),
+    CURRENTS("Currents"),
+    FILINGS("Filings"),
+}
+
+/** Color palette for the Drift screen saver. */
+enum class DriftColor(val label: String) {
+    SHIFTING("Shifting"),
+    OCEAN("Ocean"),
+    AURORA("Aurora"),
+    EMBER("Ember"),
+    DUSK("Dusk"),
+    SILVER("Silver"),
+}
+
+/** How many fine particles flow at once in the Drift screen saver. */
+enum class DriftDensity(val label: String, val count: Int) {
+    LOW("Low", 2600),
+    MEDIUM("Medium", 4400),
+    HIGH("High", 6400),
+}
+
+/** How fast the currents and particles move in the Drift screen saver. */
+enum class DriftSpeed(val label: String) {
+    SLOW("Slow"),
+    MEDIUM("Medium"),
+    FAST("Fast"),
+}
+
+/** The Drift screen saver's options: style, color palette, density, speed, and overall brightness over pure black. */
+data class DriftOptions(
+    val style: DriftStyle = DriftStyle.SILK,
+    val color: DriftColor = DriftColor.SHIFTING,
+    val density: DriftDensity = DriftDensity.MEDIUM,
+    val speed: DriftSpeed = DriftSpeed.MEDIUM,
+    val brightness: Float = 0.85f,
+)
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -323,6 +364,17 @@ class TvSettings(context: Context) {
             blobs = prefs.getString(LAVA_BLOBS, null)?.let { n -> LavaBlobs.entries.firstOrNull { it.name == n } } ?: LavaBlobs.MEDIUM,
             speed = prefs.getString(LAVA_SPEED, null)?.let { n -> LavaSpeed.entries.firstOrNull { it.name == n } } ?: LavaSpeed.MEDIUM,
             brightness = prefs.getFloat(LAVA_BRIGHTNESS, LavaLampOptions().brightness),
+        ),
+    )
+        private set
+
+    var drift by mutableStateOf(
+        DriftOptions(
+            style = prefs.getString(DRIFT_STYLE, null)?.let { n -> DriftStyle.entries.firstOrNull { it.name == n } } ?: DriftStyle.SILK,
+            color = prefs.getString(DRIFT_COLOR, null)?.let { n -> DriftColor.entries.firstOrNull { it.name == n } } ?: DriftColor.SHIFTING,
+            density = prefs.getString(DRIFT_DENSITY, null)?.let { n -> DriftDensity.entries.firstOrNull { it.name == n } } ?: DriftDensity.MEDIUM,
+            speed = prefs.getString(DRIFT_SPEED, null)?.let { n -> DriftSpeed.entries.firstOrNull { it.name == n } } ?: DriftSpeed.MEDIUM,
+            brightness = prefs.getFloat(DRIFT_BRIGHTNESS, DriftOptions().brightness),
         ),
     )
         private set
@@ -433,6 +485,15 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateDrift(o: DriftOptions) {
+        drift = o
+        prefs.edit()
+            .putString(DRIFT_STYLE, o.style.name).putString(DRIFT_COLOR, o.color.name)
+            .putString(DRIFT_DENSITY, o.density.name).putString(DRIFT_SPEED, o.speed.name)
+            .putFloat(DRIFT_BRIGHTNESS, o.brightness)
+            .apply()
+    }
+
     fun updateSaverAfter(minutes: Int) {
         saverAfter = minutes
         prefs.edit().putInt(SAVER_AFTER, minutes).apply()
@@ -495,6 +556,11 @@ class TvSettings(context: Context) {
         private const val LAVA_BLOBS = "lava_blobs"
         private const val LAVA_SPEED = "lava_speed"
         private const val LAVA_BRIGHTNESS = "lava_brightness"
+        private const val DRIFT_STYLE = "drift_style"
+        private const val DRIFT_COLOR = "drift_color"
+        private const val DRIFT_DENSITY = "drift_density"
+        private const val DRIFT_SPEED = "drift_speed"
+        private const val DRIFT_BRIGHTNESS = "drift_brightness"
         private const val SAVER_AFTER = "saver_after"
         private const val SEED = "look_seed"
         private const val STYLE = "look_style"
