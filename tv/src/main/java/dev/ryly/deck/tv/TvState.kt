@@ -22,7 +22,14 @@ data class FocusTarget(val key: String, val n: Int)
 const val MORE_KEY = "more"
 
 /** What's on screen, and Home's order. Lives as long as the activity. */
-class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, val device: TvDevice, val usage: TvUsage) {
+class TvState(
+    val apps: TvApps,
+    val home: HomeOrder,
+    val settings: TvSettings,
+    val buttons: ButtonStore,
+    val device: TvDevice,
+    val usage: TvUsage,
+) {
     var layer by mutableStateOf(Layer.HOME)
     var options by mutableStateOf<Options?>(null)
     var saverPicker by mutableStateOf<SaverPicker?>(null)
@@ -40,6 +47,18 @@ class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, v
 
     /** The popup that says where the Home button service is in Accessibility, before opening it. */
     var homeButtonHelp by mutableStateOf(false)
+
+    /** Settings' "Press a button" capture popup for adding a remapped remote button. */
+    var capturingButton by mutableStateOf(false)
+
+    /** The remapped button currently open in Settings' button editor popup. */
+    var editingButton by mutableStateOf<ButtonKey?>(null)
+
+    /** Which gesture of [editingButton] is currently open in the action picker popup. */
+    var pickingAction by mutableStateOf<PressKind?>(null)
+
+    /** Which gesture of [editingButton] is currently open in the app picker popup. */
+    var pickingApp by mutableStateOf<PressKind?>(null)
 
     /** The Screen savers screen, over Settings, which stays under it so Back returns to the same row. */
     var saversOpen by mutableStateOf(false)
@@ -224,12 +243,37 @@ class TvState(val apps: TvApps, val home: HomeOrder, val settings: TvSettings, v
         startScreenSaver(saver)
     }
 
+    /** Display name for a remapped button action, resolving installed app names. */
+    fun actionLabel(action: ButtonAction?): String = when (action) {
+        null -> "Off"
+        ButtonAction.Normal -> "Normal"
+        ButtonAction.DoNothing -> "Do nothing"
+        is ButtonAction.OpenApp -> byPkg[action.pkg]?.label ?: action.pkg
+        ButtonAction.Home -> "Home"
+        ButtonAction.LastApp -> "Last app"
+        ButtonAction.Dashboard -> "Dashboard"
+        ButtonAction.ScreenSaver -> "Screen saver"
+        ButtonAction.ScreenSaverPicker -> "Pick screen saver"
+        ButtonAction.GoogleHome -> "Google Home"
+        ButtonAction.Sound -> "Sound"
+        ButtonAction.Bluetooth -> "Bluetooth"
+        ButtonAction.Wifi -> "Wi-Fi"
+        ButtonAction.DeckSettings -> "DeckTV settings"
+        ButtonAction.TvSettings -> "TV settings"
+        ButtonAction.PlayPause -> "Play / Pause"
+        ButtonAction.Mute -> "Mute"
+    }
+
     /** The Home button: closes everything back to Home's first tile. */
     fun goHome() {
         options = null
         saverPicker = null
         openChoice = null
         homeButtonHelp = false
+        capturingButton = false
+        editingButton = null
+        pickingAction = null
+        pickingApp = null
         saversOpen = false
         dimPreview = null
         if (lifted != null) cancelLift()

@@ -32,8 +32,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val home = HomeOrder(this)
         val apps = TvApps(this, lifecycleScope, onChange = home::sync)
-        state = TvState(apps, home, TvSettings(this), TvDevice(this), TvUsage(this, lifecycleScope))
+        state = TvState(apps, home, TvSettings(this), ButtonStore(this), TvDevice(this), TvUsage(this, lifecycleScope))
         apps.start()
+        handleIntent(intent, coldStart = true)
 
         // In-app motion runs at normal speed, whatever the system's animation scale.
         val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(FixedMotionDurationScale, lifecycle)
@@ -123,12 +124,37 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The Home button. On DeckTV it goes back to Home's first tile; from another app it just comes
-     * back. DeckTV may be paused by then: Google's home screen can open for a moment first.
+     * The Home button, or a remapped remote button targeting DeckTV. On DeckTV, Home goes back to
+     * Home's first tile; from another app it just comes back. DeckTV may be paused by then:
+     * Google's home screen can open for a moment first.
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleIntent(intent, coldStart = false)
+    }
+
+    private fun handleIntent(intent: Intent, coldStart: Boolean) {
         lastInput = SystemClock.uptimeMillis()
+        when (intent.getStringExtra(HomeService.EXTRA_ACTION)) {
+            HomeService.ACTION_SCREEN_SAVER -> {
+                state.goHome()
+                state.startScreenSaver()
+                return
+            }
+            HomeService.ACTION_SAVER_PICKER -> {
+                state.goHome()
+                state.saverPicker = SaverPicker.ALL
+                return
+            }
+            HomeService.ACTION_SETTINGS -> {
+                state.blank = false
+                state.options = null
+                state.saverPicker = null
+                state.openSettings()
+                return
+            }
+        }
+        if (coldStart) return
         val onDeckTv = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
             intent.getBooleanExtra(HomeService.EXTRA_FROM_DECKTV, false)
         when {

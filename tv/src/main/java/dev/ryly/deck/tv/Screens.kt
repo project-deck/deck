@@ -125,7 +125,8 @@ fun TvRoot(state: TvState) {
         AppTheme(dark = true, look = state.settings.look, roundedText = true) {
             val motion = MaterialTheme.motionScheme
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                val popup = state.options != null || state.saverPicker != null || openChoice != null || state.homeButtonHelp
+                val popup = state.options != null || state.saverPicker != null || openChoice != null ||
+                    state.homeButtonHelp || state.capturingButton || state.editingButton != null
                 FocusLayer(blocked = state.layer != Layer.HOME || popup, Modifier.fillMaxSize()) {
                     Home(state)
                 }
@@ -172,6 +173,43 @@ fun TvRoot(state: TvState) {
                 }
 
                 Overlay(state.homeButtonHelp, onDismiss = { state.homeButtonHelp = false }) { HomeButtonHelp(state) }
+
+                Overlay(state.capturingButton, onDismiss = { state.capturingButton = false }) { CaptureButtonPanel(state) }
+
+                val lastEditButton = remember { Last<ButtonKey>() }
+                state.editingButton?.let { lastEditButton.value = it }
+                Overlay(
+                    state.editingButton != null,
+                    blocked = state.pickingAction != null || state.pickingApp != null,
+                    onDismiss = {
+                        state.pickingApp = null
+                        state.pickingAction = null
+                        state.editingButton = null
+                    },
+                ) {
+                    lastEditButton.value?.let { ButtonEditorPanel(state, it) }
+                }
+
+                val lastActionPick = remember { Last<Pair<ButtonKey, PressKind>>() }
+                val activeActionPick = state.editingButton?.let { k -> state.pickingAction?.let { k to it } }
+                activeActionPick?.let { lastActionPick.value = it }
+                Overlay(
+                    activeActionPick != null,
+                    blocked = state.pickingApp != null,
+                    onDismiss = { state.pickingAction = null },
+                ) {
+                    lastActionPick.value?.let { (k, kind) -> ButtonActionPicker(state, k, kind) }
+                }
+
+                val lastAppPick = remember { Last<Pair<ButtonKey, PressKind>>() }
+                val activeAppPick = state.editingButton?.let { k -> state.pickingApp?.let { k to it } }
+                activeAppPick?.let { lastAppPick.value = it }
+                Overlay(
+                    activeAppPick != null,
+                    onDismiss = { state.pickingApp = null },
+                ) {
+                    lastAppPick.value?.let { (k, kind) -> ButtonAppPicker(state, k, kind) }
+                }
 
                 ChoicePopupHost()
 

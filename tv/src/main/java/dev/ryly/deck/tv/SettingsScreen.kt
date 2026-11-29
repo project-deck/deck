@@ -26,6 +26,7 @@ import dev.ryly.deck.res.ic_info
 import dev.ryly.deck.res.ic_palette
 import dev.ryly.deck.res.ic_settings
 import dev.ryly.deck.res.ic_sort
+import dev.ryly.deck.res.ic_touch_app
 import dev.ryly.deck.ui.common.ChoiceRow
 import dev.ryly.deck.ui.common.Edge
 import dev.ryly.deck.ui.common.Group
@@ -45,12 +46,13 @@ import dev.ryly.deck.ui.common.autoFocus
 import dev.ryly.deck.ui.common.openChoice
 
 /** DeckTV's settings tabs. */
-enum class Tab { APPEARANCE, HOME, SCREEN_SAVER, SETUP, ABOUT }
+enum class Tab { APPEARANCE, HOME, SCREEN_SAVER, BUTTONS, SETUP, ABOUT }
 
 private val TABS = listOf(
     SettingsTab(Tab.APPEARANCE, Res.drawable.ic_palette, "Appearance"),
     SettingsTab(Tab.HOME, Res.drawable.ic_home, "Home"),
     SettingsTab(Tab.SCREEN_SAVER, Res.drawable.ic_g_landscape, "Screen saver"),
+    SettingsTab(Tab.BUTTONS, Res.drawable.ic_touch_app, "Buttons"),
     SettingsTab(Tab.SETUP, Res.drawable.ic_g_check_circle, "Setup"),
     SettingsTab(Tab.ABOUT, Res.drawable.ic_info, "About"),
 )
@@ -68,12 +70,13 @@ fun SettingsScreen(state: TvState) {
             onClose = { state.layer = Layer.HOME },
             links = listOf(SettingsLink(Res.drawable.ic_settings, "TV settings") { state.apps.open(Intent(Settings.ACTION_SETTINGS)) }),
             blocked = state.saversOpen,
-            covered = openChoice != null || state.homeButtonHelp || state.saversOpen,
+            covered = openChoice != null || state.homeButtonHelp || state.saversOpen || state.capturingButton || state.editingButton != null,
         ) { t ->
             when (t) {
                 Tab.APPEARANCE -> AppearancePage(state.settings)
                 Tab.HOME -> HomePage(state)
                 Tab.SCREEN_SAVER -> ScreenSaverPage(state)
+                Tab.BUTTONS -> ButtonsPage(state)
                 Tab.SETUP -> SetupPage(state)
                 Tab.ABOUT -> AboutPage()
             }
@@ -152,7 +155,7 @@ private fun SetupPage(state: TvState) {
     Group("Access") {
         SetupRow(
             Res.drawable.ic_home_app_logo, "Home button", state.device.homeButtonOn,
-            "The Home button opens DeckTV.",
+            "Opens DeckTV on Home, and remaps remote buttons.",
         ) { state.homeButtonHelp = true }
         SetupRow(
             Res.drawable.ic_sort, "Usage access", state.usage.hasAccess,

@@ -103,23 +103,18 @@ class TvDevice(private val context: Context) {
     // --- System panels ----------------------------------------------------------------------
 
     /** Google TV's Connected Devices panel: pairing and connecting earbuds, gamepads and remotes. */
-    fun openBluetooth() { firstOf(CONNECTED_DEVICES, Intent(Settings.ACTION_BLUETOOTH_SETTINGS), Intent(Settings.ACTION_SETTINGS))?.let(::open) }
+    fun openBluetooth() { openBluetooth(context) }
 
     /** Google TV's Audio output panel: the TV, or Bluetooth earbuds or speakers. */
-    fun openSoundOutput() { firstOf(AUDIO_OUTPUT, Intent(Settings.ACTION_SOUND_SETTINGS))?.let(::open) }
+    fun openSoundOutput() { openSoundOutput(context) }
 
     /** Google TV's Google Home panel (smart home controls), when this TV has it. */
-    val googleHome: Intent? by lazy { firstOf(GOOGLE_HOME) }
+    val googleHome: Intent? by lazy { firstOf(context, GOOGLE_HOME) }
 
-    fun openGoogleHome() { googleHome?.let(::open) }
+    fun openGoogleHome() { openGoogleHome(context) }
 
     /** Starts Google TV's own screen saver. False if this TV can't start it from an app. */
-    fun startSystemSaver(): Boolean = firstOf(SYSTEM_SAVER)?.let(::open) ?: false
-
-    private fun firstOf(vararg intents: Intent) = intents.firstOrNull { context.packageManager.resolveActivity(it, 0) != null }
-
-    private fun open(i: Intent): Boolean =
-        runCatching { context.startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    fun startSystemSaver(): Boolean = startSystemSaver(context)
 
     // --- State -------------------------------------------------------------------------------
 
@@ -156,23 +151,52 @@ class TvDevice(private val context: Context) {
         }
     }
 
-    private companion object {
+    companion object {
         // Google TV's own panels, found on the Onn 4K Plus (Android 14). Listed in the manifest's <queries>.
-        val CONNECTED_DEVICES = Intent("com.android.tv.settings.CONNECTED_DEVICES")
-        val AUDIO_OUTPUT = Intent("com.android.systemui.TV_MEDIA_OUTPUT_DIALOG")
-        val GOOGLE_HOME = Intent("com.google.android.libraries.tv.smarthome.intent.action.OPEN_SMART_HOME")
+        private val CONNECTED_DEVICES = Intent("com.android.tv.settings.CONNECTED_DEVICES")
+        private val AUDIO_OUTPUT = Intent("com.android.systemui.TV_MEDIA_OUTPUT_DIALOG")
+        private val GOOGLE_HOME = Intent("com.google.android.libraries.tv.smarthome.intent.action.OPEN_SMART_HOME")
 
         /** TV Settings' "go to sleep" voice action, which starts the screen saver. */
-        val SYSTEM_SAVER = Intent("com.google.android.pano.action.SLEEP")
+        private val SYSTEM_SAVER = Intent("com.google.android.pano.action.SLEEP")
 
-        const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
-        const val MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
+        private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
 
-        val BLUETOOTH_OUTPUTS = setOf(
+        private val BLUETOOTH_OUTPUTS = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
             AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLE_SPEAKER,
             AudioDeviceInfo.TYPE_HEARING_AID,
         )
+
+        fun openBluetooth(context: Context) {
+            firstOf(context, CONNECTED_DEVICES, Intent(Settings.ACTION_BLUETOOTH_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+                ?.let { open(context, it) }
+        }
+
+        fun openSoundOutput(context: Context) {
+            firstOf(context, AUDIO_OUTPUT, Intent(Settings.ACTION_SOUND_SETTINGS))?.let { open(context, it) }
+        }
+
+        fun openGoogleHome(context: Context) {
+            firstOf(context, GOOGLE_HOME)?.let { open(context, it) }
+        }
+
+        fun openWifi(context: Context) {
+            open(context, Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
+
+        fun openTvSettings(context: Context) {
+            open(context, Intent(Settings.ACTION_SETTINGS))
+        }
+
+        fun startSystemSaver(context: Context): Boolean = firstOf(context, SYSTEM_SAVER)?.let { open(context, it) } ?: false
+
+        private fun firstOf(context: Context, vararg intents: Intent) =
+            intents.firstOrNull { context.packageManager.resolveActivity(it, 0) != null }
+
+        private fun open(context: Context, i: Intent): Boolean =
+            runCatching { context.startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     }
 }
