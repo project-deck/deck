@@ -17,5 +17,6 @@ You are working on the user's live devices. The deck, the desktop session, OBS a
 ## Code that must stay safe
 
 - **Pairing:** never weaken certificate pinning or the token check. Desktop commands run shell code.
-- **Secrets** stay in the deck's secret store. Expand them only in what the user configured, never in what an endpoint sends. Don't put them in the layout, and never send their values to desktops (names only).
+- **Secrets** stay in the deck's secret store. Expand them only in what the user configured, never in what an endpoint sends. Don't put them in the layout, and never send their values to desktops (names only). That includes requests to installed plugins, which go through a desktop: secrets are never expanded into `desktop://` URLs.
+- **The plugin relay** only lets paired decks through (their id and pairing token), and installed plugins listen only on their own PC. Don't loosen either.
 - **Root and Shizuku** calls (`sys/Shell.kt`) are best effort. Never crash or block when `su` or Shizuku is denied or missing, and test the path with neither ([architecture](../code/architecture.md)).

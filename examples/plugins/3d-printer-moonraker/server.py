@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """A Deck plugin for a Klipper 3D printer, read through Moonraker. Standard library only.
 
+Installed: the desktop app runs it (Integrations → Install plugin), with the printer's address as a
+setting. By address:
+
     python3 examples/plugins/3d-printer-moonraker/server.py [--moonraker http://printer:7125] [--webcam URL] [--port 8788]
 
 Then add http://<this-pc>:8788/deck as a plugin: on the deck (Settings → Integrations → Add plugin)
@@ -14,6 +17,7 @@ for all of them, and one Moonraker query (cached for a second) answers it.
 """
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -171,6 +175,28 @@ def heater(s: dict, temps: dict, name: str, top: float, title: str) -> dict:
     return v
 
 
+def p_temps(s: dict, temps: dict) -> dict:
+    """Both heaters over the last 20 minutes as a drawing: a line each (against its own scale), its
+    target dashed, and the current temperatures written on top."""
+    w, h = 300, 150
+    shapes = []
+    for i, (name, top, color, title) in enumerate((("extruder", 300, "orange", "Hotend"), ("heater_bed", 110, "accent", "Bed"))):
+        readings = ((temps.get(name) or {}).get("temperatures") or [])[-1200:][::10]
+        if len(readings) >= 2:
+            n = len(readings)
+            points = []
+            for j, t in enumerate(readings):
+                points += [round(j * w / (n - 1), 1), round(h - min(t, top) / top * h, 1)]
+            shapes.append({"type": "polyline", "points": points, "stroke": color, "width": 2.5})
+        heater_ = s[name]
+        if heater_["target"] > 0:
+            y = round(h - heater_["target"] / top * h, 1)
+            shapes.append({"type": "line", "x1": 0, "y1": y, "x2": w, "y2": y, "stroke": color, "width": 1, "dash": [4, 4], "opacity": 0.7})
+        text = f"{title} {round(heater_['temperature'])}°" + (f" → {round(heater_['target'])}°" if heater_["target"] > 0 else "")
+        shapes.append({"type": "text", "text": text, "x": 4, "y": 2 + i * 24, "w": 292, "h": 24, "size": 14, "fill": color})
+    return {"draw": {"box": [0, 0, w, h], "shapes": shapes}}
+
+
 def p_fan(s: dict) -> dict:
     speed = round(s["fan"]["speed"] * 100)
     return {"value": speed, "unit": "%", "label": "Fan", "icon": "mode_fan", "color": "cyan" if speed else "grey"}
@@ -236,13 +262,13 @@ def whole_state() -> dict:
     parts = {
         "progress": p_progress(s), "status": p_status(s), "layer": p_layer(s), "elapsed": p_elapsed(s), "finish": p_finish(s),
         "hotend": heater(s, temps, "extruder", 300, "Hotend"), "bed": heater(s, temps, "heater_bed", 110, "Bed"),
-        "fan": p_fan(s), "thumbnail": p_thumbnail(s),
+        "fan": p_fan(s), "thumbnail": p_thumbnail(s), "temps": p_temps(s, temps),
     }
     # Fields set to None are left out.
     return {k: {f: x for f, x in v.items() if x is not None} for k, v in parts.items()} | {"refreshIn": poll_for(s)}
 
 
-KEYS = ["progress", "status", "layer", "elapsed", "finish", "hotend", "bed", "fan"]
+KEYS = ["progress", "status", "layer", "elapsed", "finish", "hotend", "bed", "fan", "temps"]
 
 
 def manifest() -> dict:
@@ -258,6 +284,7 @@ def manifest() -> dict:
         w("bed", "Bed", "progress", 1, 2, "heat"),
         w("fan", "Part fan", "progress", 2, 1, "mode_fan"),
         w("thumbnail", "Model preview", "picture", 2, 2),
+        w("temps", "Temperatures", "drawing", 3, 2, "thermostat"),
     ]
     if args.webcam:
         widgets.append({"id": "webcam", "title": "Webcam", "view": "picture", "url": "webcam.jpg", "poll": "10s", "w": 3, "h": 2})
@@ -313,13 +340,41 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), fmt % a))
 
 
+def installed_settings() -> dict:
+    """The settings the desktop keeps for this plugin (plugin.json lists them), when it runs it."""
+    try:
+        with open(os.environ["DECK_SETTINGS"]) as f:
+            return json.load(f)
+    except (KeyError, OSError, ValueError):
+        return {}
+
+
+def exit_with_deck():
+    """Run by Deck's desktop: it closes stdin when it quits or stops the plugin, so stop then."""
+    def wait():
+        try:
+            sys.stdin.read()
+        finally:
+            os._exit(0)
+    threading.Thread(target=wait, daemon=True).start()
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--moonraker", default="http://localhost:7125")
     p.add_argument("--webcam", default=None, help="snapshot URL, or empty for none (default: Mainsail's, on Moonraker's host)")
     p.add_argument("--port", type=int, default=8788)
     args = p.parse_args()
+    host = "0.0.0.0"
+    if os.environ.get("DECK_PORT"):
+        # Installed: only on this PC, at the port the desktop picked, with the desktop's settings.
+        host, args.port = "127.0.0.1", int(os.environ["DECK_PORT"])
+        conf = installed_settings()
+        args.moonraker = conf.get("moonraker") or args.moonraker
+        # Empty means Mainsail's; "none" turns the webcam widget off.
+        args.webcam = {"": None, "none": ""}.get(conf.get("webcam", ""), conf.get("webcam"))
+        exit_with_deck()
     if args.webcam is None:
         args.webcam = f"http://{urlparse(args.moonraker).hostname}/webcam/?action=snapshot"
-    print(f"Deck printer plugin on http://0.0.0.0:{args.port}/deck, reading {args.moonraker}")
-    ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
+    print(f"Deck printer plugin on http://{host}:{args.port}/deck, reading {args.moonraker}")
+    ThreadingHTTPServer((host, args.port), Handler).serve_forever()

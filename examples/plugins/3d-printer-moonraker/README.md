@@ -10,14 +10,24 @@ This is an example of how to write a plugin, not an official or stable one. It's
 - Print status (the file name), layer, elapsed time and finish time
 - Hotend and bed temperatures, with a line at the target and the last 20 minutes for the Graph look, and part fan speed
 - Model preview (the slicer's thumbnail) and a webcam snapshot
+- Temperatures: a drawing of both heaters over the last 20 minutes, with their targets
 
 All the widgets share one request, so the deck asks the plugin once every few seconds, not once per widget.
 
 The plugin only reads from the printer. No widget can pause, cancel, heat or move anything.
 
-## Run it
+## Install it
 
 It needs Python 3.10 or newer, and nothing else.
+
+In the desktop app, open Integrations → Install plugin, and add this folder under From a folder (or install it from GitHub once it's published there). The desktop runs it while the app runs, and the deck reaches it through the desktop. Set the printer's address in the plugin's settings:
+
+- Moonraker address: the default is `http://localhost:7125`, for a desktop that is the printer's own computer.
+- Webcam snapshot address: empty uses Mainsail's, on the printer. `none` turns the webcam widget off.
+
+## Run it yourself
+
+To keep it running on a computer that's always on (the printer's own, for example), run it there and add it by address:
 
 ```sh
 python3 server.py --moonraker http://<printer>:7125

@@ -9,6 +9,10 @@ import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.ui.common.WidgetAction
 import dev.ryly.deck.ui.common.webValue
+import dev.ryly.deck.protocol.RELAY_DECK_HEADER
+import dev.ryly.deck.protocol.RELAY_PATH
+import dev.ryly.deck.protocol.RELAY_TOKEN_HEADER
+import dev.ryly.deck.protocol.RELAY_WS_PATH
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,10 +44,21 @@ import java.util.concurrent.TimeUnit
  * Widgets with the same state URL and headers share one **feed**: one request (or stream) for all
  * of them, each taking its part of the answer by its `key` (the whole answer without one).
  *
+ * Installed plugins' URLs (`desktop://`, see WebConfig.kt) go through their desktop's relay, over
+ * the same address and pinned certificate as its connection. Secrets are never expanded into them:
+ * they'd reach the desktop.
+ *
  * State lives in Compose maps written on the main thread. Nothing is written while constructing
  * (the view model may be created inside a composition).
  */
-class WebSources(context: Context, private val scope: CoroutineScope, private val secrets: SecretStore, private val images: ImageStore) {
+class WebSources(
+    context: Context,
+    private val scope: CoroutineScope,
+    private val secrets: SecretStore,
+    private val images: ImageStore,
+    /** A paired desktop's plugin relay, for installed plugins' `desktop://` URLs; null while it's offline. */
+    private val relay: (String) -> dev.ryly.deck.link.RelayConn? = { null },
+) {
     /** What each web widget's source last said, times already absolute. */
     val views = mutableStateMapOf<Long, ViewState>()
     /** Web widgets whose source can't be reached right now (or answers with an error). */
@@ -225,20 +240,53 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
     private fun resolver(w: Widget, trusted: Boolean, vars: Map<String, String> = emptyMap()): (String) -> String? = { name ->
         when {
             name in vars -> vars[name]
-            name.startsWith("secret:") -> if (trusted) secrets.get(name.removePrefix("secret:")) else null
+            name.startsWith("secret:") -> if (trusted && !relayed(w)) secrets.get(name.removePrefix("secret:")) else null
             else -> w.options[name]?.let { v ->
                 // Plugin options of type secret hold "secret:<name>".
-                if (v.startsWith("secret:")) (if (trusted) secrets.get(v.removePrefix("secret:")) else null) else v
+                if (v.startsWith("secret:")) (if (trusted && !relayed(w)) secrets.get(v.removePrefix("secret:")) else null) else v
             }
         }
     }
 
     private fun stateUrl(w: Widget, template: String? = w.stateUrl): String? = template?.let { expand(it, encode = true, resolver(w, trusted = true)) }
 
-    private fun configuredHeaders(w: Widget): Map<String, String> =
-        parseHeaders(w.opt("headers")).mapValues { (_, v) -> expand(v, encode = false, resolver(w, trusted = true)) }
+    /** The user's headers for [w]; [secrets] false leaves `{secret:…}` unexpanded (a request that goes through a desktop). */
+    private fun configuredHeaders(w: Widget, secrets: Boolean = true): Map<String, String> =
+        parseHeaders(w.opt("headers")).mapValues { (_, v) -> expand(v, encode = false, resolver(w, trusted = secrets)) }
 
     private fun Request.Builder.headers(h: Map<String, String>) = apply { h.forEach { (k, v) -> runCatching { header(k, v) } } }
+
+    /**
+     * Whether [w]'s source is an installed plugin, reached through a desktop (no secrets go there).
+     * Judged on its URL as it will be sent (options filled in, never secrets), not its template.
+     */
+    private fun relayed(w: Widget): Boolean {
+        val template = (if (w.type == WidgetType.PICTURE) w.opt("src") else w.stateUrl) ?: return false
+        return isRelayed(expand(template, encode = true, resolver(w, trusted = false)))
+    }
+
+    // --- relay ----------------------------------------------------------------------------------
+
+    /** Where a request for a URL really goes: an installed plugin's through its desktop, the rest as it is. */
+    private class Route(val url: String, val client: OkHttpClient, val headers: Map<String, String> = emptyMap())
+
+    private val relayClients = mutableMapOf<Pair<String, OkHttpClient>, OkHttpClient>()
+
+    /** [url] routed with [base]'s settings. Throws when it's an installed plugin's and its desktop is offline. */
+    private fun route(url: String, base: OkHttpClient): Route {
+        val t = parseRelay(url) ?: return Route(url, base)
+        val r = relay(t.pcId) ?: throw IOException("Its desktop is offline")
+        val client = synchronized(relayClients) {
+            relayClients.getOrPut(r.fingerprint to base) {
+                base.newBuilder().sslSocketFactory(r.ssl, r.trust).hostnameVerifier { _, _ -> true }.build()
+            }
+        }
+        val prefix = if (t.ws) "wss://${r.hostPort}$RELAY_WS_PATH" else "https://${r.hostPort}$RELAY_PATH"
+        return Route("$prefix/${t.plugin}${t.path}", client, mapOf(RELAY_DECK_HEADER to r.deckId, RELAY_TOKEN_HEADER to r.token))
+    }
+
+    private fun isStream(url: String) = isWebSocket(url) || parseRelay(url)?.ws == true
+    private fun isFetched(url: String) = isHttp(url) || parseRelay(url)?.ws == false
 
     // --- feeds ----------------------------------------------------------------------------------
 
@@ -256,8 +304,8 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
             val started = System.currentTimeMillis()
             try {
                 when {
-                    isWebSocket(key.url) -> { socket(key, feed); stream = true }
-                    isHttp(key.url) -> when (fetch(key, feed)) {
+                    isStream(key.url) -> { socket(key, feed); stream = true }
+                    isFetched(key.url) -> when (fetch(key, feed)) {
                         Fetched.STREAM -> stream = true
                         // The state came, but a picture's image didn't: try again soon, like an error.
                         Fetched.IMAGE_FAILED -> { retry = backoff; backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF) }
@@ -315,9 +363,10 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
      */
     private suspend fun fetch(key: FeedKey, feed: Feed): Fetched {
         val pictureOnly = members(key).all { widgets[it]?.type == WidgetType.PICTURE }
+        val route = route(key.url, streaming)
         val answer: Any? = withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(key.url).headers(key.headers).header("Accept", "application/json, text/event-stream, image/*").build()
-            val call = streaming.newCall(req)
+            val req = Request.Builder().url(route.url).headers(key.headers).headers(route.headers).header("Accept", "application/json, text/event-stream, image/*").build()
+            val call = route.client.newCall(req)
             // A stream blocks in a read that cancelling doesn't stop: close the call when the feed stops.
             val watch = launch { try { awaitCancellation() } finally { call.cancel() } }
             try {
@@ -386,8 +435,9 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
     /** A WebSocket: each text message is a JSON patch. Returns when it closes. */
     private suspend fun socket(key: FeedKey, feed: Feed) {
         val closed = CompletableDeferred<Throwable?>()
-        val ws = streaming.newWebSocket(
-            Request.Builder().url(key.url).headers(key.headers).build(),
+        val route = route(key.url, streaming)
+        val ws = route.client.newWebSocket(
+            Request.Builder().url(route.url).headers(key.headers).headers(route.headers).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { scope.launch { members(key).forEach { offline.remove(it) } } }
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -470,10 +520,11 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
         }
         val key = feedOf[id]?.first ?: return
         try {
+            val route = route(url, http)
             val bytes = withContext(Dispatchers.IO) {
                 // The user's headers only go to the source's own origin.
                 val h = if (originOf(url) == originOf(key.url)) key.headers else emptyMap()
-                http.newCall(Request.Builder().url(url).headers(h).build()).execute().use { resp ->
+                route.client.newCall(Request.Builder().url(route.url).headers(h).headers(route.headers).build()).execute().use { resp ->
                     if (!resp.isSuccessful) throw BadAnswer("The image: HTTP ${resp.code}")
                     readLimited(resp, ImageStore.MAX_IMAGE_BYTES)
                 }
@@ -503,6 +554,16 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
             // Hold-to-press: the press action on the way down, the release action on the way up.
             is WidgetAction.Hold -> run(w, action(w, if (a.down) "press" else "release"), emptyMap())
             WidgetAction.IconTap -> run(w, action(w, "icon"), emptyMap())
+            // Drawings: the tap area and where, in the drawing's units; held ones press and release.
+            is WidgetAction.Touch -> {
+                val vars = mapOf(
+                    "hit" to a.hit.orEmpty(),
+                    "x" to formatNumber(a.at.x.toDouble()),
+                    "y" to formatNumber(a.at.y.toDouble()),
+                    "event" to when (a.phase) { WidgetAction.Touch.Phase.TAP -> "tap"; WidgetAction.Touch.Phase.DOWN -> "down"; WidgetAction.Touch.Phase.UP -> "up" },
+                )
+                run(w, action(w, if (a.phase == WidgetAction.Touch.Phase.UP) "release" else "press"), vars)
+            }
             WidgetAction.Toggle -> {
                 val on = !(v?.on ?: false)
                 val act = action(w, "press") ?: return false
@@ -546,20 +607,25 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
 
     private fun run(w: Widget, act: HttpAction?, vars: Map<String, String>, done: () -> Unit = {}): Boolean {
         act ?: return false
-        val r = resolver(w, act.trusted, vars)
+        // Where it goes, worked out without secrets: one going through a desktop never gets them.
+        val probe = expand(act.url, encode = true, resolver(w, trusted = false, vars))
+        val r = resolver(w, act.trusted && !isRelayed(probe), vars)
         val url = expand(act.url, encode = true, r)
+        // Drawings send where they were touched, as JSON, when the action has no body of its own.
         val body = act.body?.let { expand(it, encode = false, r) }
+            ?: if (w.type == WidgetType.WEB_DRAWING && act.method != "GET") touchBody(vars) else null
         // The user's headers go with their own actions, and with the source's only on its own origin.
         val state = stateUrl(w)
-        val headers = (if (act.trusted || (state != null && originOf(url) == originOf(state))) configuredHeaders(w) else emptyMap()) +
+        val headers = (if (act.trusted || (state != null && originOf(url) == originOf(state))) configuredHeaders(w, secrets = !isRelayed(url)) else emptyMap()) +
             act.headers.mapValues { (_, v) -> expand(v, encode = false, r) }
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    val route = route(url, http)
                     val media = (if (body?.trimStart()?.startsWith("{") == true || body?.trimStart()?.startsWith("[") == true) "application/json" else "text/plain").toMediaType()
                     val reqBody = if (act.method == "GET") null else (body ?: "").toRequestBody(media)
-                    val req = Request.Builder().url(url).headers(headers).method(act.method, reqBody).build()
-                    http.newCall(req).execute().use { resp ->
+                    val req = Request.Builder().url(route.url).headers(headers).headers(route.headers).method(act.method, reqBody).build()
+                    route.client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
                         val json = resp.body.contentType()?.subtype?.contains("json") == true
                         if (json) Json.parseToJsonElement(readLimited(resp, MAX_JSON_BYTES).decodeToString()) as? JsonObject else null
@@ -602,6 +668,16 @@ class WebSources(context: Context, private val scope: CoroutineScope, private va
         }
         images.forEach { (id, url) -> scope.launch { runCatching { loadImage(id, url) } } }
     }
+
+    /** A drawing's touch as JSON: {"hit": "bed", "x": 12.5, "y": 40, "event": "tap"} (no hit: null). */
+    private fun touchBody(vars: Map<String, String>): String = JsonObject(
+        mapOf(
+            "hit" to (vars["hit"]?.takeIf { it.isNotEmpty() }?.let(::JsonPrimitive) ?: kotlinx.serialization.json.JsonNull),
+            "x" to JsonPrimitive(vars["x"]?.toDoubleOrNull() ?: 0.0),
+            "y" to JsonPrimitive(vars["y"]?.toDoubleOrNull() ?: 0.0),
+            "event" to JsonPrimitive(vars["event"] ?: "tap"),
+        ),
+    ).toString()
 
     // --- pictures -------------------------------------------------------------------------------
 

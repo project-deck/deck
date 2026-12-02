@@ -60,7 +60,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         dev.ryly.deck.data.ClockFormat.H24 -> true
     }
 
-    override fun resolve(w: Widget): Widget = w.withPlugin(vm.plugins.plugins)
+    override fun resolve(w: Widget): Widget = w.withPlugin(vm.plugins.all)
 
     @Composable
     override fun live(w: Widget): WidgetLive = liveOf(w).also { shownOn[w.id] = it.on; shownMuted[w.id] = it.muted }
@@ -171,6 +171,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             // The slider's mute tap: muting turns it on.
             WidgetAction.IconTap -> if (shownMuted[w.id] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
             WidgetAction.Press, is WidgetAction.Media -> DeckSounds.Kind.PRESS
+            is WidgetAction.Touch -> if (a.phase == WidgetAction.Touch.Phase.UP) return else DeckSounds.Kind.PRESS
             else -> return
         }
         vm.sounds.play(kind, s.deckSoundVolume, s.deckSoundsAsAlarm)
@@ -182,7 +183,8 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             return
         }
         sound(w, a)
-        if (vm.settings.haptics && !vm.editing && (a == WidgetAction.Press || a == WidgetAction.Toggle || a == WidgetAction.IconTap || a is WidgetAction.Media)) {
+        if (vm.settings.haptics && !vm.editing && (a == WidgetAction.Press || a == WidgetAction.Toggle || a == WidgetAction.IconTap || a is WidgetAction.Media ||
+                (a is WidgetAction.Touch && a.phase != WidgetAction.Touch.Phase.UP))) {
             vm.haptic()
         }
         when (a) {
@@ -195,7 +197,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
 
     private fun deviceAct(w: Widget, a: WidgetAction) {
         when (a) {
-            WidgetAction.Edit, WidgetAction.ClearFailed, WidgetAction.IconTap -> {}
+            WidgetAction.Edit, WidgetAction.ClearFailed, WidgetAction.IconTap, is WidgetAction.Touch -> {}
             is WidgetAction.Level -> when (w.type) {
                 WidgetType.BRIGHTNESS -> vm.setDeckBrightness(a.value)
                 WidgetType.VOLUME -> vm.device.setVolume(a.value)

@@ -175,7 +175,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     // Each source with the cards (and widgets in them) that match the search.
     val shown = sources.mapNotNull { s ->
         val cards = if (s.plugins) {
-            vm.plugins.plugins.mapNotNull { p ->
+            vm.plugins.all.mapNotNull { p ->
                 val m = p.manifest ?: return@mapNotNull null
                 val items = m.widgets.mapIndexedNotNull { i, pw ->
                     val t = dev.ryly.deck.web.viewType(pw.view) ?: return@mapIndexedNotNull null

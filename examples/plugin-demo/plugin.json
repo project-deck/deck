@@ -1,0 +1,17 @@
+{
+  "id": "demo",
+  "name": "Demo",
+  "version": "1.0.0",
+  "description": "One widget of each kind, drawings included.",
+  "icon": "extension",
+  "api": 1,
+  "run": {
+    "any": ["python3", "server.py"],
+    "windows-x64": ["python", "server.py"]
+  },
+  "manifest": "/deck",
+  "settings": [
+    {"key": "tea", "title": "Tea timer", "type": "number", "default": "3", "description": "Minutes"},
+    {"key": "color", "title": "Machine color", "type": "choice", "dynamic": true, "default": "orange"}
+  ]
+}

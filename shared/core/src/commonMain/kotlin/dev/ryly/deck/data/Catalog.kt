@@ -24,7 +24,7 @@ object WidgetCatalog {
     )
 
     /** Web widgets: their URLs are set up in a desktop's editor, so the description sends you there. */
-    val web = WidgetGroup("Web", "Set up from a desktop's editor", listOf(WEB_BUTTON, WEB_TOGGLE, WEB_SLIDER, WEB_PROGRESS, WEB_TEXT))
+    val web = WidgetGroup("Web", "Set up from a desktop's editor", listOf(WEB_BUTTON, WEB_TOGGLE, WEB_SLIDER, WEB_PROGRESS, WEB_TEXT, WEB_DRAWING))
 
     val desktop = listOf(
         WidgetGroup("Audio", "Speaker and mic levels", listOf(PC_VOLUME, PC_MUTE, PC_MIC, PC_MIC_MUTE)),

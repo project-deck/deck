@@ -120,6 +120,29 @@ object HostExec {
         }
     }
 
+    /**
+     * Starts a long-lived [argv] in [dir] that Deck runs and stops itself (an installed plugin).
+     * stdout and stderr are merged into its input stream; stdin stays open as a pipe, and closing it
+     * asks the process to exit. Throws when it can't start.
+     */
+    fun spawn(argv: List<String>, dir: File, env: Map<String, String>): Process {
+        val full = if (inFlatpak) {
+            listOf("flatpak-spawn", "--host", "--directory=${dir.path}") + env.map { (k, v) -> "--env=$k=$v" } + argv
+        } else {
+            argv
+        }
+        return ProcessBuilder(full)
+            .directory(dir)
+            .redirectErrorStream(true)
+            .apply {
+                if (!inFlatpak) {
+                    path?.let { environment()["PATH"] = it }
+                    environment().putAll(env)
+                }
+            }
+            .start()
+    }
+
     private fun start(
         argv: Array<out String>,
         env: Map<String, String>,

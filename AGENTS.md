@@ -6,6 +6,8 @@ Deck: an Android home app that turns a handheld or tablet into a stream deck, pl
 
 Build, install and run the apps with `./deck` from the repo root (`./deck help`).
 
+Never add you're self as a co author when making git commits.
+
 ## Guides
 
 Rules live in skills under `.agents/skills/`, as small files. Read a skill's `SKILL.md` first; it says which guide to open.
@@ -57,7 +59,8 @@ Use these words, with these meanings, in code, UI text, docs and replies. Each t
 - **Editor**: the desktop's remote editor for the deck's layout.
 - **Integration**: anything that provides widgets that control or show something (the deck's own controls, each desktop, Home Assistant, OBS). Self-contained widgets such as Clock are not integrations.
 - **Web widget**: a widget whose state comes from an **endpoint** (a URL that returns state JSON) and whose actions are HTTP requests.
-- **Plugin**: an HTTP server with a manifest that lists web widgets.
+- **Plugin**: an HTTP server with a manifest that lists web widgets. An **installed plugin** is one a desktop downloads and runs; a plugin **added by address** is one the deck reaches itself, at its URL.
+- **Relay**: the desktop passing a paired deck's requests on to its installed plugins.
 - **Secret**: a token stored only on the deck, used as `{secret:name}`.
 
 **DeckTV** uses Deck's words where the idea is the same (Home, Quick bar, Settings, Edit mode). Its own:

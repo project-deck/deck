@@ -21,7 +21,7 @@ data class PluginManifest(
 data class PluginWidget(
     val id: String,
     val title: String = id,
-    /** button, toggle, slider, progress, text or picture. */
+    /** button, toggle, slider, progress, text, picture or drawing. */
     val view: String = "button",
     val icon: String? = null,
     /** State endpoint, relative to the manifest; may use {option} templates. */
@@ -53,18 +53,43 @@ data class PluginWidget(
 data class PluginOption(
     val key: String,
     val title: String = key,
-    /** text, number, bool, choice, or secret (the name of a secret stored on the deck). */
+    /**
+     * text, number, bool, choice, or secret. A widget option's secret is the name of a secret stored
+     * on the deck; an installed plugin's setting of type secret is kept on its desktop.
+     */
     val type: String = "text",
     val default: String? = null,
     val choices: List<PluginChoice> = emptyList(),
+    /** Installed plugins' settings: the choices come from the running plugin (GET choices/<key>). */
+    val dynamic: Boolean = false,
+    /** A line under the setting saying what it's for. */
+    val description: String? = null,
 )
 
 @Serializable
 data class PluginChoice(val value: String, val title: String = value)
 
-/** A plugin as the deck knows it: its manifest, or why it couldn't be loaded. */
+/**
+ * A plugin as the deck knows it: its manifest, or why it couldn't be loaded. Installed plugins (run
+ * by a desktop) have [desktop] set, that desktop's id, and a `desktop://` [url] (see [relayBase]).
+ */
 @Serializable
-data class PluginDto(val url: String, val manifest: PluginManifest? = null, val error: String? = null)
+data class PluginDto(val url: String, val manifest: PluginManifest? = null, val error: String? = null, val desktop: String? = null)
+
+/**
+ * A plugin installed on a desktop, as the desktop tells its decks: its manifest while it runs,
+ * else why not ([error]: stopped, crashed, starting).
+ */
+@Serializable
+data class InstalledPlugin(
+    val id: String,
+    val name: String,
+    val icon: String? = null,
+    val version: String? = null,
+    val manifest: PluginManifest? = null,
+    val running: Boolean = false,
+    val error: String? = null,
+)
 
 /** The widget type for a manifest view, or null if this deck doesn't know it. */
 fun viewType(view: String): WidgetType? = when (view.lowercase()) {
@@ -74,6 +99,7 @@ fun viewType(view: String): WidgetType? = when (view.lowercase()) {
     "progress" -> WidgetType.WEB_PROGRESS
     "text" -> WidgetType.WEB_TEXT
     "picture", "image" -> WidgetType.PICTURE
+    "drawing", "canvas" -> WidgetType.WEB_DRAWING
     else -> null
 }
 

@@ -93,6 +93,7 @@ class DeckConn(val id: String, name: String, val address: String) {
             is PcMsg.ObsLevels -> "levels"
             is PcMsg.Ai -> "ai"
             is PcMsg.Commands -> "commands"
+            is PcMsg.Installed -> "installed"
             else -> null
         }
         if (kind == null) { out.trySend(m); return }
@@ -127,6 +128,9 @@ class Hub(private val scope: CoroutineScope) {
     val media = Platform.media()
     val obs = ObsLink(scope) { config.obs }
     val ai = AiUsage(scope) { config.ai }
+    /** Installed plugins: run here, reached by decks through [relay]. */
+    val plugins = dev.ryly.deck.desktop.plugins.PluginManager(scope) { config.pcId }
+    private val relay = dev.ryly.deck.desktop.plugins.Relay(plugins) { id, token -> deckAllowed(id, token) }
 
     val decks = mutableStateListOf<DeckConn>()
     val pairing = mutableStateListOf<PairRequest>()
@@ -139,8 +143,14 @@ class Hub(private val scope: CoroutineScope) {
     /** The setup being walked through ([SetupIds]), shown as a popup over the window. */
     var setupOpen by mutableStateOf<String?>(null)
 
-    /** Shows the setup for [id] in front of everything (from the editor, or a deck asking). */
-    fun openSetup(id: String) { setupOpen = id; attention++ }
+    /** An installed plugin's page a deck asked for; the window shows it, then clears this. */
+    var pluginAsked by mutableStateOf<String?>(null)
+
+    /** Shows the setup for [id] in front of everything (from the editor, or a deck asking), or an installed plugin's page. */
+    fun openSetup(id: String) {
+        if (id.startsWith(dev.ryly.deck.protocol.PLUGIN_SETUP_PREFIX)) pluginAsked = id.removePrefix(dev.ryly.deck.protocol.PLUGIN_SETUP_PREFIX) else setupOpen = id
+        attention++
+    }
 
     /**
      * The window is open: decks keep their widgets live so the editor shows them as they are
@@ -177,6 +187,10 @@ class Hub(private val scope: CoroutineScope) {
         scope.launch { obs.levels.collect { l -> decks.toList().filter { it.active }.forEach { it.post(PcMsg.ObsLevels(l)) } } }
         ai.start()
         scope.launch { ai.state.collect { broadcast(PcMsg.Ai(it)) } }
+        plugins.start()
+        scope.launch {
+            androidx.compose.runtime.snapshotFlow { plugins.forDecks() }.distinctUntilChanged().collect { broadcast(PcMsg.Installed(it)) }
+        }
         scope.launch {
             combine(keys.problem, media.needsTool) { p, m -> neededSetup(p, m) }.distinctUntilChanged().collect {
                 withContext(Dispatchers.Main) { setupNeeds = it }
@@ -189,6 +203,7 @@ class Hub(private val scope: CoroutineScope) {
     }
 
     fun stop() {
+        plugins.stopAll()
         obs.stop()
         ai.stop()
         adb.stop()
@@ -296,9 +311,19 @@ class Hub(private val scope: CoroutineScope) {
                     timeout = 25.seconds
                     maxFrameSize = 4L * 1024 * 1024
                 }
-                routing { webSocket(WS_PATH) { session(this, call.request.origin.remoteHost) } }
+                routing {
+                    webSocket(WS_PATH) { session(this, call.request.origin.remoteHost) }
+                    relay.install(this)
+                }
             }.also { it.start(wait = false) }
         }.onFailure { server = null; serverProblem = "Can't listen on port ${config.port}: ${it.message}" }
+    }
+
+    /** A paired deck, by its id and pairing token (the plugin relay's check). */
+    private fun deckAllowed(id: String?, token: String?): Boolean {
+        if (id == null || token == null) return false
+        val known = config.decks.find { it.id == id } ?: return false
+        return java.security.MessageDigest.isEqual(known.tokenHash.toByteArray(), sha256Hex(token).toByteArray())
     }
 
     private suspend fun DefaultWebSocketServerSession.sendMsg(m: PcMsg) =
@@ -337,6 +362,7 @@ class Hub(private val scope: CoroutineScope) {
         sendMsg(PcMsg.Obs(obs.state.value.sent(nowMs())))
         sendMsg(PcMsg.Ai(ai.state.value))
         sendMsg(PcMsg.Setup(setupNeeds))
+        sendMsg(PcMsg.Installed(plugins.forDecks()))
         if (watching) sendMsg(PcMsg.Watching(true))
         withContext(Dispatchers.Main) {
             decks.removeAll { it.id == conn.id }

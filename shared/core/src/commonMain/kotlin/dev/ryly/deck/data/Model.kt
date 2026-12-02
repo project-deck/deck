@@ -42,6 +42,8 @@ enum class Kind {
     PROGRESS,
     /** An image filling the widget. */
     PICTURE,
+    /** Shapes and text its source draws (web/Drawing.kt), with tap areas. */
+    DRAWING,
 }
 
 internal const val ANY = 99
@@ -121,6 +123,7 @@ enum class WidgetType(
     WEB_SLIDER("ic_tune", "Slider", Kind.SLIDER, 1, 1, ANY, ANY, 1, 3, web = true),
     WEB_PROGRESS("ic_g_hourglass_empty", "Progress", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, web = true),
     WEB_TEXT("ic_g_text_fields", "Text", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true),
+    WEB_DRAWING("ic_g_brush", "Drawing", Kind.DRAWING, 1, 1, ANY, ANY, 2, 2, web = true),
 
     // Home Assistant (web/HomeAssistant.kt): the deck knows what each entity's state means and how to act on it.
     HA_BUTTON("ic_g_mode_off_on", "Button", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, web = true, ha = true),
@@ -151,7 +154,7 @@ enum class WidgetType(
      * Single-color widgets offer a bright (dark on light), dim (light on dark) or flat (colored
      * content, no background) variant of each color.
      */
-    val toned get() = kind == Kind.BUTTON || kind == Kind.LABEL || this == CLOCK
+    val toned get() = kind == Kind.BUTTON || kind == Kind.LABEL || kind == Kind.DRAWING || this == CLOCK
 
 }
 
@@ -191,7 +194,7 @@ fun newWidget(type: WidgetType, id: Long, page: Int) = Widget(
         else -> "primary"
     },
     // Web widgets show the endpoint's label when it sends one; scenes and sources their name.
-    showLabel = (type.web && type.kind != Kind.LABEL) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE || type == WidgetType.AI_USAGE,
+    showLabel = (type.web && type.kind != Kind.LABEL && type.kind != Kind.DRAWING) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE || type == WidgetType.AI_USAGE,
     opts = if (type.kind == Kind.LABEL && !type.web) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
 )
 

@@ -48,13 +48,15 @@ import dev.ryly.deck.protocol.ObsState
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.protocol.aiProviderName
 import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.Glyph
 import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.glyph
 
 // The Integrations tab: everything that gives widgets something to control or show, listed with
 // its status on the left and set up on the right. The deck's own (Home Assistant, plugins,
 // secrets) live on the deck being edited; OBS and AI usage run on this desktop.
 
-private enum class Health { OK, OFF, ERROR }
+internal enum class Health { OK, OFF, ERROR }
 
 private class Status(val text: String, val health: Health)
 
@@ -62,6 +64,7 @@ private class Status(val text: String, val health: Health)
 fun IntegrationsScreen(hub: Hub, deck: DeckConn?, nav: AppNav) {
     // Without a deck, its integrations can't be shown: open on this desktop's.
     val selected = nav.integration.takeIf { deck != null || !it.onDeck } ?: Integration.OBS
+    val plugin = nav.plugin?.takeIf { id -> hub.plugins.entry(id) != null }
     // Collected here so the list's status lines follow OBS and the hub as they change.
     val obs by hub.obs.state.collectAsState()
     val obsProblem by hub.obs.problem.collectAsState()
@@ -71,25 +74,32 @@ fun IntegrationsScreen(hub: Hub, deck: DeckConn?, nav: AppNav) {
         Column(Modifier.width(340.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             ListLabel(deck?.let { "On ${it.name}" } ?: "On the deck")
             Integration.entries.filter { it.onDeck }.forEach { i ->
-                Item(i, if (deck == null) Status("No deck connected", Health.OFF) else statusOf(i), i == selected, enabled = deck != null) { nav.integration = i }
+                Item(i, if (deck == null) Status("No deck connected", Health.OFF) else statusOf(i), plugin == null && i == selected, enabled = deck != null) { nav.open(i) }
             }
             Spacer(Modifier.height(16.dp))
             ListLabel("On this desktop")
-            Integration.entries.filter { !it.onDeck }.forEach { i -> Item(i, statusOf(i), i == selected) { nav.integration = i } }
+            Integration.entries.filter { !it.onDeck && it != Integration.INSTALL }.forEach { i -> Item(i, statusOf(i), plugin == null && i == selected) { nav.open(i) } }
+            // Installed plugins, each with its own page, then installing another.
+            hub.plugins.entries.forEach { e ->
+                val s = pluginStatus(hub, e.id)
+                ItemRow(pluginGlyph(hub, e.id), pluginTitle(hub, e.id), Status(s.first, s.second), plugin == e.id) { nav.openPlugin(e.id) }
+            }
+            Item(Integration.INSTALL, Status("From GitHub or a folder", Health.OFF), plugin == null && selected == Integration.INSTALL) { nav.open(Integration.INSTALL) }
         }
         Spacer(Modifier.width(24.dp))
         Surface(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                when (selected) {
+                if (plugin != null) PluginPage(hub, plugin) { nav.plugin = null; nav.integration = Integration.INSTALL } else when (selected) {
                     Integration.HA -> deck?.let { Detail(selected, "The deck signs in to each server itself.") { HaSetup(hub, it) } }
                     Integration.PLUGINS -> deck?.let { d ->
-                        Detail(selected, "Web widgets from a server you run.", trailing = {
-                            if (d.plugins.isNotEmpty()) IconAction(Res.drawable.ic_g_refresh, "Reload plugins") { hub.send(d, PcMsg.RefreshPlugins) }
+                        Detail(selected, "Plugins the deck reaches itself, at an address on your network.", trailing = {
+                            if (d.plugins.any { it.desktop == null }) IconAction(Res.drawable.ic_g_refresh, "Reload plugins") { hub.send(d, PcMsg.RefreshPlugins) }
                         }) { PluginsSetup(hub, d) }
                     }
                     Integration.SECRETS -> deck?.let { Detail(selected, "Kept only on the deck. Use one in a web widget as {secret:name}.") { SecretsSetup(hub, it) } }
                     Integration.OBS -> ObsSetup(hub)
                     Integration.AI -> AiSetup(hub)
+                    Integration.INSTALL -> Detail(selected, "Plugins this desktop runs: their widgets work on every paired deck.") { InstallPlugin(hub, nav, deck) }
                 }
             }
         }
@@ -103,7 +113,11 @@ private fun ListLabel(text: String) = Text(
 )
 
 @Composable
-private fun Item(i: Integration, s: Status, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Item(i: Integration, s: Status, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) =
+    ItemRow(i.icon.glyph, i.title, s, selected, enabled, onClick)
+
+@Composable
+private fun ItemRow(icon: Glyph, title: String, s: Status, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(if (selected) c.secondaryContainer else Color.Transparent)
@@ -113,10 +127,10 @@ private fun Item(i: Integration, s: Status, selected: Boolean, enabled: Boolean 
         Box(
             Modifier.size(44.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(if (selected) c.onSecondaryContainer else c.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
-        ) { Ico(i.icon, tint = if (selected) c.secondaryContainer else c.onSurfaceVariant) }
+        ) { Ico(icon, tint = if (selected) c.secondaryContainer else c.onSurfaceVariant) }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(i.title, style = MaterialTheme.typography.titleMedium, color = if (selected) c.onSecondaryContainer else c.onSurface, maxLines = 1)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = if (selected) c.onSecondaryContainer else c.onSurface, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (s.health != Health.OFF) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(if (s.health == Health.OK) c.primary else c.error))
@@ -142,8 +156,9 @@ private fun status(hub: Hub, deck: DeckConn?, i: Integration, obs: ObsState, obs
             else -> Status("${all.size} servers", Health.OK)
         }
     }
+    Integration.INSTALL -> Status("", Health.OFF)
     Integration.PLUGINS -> {
-        val all = deck!!.plugins
+        val all = deck!!.plugins.filter { it.desktop == null }
         val failed = all.count { it.error != null }
         when {
             all.isEmpty() -> Status("None", Health.OFF)
@@ -174,10 +189,14 @@ private fun status(hub: Hub, deck: DeckConn?, i: Integration, obs: ObsState, obs
 
 /** The right side's title, its one line of explanation, and actions beside the title. */
 @Composable
-private fun Detail(i: Integration, description: String?, trailing: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
+internal fun Detail(i: Integration, description: String?, trailing: @Composable () -> Unit = {}, content: @Composable () -> Unit) =
+    Detail(i.title, description, trailing, content)
+
+@Composable
+internal fun Detail(title: String, description: String?, trailing: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(i.title, style = MaterialTheme.typography.headlineSmall)
+            Text(title, style = MaterialTheme.typography.headlineSmall)
             if (description != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -191,7 +210,7 @@ private fun Detail(i: Integration, description: String?, trailing: @Composable (
 
 /** A row in a detail page: a name, a detail line (red when it's an error), and actions. */
 @Composable
-private fun DetailRow(title: String, detail: String?, error: Boolean = false, mono: Boolean = false, actions: @Composable () -> Unit) {
+internal fun DetailRow(title: String, detail: String?, error: Boolean = false, mono: Boolean = false, actions: @Composable () -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
@@ -205,12 +224,12 @@ private fun DetailRow(title: String, detail: String?, error: Boolean = false, mo
     }
 }
 
-/** Plugins added on the deck: each with its URL or error, and a field to add one by URL. */
+/** Plugins added on the deck by address: each with its URL or error, and a field to add one. */
 @Composable
 private fun PluginsSetup(hub: Hub, deck: DeckConn) {
     var url by remember(deck.id) { mutableStateOf("") }
     var removing by remember(deck.id) { mutableStateOf<dev.ryly.deck.web.PluginDto?>(null) }
-    deck.plugins.forEach { p ->
+    deck.plugins.filter { it.desktop == null }.forEach { p ->
         DetailRow(pluginName(p), p.error ?: p.url, error = p.error != null) {
             IconAction(Res.drawable.ic_delete, "Remove") { removing = p }
         }

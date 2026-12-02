@@ -96,8 +96,8 @@ fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     }
     val kind = w.type.kind
     if (!fromPlugin) {
-        if (kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS) ActionFields("On press", "press", w, ::opt)
-        if (w.type == WidgetType.WEB_BUTTON) ActionFields("On release", "release", w, ::opt)
+        if (kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.DRAWING) ActionFields("On press", "press", w, ::opt)
+        if (w.type == WidgetType.WEB_BUTTON || w.type == WidgetType.WEB_DRAWING) ActionFields("On release", "release", w, ::opt)
         if (kind == Kind.SLIDER || kind == Kind.PROGRESS) ActionFields("On change", "value", w, ::opt)
         if (w.type == WidgetType.WEB_SLIDER) ActionFields("On icon press", "icon", w, ::opt)
     }
@@ -159,7 +159,7 @@ private fun OptionField(deck: DeckConn, w: Widget, o: PluginOption, set: (String
 }
 
 @Composable
-private fun Dropdown(options: List<Pair<String, String>>, selected: String, empty: String = "Choose", onPick: (String) -> Unit) {
+internal fun Dropdown(options: List<Pair<String, String>>, selected: String, empty: String = "Choose", onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val c = MaterialTheme.colorScheme
     Column {

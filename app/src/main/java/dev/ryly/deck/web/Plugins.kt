@@ -13,17 +13,27 @@ import okhttp3.Request
 import java.io.IOException
 
 /**
- * Plugins: HTTP servers whose manifest lists widgets. The deck keeps the URLs and fetches the
- * manifests, since it's the deck that talks to them; desktops get the list to offer the widgets in
+ * Plugins: HTTP servers whose manifest lists widgets. Plugins added by address: the deck keeps the
+ * URLs and fetches the manifests, since it's the deck that talks to them. Installed plugins run on a
+ * desktop, which sends their manifests ([all] includes them); desktops get the list to offer the widgets in
  * Add widget. Each plugin's last manifest is kept, and plugin widgets are built from it
  * (withPlugin), so a plugin's changes reach widgets already added. A widget also keeps a copy of
  * what it needs in its opts, for when no manifest has ever loaded.
  */
-class PluginRegistry(context: Context, private val scope: CoroutineScope, private val http: OkHttpClient) {
+class PluginRegistry(
+    context: Context,
+    private val scope: CoroutineScope,
+    private val http: OkHttpClient,
+    /** Plugins installed on paired desktops (Compose state, so [all] follows them). */
+    private val installed: () -> List<PluginDto> = { emptyList() },
+) {
     private val store = PluginStore(context)
 
-    /** Every added plugin, with its last manifest (kept from before when it can't be fetched) or why it couldn't load. */
+    /** Every plugin added by address, with its last manifest (kept from before when it can't be fetched) or why it couldn't load. */
     var plugins by mutableStateOf(store.load().map { url -> PluginDto(url, store.manifest(url)?.let(::decode)) }); private set
+
+    /** Plugins added by address, then those installed on desktops: everything widgets can come from. */
+    val all: List<PluginDto> get() = plugins + installed()
 
     /** URLs being fetched right now (Add plugin waits on these). */
     var loading by mutableStateOf<Set<String>>(emptySet()); private set

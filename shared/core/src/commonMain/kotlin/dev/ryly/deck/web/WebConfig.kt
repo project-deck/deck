@@ -159,6 +159,38 @@ fun resolveUrl(base: String?, url: String): String {
     return "$origin$dir/$u"
 }
 
+// Installed plugins run on a desktop, listening only on that PC, and the deck reaches them through
+// the desktop's own connection (Wi-Fi or USB). Their URLs name the plugin and the desktop instead of
+// an address: desktop://<plugin>.<desktop id>/path, and desktop-ws:// for WebSockets. The deck
+// turns them into requests to that desktop's relay (RELAY_PATH, RELAY_WS_PATH in Protocol.kt).
+
+/** The base URL of installed plugin [plugin] on desktop [pcId]; its manifest's relative URLs resolve against it. */
+fun relayBase(pcId: String, plugin: String) = "desktop://$plugin.$pcId/"
+
+/** An installed plugin's URL, taken apart: [path] starts with "/" and keeps the query. */
+data class RelayTarget(val pcId: String, val plugin: String, val ws: Boolean, val path: String)
+
+fun parseRelay(url: String?): RelayTarget? {
+    val u = url?.trim() ?: return null
+    val ws = when {
+        u.startsWith("desktop://", true) -> false
+        u.startsWith("desktop-ws://", true) -> true
+        else -> return null
+    }
+    val rest = u.substringAfter("://")
+    val host = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+    val plugin = host.substringBefore('.')
+    val pcId = host.substringAfter('.', "")
+    if (plugin.isEmpty() || pcId.isEmpty()) return null
+    val path = rest.substring(host.length).substringBefore('#').let { if (it.startsWith("/")) it else "/$it" }
+    return RelayTarget(pcId, plugin.lowercase(), ws, path)
+}
+
+fun isRelayed(url: String?) = parseRelay(url) != null
+
+/** Plugin ids: what an installed plugin's URLs and folder are named after. */
+val PLUGIN_ID = Regex("^[a-z0-9][a-z0-9-]{0,39}$")
+
 /** True for http(s) URLs (WebSockets and files aren't fetched with plain requests). */
 fun isHttp(url: String?) = url != null && (url.startsWith("http://", true) || url.startsWith("https://", true))
 fun isWebSocket(url: String?) = url != null && (url.startsWith("ws://", true) || url.startsWith("wss://", true))

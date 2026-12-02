@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """A Deck plugin: one widget of each kind, standard library only (see docs/plugins.md).
 
+Installed: in the desktop app, Integrations → Install plugin → From a folder, pick this folder.
+The desktop runs it (plugin.json says how) and the deck reaches it through the desktop.
+
+By address:
+
     python3 examples/plugin-demo/server.py [port]
 
 Then add http://<this-pc>:8787/deck as a plugin in the desktop editor (Add widget → Plugins).
@@ -8,6 +13,7 @@ Over USB, `adb reverse tcp:8787 tcp:8787` lets the deck use http://127.0.0.1:878
 """
 import json
 import math
+import os
 import struct
 import sys
 import threading
@@ -40,12 +46,26 @@ MANIFEST = {
         {"id": "fan", "title": "Fan", "view": "toggle", "icon": "mode_fan", "url": "machine", "key": "fan"},
         {"id": "stop", "title": "Stop", "view": "button", "icon": "stop_circle", "url": "machine", "key": "stop"},
         {"id": "horn", "title": "Horn", "view": "button", "icon": "campaign", "url": "machine", "key": "horn"},
+        # Drawings: shapes the deck draws. The mode picker's buttons are tap areas.
+        {"id": "mode", "title": "Mode", "view": "drawing", "icon": "tune", "url": "machine", "key": "mode", "w": 3, "h": 1},
+        {"id": "gauge", "title": "Gauge", "view": "drawing", "icon": "speed", "url": "machine", "key": "gauge", "w": 2, "h": 2},
     ],
 }
 
-state = {"timer_until": None, "level": 40.0, "lamp": False, "fan": True, "job_start": time.time(), "horn": False}
+state = {"timer_until": None, "level": 40.0, "lamp": False, "fan": True, "job_start": time.time(), "horn": False, "mode": "med"}
 lock = threading.Lock()
-TEA = 3 * 60  # seconds
+
+# Settings, when the desktop runs this plugin (plugin.json lists them; the desktop shows them).
+settings = {"tea": 3, "color": "orange"}
+if os.environ.get("DECK_SETTINGS"):
+    try:
+        with open(os.environ["DECK_SETTINGS"]) as f:
+            settings.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+TEA = float(settings["tea"]) * 60  # seconds
+# A setting whose choices come from the plugin: GET /choices/color.
+COLOR_CHOICES = [{"value": c, "title": c.title()} for c in ("orange", "green", "blue", "pink", "teal")]
 
 
 def sun(lat: float, lon: float) -> dict:
@@ -102,11 +122,11 @@ def machine() -> dict:
     """Every machine widget's state in one answer, by key."""
     now = time.time()
     with lock:
-        fan, start, horn = state["fan"], state["job_start"], state["horn"]
+        fan, start, horn, mode = state["fan"], state["job_start"], state["horn"], state["mode"]
     done = min(1.0, (now - start) / JOB)
     return {
         # The last 10 minutes, so the Graph look starts full ("600s" is ten minutes ago).
-        "temp": {"value": temperature(now), "min": 0, "max": 100, "unit": "°", "fill": "up", "color": "orange",
+        "temp": {"value": temperature(now), "min": 0, "max": 100, "unit": "°", "fill": "up", "color": settings["color"],
                  "marker": TARGET, "caption": f"Target {TARGET:g}°",
                  "history": [[f"{600 - i * 15}s", temperature(now - 600 + i * 15)] for i in range(40)]},
         # The deck writes the finish time in its own clock format.
@@ -120,7 +140,41 @@ def machine() -> dict:
         # Held: on while the finger is down.
         "horn": {"icon": "campaign", "label": "Honking" if horn else "Horn", "style": "bright" if horn else "dim",
                  "onPress": "POST machine/horn?on=1", "onRelease": "POST machine/horn?on=0"},
+        # A tap sends {"hit": "low", "x": …, "y": …} (the tapped area, and where in the box).
+        "mode": {"draw": mode_drawing(mode), "onPress": "POST machine/mode"},
+        "gauge": {"draw": gauge_drawing(temperature(now))},
     }
+
+
+def mode_drawing(mode: str) -> dict:
+    """Three buttons in a 300 × 100 box; the chosen one filled. "content" and "background" (the
+    widget's own colors) contrast in every tone the user picks, so they're used for both."""
+    shapes = []
+    for i, (key, title) in enumerate((("low", "Low"), ("med", "Medium"), ("high", "High"))):
+        on = key == mode
+        x = i * 100 + 4
+        shapes.append({"type": "rect", "x": x, "y": 8, "w": 92, "h": 84, "round": 20,
+                       "fill": "content", "opacity": 1 if on else 0.12, "hit": key})
+        shapes.append({"type": "text", "text": title, "x": x, "y": 8, "w": 92, "h": 84, "align": "center", "size": 16,
+                       "fill": "background" if on else "content"})
+    return {"box": [0, 0, 300, 100], "shapes": shapes}
+
+
+def gauge_drawing(t: float) -> dict:
+    """A dial from 0 to 100°, with the target marked: arcs, a needle and text, fitted whole."""
+    sweep = 270 * min(1.0, max(0.0, t / 100))
+    angle = math.radians(-135 + sweep)  # 0° is 12 o'clock
+    nx, ny = 100 + 62 * math.sin(angle), 100 - 62 * math.cos(angle)
+    target = math.radians(-135 + 270 * TARGET / 100)
+    return {"box": [0, 0, 200, 200], "fit": "contain", "shapes": [
+        {"type": "arc", "cx": 100, "cy": 100, "r": 80, "start": -135, "sweep": 270, "stroke": "surfaceContainerHighest", "width": 14},
+        {"type": "arc", "cx": 100, "cy": 100, "r": 80, "start": -135, "sweep": sweep, "stroke": settings["color"], "width": 14},
+        {"type": "line", "x1": 100 + 66 * math.sin(target), "y1": 100 - 66 * math.cos(target),
+         "x2": 100 + 94 * math.sin(target), "y2": 100 - 94 * math.cos(target), "stroke": "content", "width": 3},
+        {"type": "line", "x1": 100, "y1": 100, "x2": round(nx, 1), "y2": round(ny, 1), "stroke": "content", "width": 4},
+        {"type": "circle", "cx": 100, "cy": 100, "r": 8, "fill": "content"},
+        {"type": "text", "text": f"{t:.0f}°", "x": 40, "y": 130, "w": 120, "h": 40, "align": "center", "size": 22, "weight": "bold"},
+    ]}
 
 
 def png(width: int, height: int, pixel) -> bytes:
@@ -181,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(body)
         if u.path == "/counter/stream":
             return self.stream()
+        if u.path == "/choices/color":
+            return self.send_json(COLOR_CHOICES)
         self.send_json({"error": "not found"}, 404)
 
     def stream(self):
@@ -226,6 +282,10 @@ class Handler(BaseHTTPRequestHandler):
                 state["job_start"] = time.time()
             elif u.path == "/machine/horn":
                 state["horn"] = q.get("on") == "1"
+            elif u.path == "/machine/mode":
+                hit = json.loads(body or b"{}").get("hit")
+                if hit in ("low", "med", "high"):
+                    state["mode"] = hit
             else:
                 return self.send_json({"error": "not found"}, 404)
         # Answering with the new state updates the widget right away.
@@ -236,7 +296,22 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
 
 
+def exit_with_deck():
+    """Run by Deck's desktop: it closes stdin when it quits or stops the plugin, so stop then."""
+    def wait():
+        try:
+            sys.stdin.read()
+        finally:
+            os._exit(0)
+    threading.Thread(target=wait, daemon=True).start()
+
+
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8787
-    print(f"Deck demo plugin on http://0.0.0.0:{port}/deck")
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    if os.environ.get("DECK_PORT"):
+        # Installed: only on this PC, at the port the desktop picked. Decks come through the desktop.
+        host, port = "127.0.0.1", int(os.environ["DECK_PORT"])
+        exit_with_deck()
+    else:
+        host, port = "0.0.0.0", int(sys.argv[1]) if len(sys.argv) > 1 else 8787
+    print(f"Deck demo plugin on http://{host}:{port}/deck")
+    ThreadingHTTPServer((host, port), Handler).serve_forever()

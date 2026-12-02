@@ -232,6 +232,8 @@ private fun fitEditor(window: java.awt.Window, state: WindowState, info: DeckInf
 @Composable
 private fun App(hub: Hub, onEditing: (DeckInfo?) -> Unit = {}) {
     val nav = remember { AppNav() }
+    // A deck asked to see an installed plugin's page.
+    LaunchedEffect(hub.pluginAsked) { hub.pluginAsked?.let { nav.openPlugin(it); hub.pluginAsked = null } }
     var selectedDeck by remember { mutableStateOf<String?>(null) }
     val deck = hub.decks.find { it.id == selectedDeck } ?: hub.decks.firstOrNull()
     val editor = remember(deck?.id) { EditorState() }

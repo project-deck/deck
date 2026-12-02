@@ -49,8 +49,8 @@ compose.desktop {
             "-Dapple.awt.application.appearance=system",
         )
         nativeDistributions {
-            // Linux: `createDistributable` makes a plain app folder (bin/Deck) for now; see
-            // docs/desktop.md for the Flatpak plan. No installer formats on purpose.
+            // Linux: `createDistributable` makes a plain app folder (bin/Deck). How it's
+            // distributed comes later. No installer formats on purpose.
             packageName = "Deck"
             packageVersion = "0.1.0"
             // Windows shows Deck.exe's description as its name (Task Manager, Startup apps, the

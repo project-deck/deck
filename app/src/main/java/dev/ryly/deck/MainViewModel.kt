@@ -120,8 +120,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         dev.ryly.deck.ui.common.DynamicIcons.cacheDir = java.io.File(app.filesDir, "icons").path
     }
     /** Web widgets and pictures: fetching, push, actions (see web/WebSources.kt). */
-    val web = WebSources(app, viewModelScope, secrets, images)
-    val plugins = PluginRegistry(app, viewModelScope, web.http)
+    val web = WebSources(app, viewModelScope, secrets, images, relay = { link.relay(it) })
+    val plugins = PluginRegistry(app, viewModelScope, web.http, installed = {
+        // Installed plugins, from each desktop; kept while it's away, marked as such.
+        link.pcs.flatMap { pc ->
+            val away = pc.status != dev.ryly.deck.link.LinkStatus.ONLINE
+            pc.installed.map { ip ->
+                dev.ryly.deck.web.PluginDto(
+                    dev.ryly.deck.web.relayBase(pc.pc.id, ip.id), ip.manifest,
+                    error = if (away) "${pc.pc.name} is offline" else if (ip.running) null else ip.error ?: "Stopped",
+                    desktop = pc.pc.id,
+                )
+            }
+        }
+    })
     /** The activity is started (MainActivity sets it). */
     var foreground by mutableStateOf(false)
     /**
@@ -967,7 +979,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         web.ha.start()
         // Plugin widgets run as their plugin's current manifest describes them.
         viewModelScope.launch {
-            snapshotFlow { layout.widgets to plugins.plugins }.collect { (widgets, ps) -> web.sync(widgets.map { it.withPlugin(ps) }) }
+            snapshotFlow { layout.widgets to plugins.all }.collect { (widgets, ps) -> web.sync(widgets.map { it.withPlugin(ps) }) }
         }
         // Deck mode's widgets refresh only while they're live (see deckLive).
         viewModelScope.launch {
@@ -1008,7 +1020,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 sent = now
             }
         }
-        viewModelScope.launch { snapshotFlow { plugins.plugins }.collect { link.retain("plugins", DeckMsg.Plugins(it)) } }
+        viewModelScope.launch { snapshotFlow { plugins.all }.collect { link.retain("plugins", DeckMsg.Plugins(it)) } }
         viewModelScope.launch { snapshotFlow { secrets.names }.collect { link.retain("secrets", DeckMsg.Secrets(it)) } }
         viewModelScope.launch { snapshotFlow { web.ha.status }.collect { link.retain("ha", DeckMsg.Ha(it)) } }
     }

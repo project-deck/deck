@@ -148,6 +148,13 @@ sealed interface WidgetAction {
     data object IconTap : WidgetAction
     /** Hold-to-press widgets: finger down / up. */
     data class Hold(val down: Boolean) : WidgetAction
+    /**
+     * Drawing widgets: a touch on tap area [hit] (null: none), at [at] in the drawing's own units.
+     * A tap, or, for widgets that act while held, the finger going down and lifting.
+     */
+    data class Touch(val hit: String?, val at: androidx.compose.ui.geometry.Offset, val phase: Phase) : WidgetAction {
+        enum class Phase { TAP, DOWN, UP }
+    }
     data class Media(val key: MediaKey) : WidgetAction
     /** Long press: open edit mode. */
     data object Edit : WidgetAction
@@ -333,6 +340,7 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
                 Kind.MEDIA -> MediaWidget(env, live, w, colors, active)
                 Kind.PROGRESS -> ProgressWidget(env, live, w, colors, active, edit)
                 Kind.PICTURE -> PictureWidget(live, w)
+                Kind.DRAWING -> DrawingWidget(live, w, colors, active, w.holds(live.view), edit) { env.act(w, it) }
                 Kind.DISPLAY -> if (w.type == WidgetType.CLOCK) ClockWidget(live, w, colors) else BatteryWidget(live, w, colors)
                 Kind.LABEL -> when (w.type) {
                     // Web text shows its plugin's icon too, when it has one.

@@ -223,7 +223,7 @@ private fun Widget.seekable(v: ViewState?) = v?.onValue != null || configuredAct
 private fun Widget.pressable(v: ViewState?) = v?.onPress != null || configuredAction("press") != null
 
 /** Web buttons with a release action act while held (press on the way down, release on the way up). */
-fun Widget.holds(v: ViewState?) = type == WidgetType.WEB_BUTTON && (v?.onRelease != null || configuredAction("release") != null)
+fun Widget.holds(v: ViewState?) = (type == WidgetType.WEB_BUTTON || type == WidgetType.WEB_DRAWING) && (v?.onRelease != null || configuredAction("release") != null)
 
 /** Web sliders whose icon does something of its own (mute). */
 fun Widget.iconTappable(v: ViewState?) = type == WidgetType.WEB_SLIDER && (v?.onIconPress != null || configuredAction("icon") != null)

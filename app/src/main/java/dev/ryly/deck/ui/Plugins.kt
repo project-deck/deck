@@ -87,7 +87,7 @@ fun AddPluginPanel(vm: MainViewModel, p: Panel.AddPlugin) {
     Column(Modifier.width(720.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Ico(Res.drawable.ic_g_extension, tint = c.primary, size = 28.dp)
-            Text("Add plugin", style = MaterialTheme.typography.headlineSmall)
+            Text("Add plugin by address", style = MaterialTheme.typography.headlineSmall)
         }
         val ok = added
         if (ok != null) {

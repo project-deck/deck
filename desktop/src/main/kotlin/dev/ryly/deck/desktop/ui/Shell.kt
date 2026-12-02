@@ -56,20 +56,25 @@ enum class Tab(val icon: DrawableResource, val label: String) {
 /** The integrations the Integrations tab lists: the deck's, then this desktop's. */
 enum class Integration(val icon: DrawableResource, val title: String, val onDeck: Boolean) {
     HA(Res.drawable.ic_home, "Home Assistant", true),
-    PLUGINS(Res.drawable.ic_g_extension, "Plugins", true),
+    PLUGINS(Res.drawable.ic_g_extension, "Plugins by address", true),
     SECRETS(Res.drawable.ic_g_lock, "Secrets", true),
     OBS(Res.drawable.ic_g_videocam, "OBS", false),
     AI(Res.drawable.ic_g_auto_awesome, "AI usage", false),
+    /** Installing a plugin; each installed one is listed above it (AppNav.plugin). */
+    INSTALL(Res.drawable.ic_add, "Install plugin", false),
 }
 
 /** Where the window is: a tab, the integration it shows, or the Add deck wizard over them. */
 class AppNav {
     var tab by mutableStateOf(Tab.DECK)
     var integration by mutableStateOf(Integration.HA)
+    /** An installed plugin's page, shown instead of [integration] while set. */
+    var plugin by mutableStateOf<String?>(null)
     var addingDeck by mutableStateOf(false)
 
     fun show(t: Tab) { tab = t; addingDeck = false }
-    fun open(i: Integration) { integration = i; show(Tab.INTEGRATIONS) }
+    fun open(i: Integration) { integration = i; plugin = null; show(Tab.INTEGRATIONS) }
+    fun openPlugin(id: String) { plugin = id; show(Tab.INTEGRATIONS) }
 }
 
 /** For screens that link elsewhere (an inspector's Connect, Add widget's Set up). */

@@ -87,6 +87,8 @@ data class ViewState(
     val onIconPress: JsonElement? = null,
     /** When to fetch again (epoch ms). `refreshIn` is turned into this when the state arrives. */
     val refreshAt: Long? = null,
+    /** Drawing widgets: what to draw (see Drawing.kt). */
+    val draw: JsonObject? = null,
 )
 
 /** Lenient: quoted numbers, unknown keys and odd values don't reject a whole state. */
@@ -153,6 +155,13 @@ fun checkView(o: JsonObject): CheckedView {
     for ((k, v) in o) {
         val i = FIELD_INDEX[k] ?: continue
         if (v is JsonNull) continue
+        // A drawing keeps its good shapes; the ones left out are listed.
+        if (k == "draw") {
+            val p = mutableListOf<String>()
+            if (parseDrawing(v, p) != null) good[k] = v
+            problems += p
+            continue
+        }
         val ok = runCatching { WebJson.decodeFromJsonElement<ViewState>(JsonObject(mapOf(k to v))) }.isSuccess
         val bad = if (!ok) "isn't ${expected(VIEW.getElementDescriptor(i).kind)}" else invalid(k, v)
         if (bad == null) good[k] = v else problems += "$k: ${shown(v)} $bad"

@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import dev.ryly.deck.web.HaEntity
 import dev.ryly.deck.web.HaStatus
+import dev.ryly.deck.web.InstalledPlugin
 import dev.ryly.deck.web.PluginDto
 import dev.ryly.deck.web.ViewState
 import kotlinx.serialization.json.Json
@@ -21,6 +22,16 @@ const val PROTOCOL_VERSION = 1
 /** TCP port the desktop listens on (TLS WebSocket at [WS_PATH]). Also used for `adb reverse`. */
 const val DEFAULT_PORT = 47811
 const val WS_PATH = "/deck"
+
+/**
+ * The desktop relays requests to its installed plugins at RELAY_PATH/<plugin>/<path> (HTTP) and
+ * RELAY_WS_PATH/<plugin>/<path> (WebSocket) on the same TLS port, for paired decks only: they send
+ * their id and pairing token in these headers.
+ */
+const val RELAY_PATH = "/p"
+const val RELAY_WS_PATH = "/pws"
+const val RELAY_DECK_HEADER = "X-Deck-Id"
+const val RELAY_TOKEN_HEADER = "X-Deck-Token"
 
 /** mDNS / DNS-SD service type (Android NsdManager form; JmDNS appends ".local."). */
 const val MDNS_TYPE = "_deck._tcp"
@@ -125,7 +136,10 @@ sealed interface DeckMsg {
     @Serializable @SerialName("ha.entities")
     data class HaEntities(val entities: List<HaEntity> = emptyList(), val error: String? = null, val instanceId: String? = null) : DeckMsg
 
-    /** Asks the desktop to come to the front and walk the user through setting up [id] ([SetupNeed.id]). */
+    /**
+     * Asks the desktop to come to the front and walk the user through setting up [id] ([SetupNeed.id]),
+     * or show installed plugin <x>'s page for "[PLUGIN_SETUP_PREFIX]<x>".
+     */
     @Serializable @SerialName("setup.open")
     data class OpenSetup(val id: String) : DeckMsg
 }
@@ -252,6 +266,13 @@ sealed interface PcMsg {
     /** What still needs setting up on the desktop, sent on connect and when it changes (empty: nothing). */
     @Serializable @SerialName("setup")
     data class Setup(val needs: List<SetupNeed> = emptyList()) : PcMsg
+
+    /**
+     * The plugins installed on this desktop, sent on connect and when they change. The deck reaches
+     * them through this desktop ([RELAY_PATH]); their URLs are `desktop://` ones (web/WebConfig.kt).
+     */
+    @Serializable @SerialName("plugins.installed")
+    data class Installed(val plugins: List<InstalledPlugin> = emptyList()) : PcMsg
 }
 
 /**
@@ -268,6 +289,9 @@ data class SetupNeed(
     /** [dev.ryly.deck.data.WidgetType] names that don't work until it's set up. */
     val types: List<String> = emptyList(),
 )
+
+/** [DeckMsg.OpenSetup] for an installed plugin's page on its desktop. */
+const val PLUGIN_SETUP_PREFIX = "plugin:"
 
 /** The first setup a widget of [type] (a WidgetType name) still needs on its desktop, if any. */
 fun List<SetupNeed>.forType(type: String): SetupNeed? = firstOrNull { type in it.types }

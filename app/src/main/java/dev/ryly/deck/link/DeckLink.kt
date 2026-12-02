@@ -73,10 +73,27 @@ class PcConn(pc: PairedPc) {
     var watching by mutableStateOf(false); internal set
     /** What still needs setting up on the desktop before some of its widgets work ([PcMsg.Setup]). */
     var setup by mutableStateOf<List<dev.ryly.deck.protocol.SetupNeed>>(emptyList()); internal set
+    /** Plugins installed on the desktop ([PcMsg.Installed]); kept while it's offline, so their widgets keep their look. */
+    var installed by mutableStateOf<List<dev.ryly.deck.web.InstalledPlugin>>(emptyList()); internal set
+    /** Where the current connection goes (127.0.0.1 over USB), for the plugin relay. */
+    @Volatile internal var address: Pair<String, Int>? = null
     internal var socket: WebSocket? = null
     internal var job: Job? = null
     internal val kick = Channel<Unit>(Channel.CONFLATED)
 }
+
+/**
+ * A desktop's plugin relay as reachable now: [hostPort] of its connection, its pinned certificate
+ * ([ssl], [trust]), and this deck's id and token, which the relay checks.
+ */
+class RelayConn(
+    val hostPort: String,
+    val fingerprint: String,
+    val ssl: javax.net.ssl.SSLSocketFactory,
+    val trust: X509TrustManager,
+    val deckId: String,
+    val token: String,
+)
 
 /** Pairing in progress; [code] appears once the desktop answers. */
 class Pairing(val target: FoundPc) {
@@ -261,6 +278,28 @@ class DeckLink(
 
     private fun online() = pcs.filter { it.status == LinkStatus.ONLINE }
 
+    // --- plugin relay -----------------------------------------------------------------------
+
+    private val relaySsl = mutableMapOf<String, Pair<javax.net.ssl.SSLSocketFactory, X509TrustManager>>()
+
+    /**
+     * How to reach desktop [pcId]'s plugin relay right now, over the same address and pinned
+     * certificate as its connection; null while it's offline. Any thread.
+     */
+    fun relay(pcId: String): RelayConn? {
+        val c = pcs.find { it.pc.id == pcId }?.takeIf { it.status == LinkStatus.ONLINE } ?: return null
+        val (host, port) = c.address ?: return null
+        val fp = c.pc.fingerprint
+        val (ssl, trust) = synchronized(relaySsl) {
+            relaySsl.getOrPut(fp) {
+                val t = PinningTrustManager(fp)
+                SSLContext.getInstance("TLS").apply { init(null, arrayOf(t), SecureRandom()) }.socketFactory to t
+            }
+        }
+        val hostPort = if (':' in host) "[${host.substringBefore('%')}]:$port" else "$host:$port"
+        return RelayConn(hostPort, fp, ssl, trust, store.deviceId, c.pc.token)
+    }
+
     /** Some desktop's window is open, so the deck keeps its widgets live for its editor. */
     val watched: Boolean get() = pcs.any { it.watching && it.status == LinkStatus.ONLINE }
 
@@ -323,6 +362,7 @@ class DeckLink(
                 }
                 c.status = LinkStatus.OFFLINE
                 c.socket = null
+                c.address = null
                 c.obs = ObsState()
                 c.obsLevels = emptyMap()
                 c.ai = dev.ryly.deck.protocol.AiState()
@@ -351,6 +391,7 @@ class DeckLink(
                         is PcMsg.Welcome -> {
                             if (m.pcId != c.pc.id) break // someone else's desktop on this address
                             online = true
+                            c.address = host to port
                             c.status = LinkStatus.ONLINE
                             c.viaUsb = usb
                             c.commands = m.commands
@@ -372,6 +413,7 @@ class DeckLink(
                         is PcMsg.ObsLevels -> c.obsLevels = m.levels
                         is PcMsg.Ai -> c.ai = m.state
                         is PcMsg.Setup -> c.setup = m.needs
+                        is PcMsg.Installed -> c.installed = m.plugins
                         is PcMsg.Watching -> c.watching = m.on
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
                         is PcMsg.Edit -> onEdit(m.op)

@@ -189,7 +189,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                                     when {
                                         glyph != null -> Ico(GLYPHS.getValue(glyph), tint = c.onSurface)
                                         app != null -> Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
-                                        else -> Ico(defaultGlyph(w.withPlugin(vm.plugins.plugins)), tint = c.onSurface)
+                                        else -> Ico(defaultGlyph(w.withPlugin(vm.plugins.all)), tint = c.onSurface)
                                     }
                                 }
                             }
@@ -254,7 +254,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                 }
                 if (w.type.canConfirm) {
                     // Stored only when it differs from what the source (or plugin) asks for.
-                    val resolved = w.withPlugin(vm.plugins.plugins)
+                    val resolved = w.withPlugin(vm.plugins.all)
                     val source = resolved.copy(opts = resolved.opts - "confirm").confirms(vm.web.views[w.id].takeIf { w.type.web })
                     SwitchLine("Confirm taps", resolved.confirms(vm.web.views[w.id].takeIf { w.type.web })) {
                         set(w.withOpt("confirm", if (it == source) null else if (it) "1" else "0"))
@@ -563,10 +563,10 @@ private fun ProblemList(problems: List<String>) {
 /** A plugin widget's options, as its manifest describes them. */
 @Composable
 private fun PluginFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
-    val entry = dev.ryly.deck.web.pluginEntry(w, vm.plugins.plugins)
+    val entry = dev.ryly.deck.web.pluginEntry(w, vm.plugins.all)
     if (entry == null) {
         // The manifest hasn't loaded, or no longer has this widget: it keeps running as it was added.
-        if (vm.plugins.plugins.find { it.url == w.opt("plugin") }?.manifest != null) {
+        if (vm.plugins.all.find { it.url == w.opt("plugin") }?.manifest != null) {
             Text("The plugin no longer has this widget", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return

@@ -140,6 +140,7 @@ import dev.ryly.deck.data.UI_SCALE_STEP
 import dev.ryly.deck.link.FoundPc
 import dev.ryly.deck.link.LinkStatus
 import dev.ryly.deck.protocol.DEFAULT_PORT
+import dev.ryly.deck.protocol.PLUGIN_SETUP_PREFIX
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -768,6 +769,17 @@ private fun IntegrationsSection(vm: MainViewModel) {
 
     Group("Plugins") {
         val reg = vm.plugins
+        // Installed on a desktop: managed there, so a tap opens its page on that desktop.
+        reg.all.filter { it.desktop != null }.forEach { p ->
+            val pc = vm.link.pc(p.desktop)
+            ActionRow(
+                Res.drawable.ic_g_extension,
+                pluginName(p),
+                description = listOfNotNull(pc?.pc?.name?.let { "On $it" }, p.error).joinToString(" · "),
+                detail = if (p.error != null) "Error" else p.manifest?.widgets?.size?.let { if (it == 1) "1 widget" else "$it widgets" },
+                enabled = pc?.status == dev.ryly.deck.link.LinkStatus.ONLINE,
+            ) { vm.link.openSetup(p.desktop!!, PLUGIN_SETUP_PREFIX + p.url.substringAfter("://").substringBefore('.')) }
+        }
         reg.plugins.forEach { p ->
             // Removing takes a second press within 3 s; its widgets keep running as they were added.
             var armed by remember(p.url) { mutableStateOf(false) }
@@ -790,8 +802,8 @@ private fun IntegrationsSection(vm: MainViewModel) {
         if (reg.plugins.isNotEmpty()) ActionRow(Res.drawable.ic_g_refresh, "Reload plugins") { reg.refresh() }
         ActionRow(
             Res.drawable.ic_add,
-            "Add plugin",
-            description = if (reg.plugins.isEmpty()) "Widgets from a server on your network" else null,
+            "Add plugin by address",
+            description = if (reg.all.isEmpty()) "Widgets from a server on your network. Install plugins from a desktop's Integrations tab" else null,
         ) { vm.panel = Panel.AddPlugin() }
     }
 }

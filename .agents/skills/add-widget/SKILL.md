@@ -9,7 +9,7 @@ Do every step in order. Each one ends with a check; don't move on until it passe
 
 ## 1. Decide what it is
 
-Pick the widget's **kind** (`Kind`: button, toggle, slider, display, label, media, progress, picture) and its **source**: this device, a desktop (`remote = true`), an integration (Home Assistant: `ha = true`; OBS and AI usage are remote), or the web (`web = true`). Reuse an existing kind's look before inventing one.
+Pick the widget's **kind** (`Kind`: button, toggle, slider, display, label, media, progress, picture, drawing) and its **source**: this device, a desktop (`remote = true`), an integration (Home Assistant: `ha = true`; OBS and AI usage are remote), or the web (`web = true`). Reuse an existing kind's look before inventing one.
 
 Done when you can say the kind, the source, its smallest, largest and default size, and what a tap or drag does.
 
