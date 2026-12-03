@@ -2,6 +2,7 @@ package dev.ryly.deck.ui.common
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -137,9 +138,13 @@ internal fun DrawingWidget(
                     }
                 },
         )
-        // Nothing to draw yet (no source, or a preview in Add widget): the type's icon, faintly.
+        // Nothing to draw yet (no source, or a preview in Add widget): the type's icon, faintly,
+        // with the preview's name, so a plugin's drawings can be told apart.
         if (drawing == null) {
-            Ico(w.iconOr(w.type.iconRes.glyph), Modifier.align(Alignment.Center), tint = colors.onContainer.copy(alpha = 0.4f), size = 40.dp)
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Ico(w.iconOr(w.type.iconRes.glyph), tint = colors.onContainer.copy(alpha = 0.4f), size = 40.dp)
+                live.previewLabel?.let { PreviewLabel(it, colors.onContainer, Modifier.padding(top = 6.dp)) }
+            }
         }
     }
 }

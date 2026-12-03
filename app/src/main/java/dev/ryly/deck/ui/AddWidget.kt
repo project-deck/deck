@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui
 
+import dev.ryly.deck.web.where
 import dev.ryly.deck.ui.common.*
 
 import dev.ryly.deck.link.LinkStatus
@@ -189,7 +190,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                         vm.newWidget(t).let { n -> n.copy(w = (pw.w ?: t.defW).coerceAtLeast(t.minW), h = (pw.h ?: t.defH).coerceAtLeast(t.minH), opts = n.opts + opts) }
                     }
                 }
-                items.takeIf { it.isNotEmpty() }?.let { Card(pluginName(p), pluginHost(p), it) }
+                items.takeIf { it.isNotEmpty() }?.let { Card(pluginName(p), p.where { id -> vm.link.pc(id)?.pc?.name }, it) }
             }
         } else {
             s.groups.mapNotNull { g ->

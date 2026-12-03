@@ -33,13 +33,15 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.web.PluginDto
+import dev.ryly.deck.web.host
+import dev.ryly.deck.web.title
 
 // Plugins on the deck: adding one by its address (Settings → Integrations, or Add widget), the
 // same as from a desktop's Integrations tab.
 
-/** A plugin's name: its manifest's, else its host. */
-fun pluginName(p: PluginDto) = p.manifest?.name?.ifBlank { null } ?: pluginHost(p)
-fun pluginHost(p: PluginDto) = p.url.substringAfter("://").substringBefore('/')
+/** A plugin's name: its manifest's, else its desktop's name for it, else its host. */
+fun pluginName(p: PluginDto) = p.title()
+fun pluginHost(p: PluginDto) = p.host()
 
 /** An address as typed, with http:// added when it has no scheme. */
 private fun pluginUrl(text: String): String? {

@@ -74,7 +74,24 @@ data class PluginChoice(val value: String, val title: String = value)
  * by a desktop) have [desktop] set, that desktop's id, and a `desktop://` [url] (see [relayBase]).
  */
 @Serializable
-data class PluginDto(val url: String, val manifest: PluginManifest? = null, val error: String? = null, val desktop: String? = null)
+data class PluginDto(
+    val url: String,
+    val manifest: PluginManifest? = null,
+    val error: String? = null,
+    val desktop: String? = null,
+    /** An installed plugin's name from its desktop, for while it has no manifest (stopped). */
+    val name: String? = null,
+)
+
+/** A plugin's address's host (for an installed plugin, its relay host). */
+fun PluginDto.host(): String = url.substringAfter("://").substringBefore('/')
+
+/** A plugin's name: its manifest's, else its desktop's name for it, else its host. */
+fun PluginDto.title(): String = manifest?.name?.ifBlank { null } ?: name?.ifBlank { null } ?: host()
+
+/** Where a plugin is, under its name: "On <desktop>" for an installed one ([desktopName] by id), else its host. */
+fun PluginDto.where(desktopName: (String) -> String?): String =
+    desktop?.let { id -> desktopName(id)?.let { "On $it" } ?: "On a desktop" } ?: host()
 
 /**
  * A plugin installed on a desktop, as the desktop tells its decks: its manifest while it runs,

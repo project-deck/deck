@@ -130,6 +130,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     dev.ryly.deck.web.relayBase(pc.pc.id, ip.id), ip.manifest,
                     error = if (away) "${pc.pc.name} is offline" else if (ip.running) null else ip.error ?: "Stopped",
                     desktop = pc.pc.id,
+                    name = ip.name,
                 )
             }
         }

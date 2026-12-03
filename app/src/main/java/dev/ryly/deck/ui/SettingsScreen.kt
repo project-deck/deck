@@ -772,12 +772,18 @@ private fun IntegrationsSection(vm: MainViewModel) {
         // Installed on a desktop: managed there, so a tap opens its page on that desktop.
         reg.all.filter { it.desktop != null }.forEach { p ->
             val pc = vm.link.pc(p.desktop)
+            val online = pc?.status == dev.ryly.deck.link.LinkStatus.ONLINE
             ActionRow(
                 Res.drawable.ic_g_extension,
                 pluginName(p),
-                description = listOfNotNull(pc?.pc?.name?.let { "On $it" }, p.error).joinToString(" · "),
-                detail = if (p.error != null) "Error" else p.manifest?.widgets?.size?.let { if (it == 1) "1 widget" else "$it widgets" },
-                enabled = pc?.status == dev.ryly.deck.link.LinkStatus.ONLINE,
+                // While its desktop is away, that's the whole story; otherwise why the plugin isn't running.
+                description = listOfNotNull(pc?.pc?.name?.let { "On $it" }, p.error.takeIf { online }).joinToString(" · "),
+                detail = when {
+                    !online -> "Offline"
+                    p.error != null -> "Error"
+                    else -> p.manifest?.widgets?.size?.let { if (it == 1) "1 widget" else "$it widgets" }
+                },
+                enabled = online,
             ) { vm.link.openSetup(p.desktop!!, PLUGIN_SETUP_PREFIX + p.url.substringAfter("://").substringBefore('.')) }
         }
         reg.plugins.forEach { p ->

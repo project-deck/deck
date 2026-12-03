@@ -90,6 +90,8 @@ import dev.ryly.deck.ui.common.WidgetPreview
 import dev.ryly.deck.ui.common.asPreview
 import dev.ryly.deck.web.PluginDto
 import dev.ryly.deck.web.PluginWidget
+import dev.ryly.deck.web.title
+import dev.ryly.deck.web.where
 import dev.ryly.deck.web.pluginOpts
 import dev.ryly.deck.web.viewType
 import kotlinx.coroutines.launch
@@ -153,8 +155,7 @@ private class PluginsSource(
 private fun span(cells: Int): Dp = CELL * cells + GAP * (cells - 1)
 private fun cardWidth(cols: Int): Dp = span(cols) + CARD_PAD * 2
 
-internal fun pluginName(p: PluginDto) = p.manifest?.name?.ifBlank { null } ?: p.url.substringAfter("://").substringBefore('/')
-private fun pluginHost(p: PluginDto) = p.url.substringAfter("://").substringBefore('/')
+internal fun pluginName(p: PluginDto) = p.title()
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -424,7 +425,7 @@ fun AddWidgetShelf(
                                                         Packing.narrowest(sizes, 2, sizes.sumOf { it.first }.coerceAtLeast(1))!!
                                                     }
                                                     PluginGroupCard(
-                                                        p, items, sizes, block,
+                                                        p, p.where { id -> desktops.find { it.id == id }?.name }, items, sizes, block,
                                                         previewEnv, info, pageLook, layout, st,
                                                         onAdd = { pw, t -> addPluginWidget(p, pw, t) },
                                                     )
@@ -570,6 +571,7 @@ private fun GroupCard(
 @Composable
 private fun PluginGroupCard(
     p: PluginDto,
+    where: String,
     items: List<Pair<PluginWidget, WidgetType>>,
     sizes: List<Pair<Int, Int>>,
     block: PackedBlock,
@@ -588,7 +590,7 @@ private fun PluginGroupCard(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(CARD_PAD),
         ) {
-            CardHeader(pluginName(p), pluginHost(p))
+            CardHeader(pluginName(p), where)
             Box(Modifier.size(span(block.cols), span(2))) {
                 items.forEachIndexed { i, (pw, t) ->
                     key(pw.id) {
