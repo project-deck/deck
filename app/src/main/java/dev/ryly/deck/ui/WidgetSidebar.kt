@@ -410,28 +410,30 @@ private fun RemoteFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
             Field("Sends") { Choice(listOf(false to "Shortcut", true to "Text"), text) { set(w.withOpt("mode", if (it) "text" else null)) } }
             if (text) {
                 var value by remember(w.id) { mutableStateOf(w.opt("text").orEmpty()) }
-                KeyboardField("Text") {
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = { value = it.take(2000); set(w.withOpt("text", value.ifEmpty { null })) },
-                        placeholder = { Text("Text") },
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                Field("Text") {
+                    KeyboardField("Text") {
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { value = it.take(2000); set(w.withOpt("text", value.ifEmpty { null })) },
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             } else {
                 var value by remember(w.id) { mutableStateOf(w.opt("keys").orEmpty()) }
                 val valid = value.isBlank() || KeyNames.normalize(value) != null
-                KeyboardField("ctrl+shift+m") {
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = { value = it.take(60); KeyNames.normalize(value)?.let { k -> set(w.withOpt("keys", k)) } },
-                        placeholder = { Text("ctrl+shift+m") },
-                        isError = !valid,
-                        singleLine = true,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                Field("Keys", note = "Like ctrl+shift+m") {
+                    KeyboardField("Keys") {
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { value = it.take(60); KeyNames.normalize(value)?.let { k -> set(w.withOpt("keys", k)) } },
+                            isError = !valid,
+                            singleLine = true,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
             }
@@ -535,17 +537,6 @@ private fun SwitchLine(title: String, checked: Boolean, onChange: (Boolean) -> U
     }
 }
 
-@Composable
-private fun Field(title: String, content: @Composable () -> Unit) {
-    Column {
-        Text(
-            title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 10.dp),
-        )
-        content()
-    }
-}
-
 /** A source's problems, one per line, in the error color. */
 @Composable
 private fun ProblemList(problems: List<String>) {
@@ -592,7 +583,6 @@ private fun PluginFields(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
                     OutlinedTextField(
                         value = value,
                         onValueChange = { put(it.take(500)) },
-                        placeholder = { Text(o.default ?: o.title) },
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = if (o.type == "number") androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Text,

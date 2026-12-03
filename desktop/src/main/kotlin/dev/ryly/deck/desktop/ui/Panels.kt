@@ -76,6 +76,8 @@ import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.ui.common.Field
+import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.web.withPlugin
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
@@ -178,7 +180,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
             SetupNotice(n, "this desktop") { hub.openSetup(n.id) }
         }
         if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
-            LocalText("Text", w.id, w.label, 40, placeholder = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
+            LocalText("Text", w.id, w.label, 40, default = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
         }
         // What it acts on: this desktop, an endpoint, Home Assistant.
         when (t) {
@@ -238,7 +240,7 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                             ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
                         else -> null
                     }
-                    LocalText(null, w.id, w.label, 24, placeholder = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
+                    LocalText(null, w.id, w.label, 24, default = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
                 }
             }
         }
@@ -313,9 +315,15 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
     if (pickingBadge) GlyphPicker(w.opt("badgeGlyph"), onDismiss = { pickingBadge = false }) { set(w.withOpt("badgeGlyph", it)); pickingBadge = false }
 }
 
-/** A text field that keeps its own value while typing (the deck's echo would otherwise move the cursor). */
+/**
+ * A text field that keeps its own value while typing (the deck's echo would otherwise move the cursor).
+ * [default] shows in the empty field, only when empty means that value; examples go in [note], below it.
+ */
 @Composable
-internal fun LocalText(title: String?, key: Long, initial: String, max: Int, placeholder: String? = null, singleLine: Boolean = true, onChange: (String) -> Unit) {
+internal fun LocalText(
+    title: String?, key: Long, initial: String, max: Int, default: String? = null, note: String? = null,
+    small: Boolean = false, singleLine: Boolean = true, onChange: (String) -> Unit,
+) {
     var text by remember(key) { mutableStateOf(initial) }
     var focused by remember { mutableStateOf(false) }
     // Undo, Redo or an edit on the deck: show the new text, unless the user is typing here.
@@ -323,10 +331,10 @@ internal fun LocalText(title: String?, key: Long, initial: String, max: Int, pla
     val field = @Composable {
         OutlinedTextField(
             text, { text = it.take(max); onChange(text) }, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, singleLine = singleLine,
-            placeholder = placeholder?.let { { Text(it) } }, shape = RoundedCornerShape(20.dp),
+            placeholder = default?.let { { Text(it) } }, shape = RoundedCornerShape(20.dp),
         )
     }
-    if (title != null) Field(title) { field() } else field()
+    if (title != null) Field(title, note = note, small = small) { field() } else Column { field(); note?.let { FieldNote(it) } }
 }
 
 /** The widget acts on another desktop paired with the deck: only that desktop (or the deck) can set it up. */
@@ -589,25 +597,22 @@ private fun CommandField(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> U
 fun CommandDialog(initial: CommandDto, onDismiss: () -> Unit, onSave: (CommandDto) -> Unit) {
     var name by remember { mutableStateOf(initial.name) }
     var command by remember { mutableStateOf(initial.command) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Ico(Res.drawable.ic_g_terminal) },
-        title = { Text(if (initial.command.isEmpty()) "New command" else "Edit command") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(16.dp))
-                OutlinedTextField(
-                    command, { command = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("Command") },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                    shape = RoundedCornerShape(16.dp),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton({ onSave(initial.copy(name = name.ifBlank { command.take(24) }, command = command)) }, enabled = command.isNotBlank()) { Text("Save") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
+    val adding = initial.command.isEmpty()
+    // Enter adds a line to the command, so it doesn't save.
+    FormDialog(
+        if (adding) "New command" else "Edit command", onDismiss,
+        action = if (adding) "Add" else "Save", enabled = command.isNotBlank(), enterSubmits = false,
+        onAction = { onSave(initial.copy(name = name.ifBlank { command.take(24) }, command = command)) },
+    ) {
+        Field("Name") { OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, shape = RoundedCornerShape(20.dp)) }
+        Field("Command") {
+            OutlinedTextField(
+                command, { command = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                shape = RoundedCornerShape(20.dp),
+            )
+        }
+    }
 }
 
 @Composable

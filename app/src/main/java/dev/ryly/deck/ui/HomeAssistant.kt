@@ -170,10 +170,9 @@ private fun HaSetup(
                     var text by remember { mutableStateOf(url?.substringAfter("://").orEmpty()) }
                     Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         InlineKeyboard {
-                            KeyboardField("homeassistant.local:8123") {
+                            KeyboardField("Address") {
                                 OutlinedTextField(
                                     text, { text = it.take(200).trim() }, Modifier.weight(1f),
-                                    placeholder = { Text("homeassistant.local:8123") },
                                     singleLine = true, shape = RoundedCornerShape(20.dp),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                                     keyboardActions = KeyboardActions(onGo = { begin(text) }),
@@ -185,6 +184,7 @@ private fun HaSetup(
                             if (checking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Sign in")
                         }
                     }
+                    if (url == null) FieldNote("Usually homeassistant.local:8123", Modifier.padding(start = 8.dp, bottom = 8.dp))
                     val instError = instanceId?.let { ha.status.instance(it)?.error }
                     (error ?: instError?.takeIf { url != null })?.let {
                         Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))

@@ -911,12 +911,11 @@ fun AddDesktopPanel(vm: MainViewModel) {
                     Group("Connect by address") {
                         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             InlineKeyboard {
-                                KeyboardField("192.168.1.10") {
+                                KeyboardField("Address") {
                                     OutlinedTextField(
                                         address,
                                         { address = it.take(120).trim(); addressError = null },
                                         Modifier.weight(1f),
-                                        placeholder = { Text("192.168.1.10") },
                                         singleLine = true,
                                         shape = RoundedCornerShape(20.dp),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),

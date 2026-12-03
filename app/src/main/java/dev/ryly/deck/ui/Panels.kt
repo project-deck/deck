@@ -404,18 +404,22 @@ private fun NewCommandPanel(vm: MainViewModel, w: Widget) {
     var command by remember { mutableStateOf("") }
     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("New command", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp))
-        KeyboardField("Name") {
-            OutlinedTextField(
-                name, { name = it.take(40) }, Modifier.fillMaxWidth().focusRequester(autoFocus()),
-                placeholder = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(20.dp),
-            )
+        Field("Name") {
+            KeyboardField("Name") {
+                OutlinedTextField(
+                    name, { name = it.take(40) }, Modifier.fillMaxWidth().focusRequester(autoFocus()),
+                    singleLine = true, shape = RoundedCornerShape(20.dp),
+                )
+            }
         }
-        KeyboardField("Command") {
-            OutlinedTextField(
-                command, { command = it.take(2000) }, Modifier.fillMaxWidth(),
-                placeholder = { Text("Command") }, minLines = 3, shape = RoundedCornerShape(20.dp),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-            )
+        Field("Command") {
+            KeyboardField("Command") {
+                OutlinedTextField(
+                    command, { command = it.take(2000) }, Modifier.fillMaxWidth(),
+                    minLines = 3, shape = RoundedCornerShape(20.dp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                )
+            }
         }
         MenuItem(Res.drawable.ic_check, "Save") {
             val src = w.src ?: return@MenuItem

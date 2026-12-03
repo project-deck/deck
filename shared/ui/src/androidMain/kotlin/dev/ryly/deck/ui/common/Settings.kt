@@ -170,7 +170,27 @@ private class LastSetting {
     var row: FocusRequester? = null
     var group: String? = null
     var bring: BringIntoViewRequester? = null
+
+    /**
+     * Focus came into the page from its tab and hasn't moved to another row since, so Left goes
+     * back to the tab (gamepad rule 3). Moving Up or Down hands Left to the group's link instead.
+     */
+    var fromTab = false
+        private set
+    private var entering = false
+    private var entryRow: FocusRequester? = null
+
+    /** Focus is going into the page: from its tab, or from elsewhere (a group's link). */
+    fun enter(fromTab: Boolean) {
+        this.fromTab = fromTab
+        entering = fromTab
+        entryRow = null
+    }
+
     fun forSection(sec: Any, toc: SettingsToc): (FocusRequester, BringIntoViewRequester, String?) -> Unit = { r, b, g ->
+        // The first row focused after going in from the tab is where focus landed; any other row
+        // means it moved. The same row again (back from a popup) isn't a move.
+        if (entering) { entering = false; entryRow = r } else if (r != entryRow) fromTab = false
         section = sec; row = r; bring = b; group = g
         toc.focused = g
         toc.picked = null
@@ -268,7 +288,8 @@ fun <S : Any> SettingsShell(
     }
 
     /** Right from the settings tabs: back to the last focused setting, or the top after a tab change. */
-    fun focusSection() {
+    fun focusSection(fromTab: Boolean = true) {
+        lastSetting.enter(fromTab)
         openFor = selected()
         val row = lastSetting.row.takeIf { lastSetting.section == selected() }
         if (row != null && runCatching { row.requestFocus() }.getOrDefault(false)) return
@@ -312,11 +333,12 @@ fun <S : Any> SettingsShell(
 
     /** Right from a group's link: the setting last focused in that group, or its first one. */
     fun focusGroup(sec: S, title: String) {
+        lastSetting.enter(fromTab = false)
         val row = lastSetting.row.takeIf { lastSetting.section == sec && lastSetting.group == title }
         if (row != null && runCatching { row.requestFocus() }.getOrDefault(false)) return
         val first = tocs.getValue(sec).first[title]
         if (first != null && runCatching { first.requestFocus() }.getOrDefault(false)) return
-        focusSection()
+        focusSection(fromTab = false)
     }
 
     // Opening Settings focuses the selected tab. After a tab change (L1/R1, a tap) focus goes to
@@ -356,7 +378,7 @@ fun <S : Any> SettingsShell(
                         Spacer(Modifier.width(8.dp))
                         Text("Settings", style = MaterialTheme.typography.headlineSmall)
                     }
-                    // Left from the content lands on the highlighted group link, or the selected tab (the page handles it).
+                    // Left from the content lands back on the tab, or on the highlighted group link once focus has moved (the page handles it).
                     // Right from the tabs returns to the setting last focused in this section (reversible).
                     Column(
                         Modifier
@@ -403,6 +425,7 @@ fun <S : Any> SettingsShell(
                                 openFor = sec
                                 if (narrow) panes.pageOpen = true
                                 if (inputMode != InputMode.Touch) {
+                                    lastSetting.enter(fromTab = !narrow)
                                     if (narrow) scope.launch { kotlinx.coroutines.delay(60); focusSectionTop() } else focusSectionTop()
                                 }
                             }
@@ -415,7 +438,7 @@ fun <S : Any> SettingsShell(
                             selectOnFocus = false,
                             modifier = Modifier.onKeyEvent {
                                 if (!narrow && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
-                                    focusSection()
+                                    focusSection(fromTab = false)
                                     true
                                 } else false
                             },
@@ -465,10 +488,12 @@ fun <S : Any> SettingsShell(
                                         }
                                     }
                                     .onFocusChanged { if (!it.hasFocus) toc.focused = null }
-                                    // Left goes to the link of the group being read, or to the tab.
+                                    // Left goes back to the tab if focus hasn't moved since coming
+                                    // from it, else to the link of the group being read.
                                     .onKeyEvent {
                                         if (narrow || it.type != KeyEventType.KeyDown || it.key != Key.DirectionLeft) return@onKeyEvent false
-                                        focusCurrentLink(sec) || runCatching { selectedTab.requestFocus() }.getOrDefault(false)
+                                        val tab = { runCatching { selectedTab.requestFocus() }.getOrDefault(false) }
+                                        (lastSetting.fromTab && tab()) || focusCurrentLink(sec) || tab()
                                     }
                                     .focusGroup()
                                     .verticalScroll(scroll)

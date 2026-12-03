@@ -42,6 +42,8 @@ import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.desktop.sys.Autostart
 import dev.ryly.deck.protocol.CommandDto
 import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.Field
+import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.Ico
 import org.jetbrains.compose.resources.DrawableResource
 import java.text.SimpleDateFormat
@@ -87,7 +89,7 @@ fun CommandsScreen(hub: Hub) {
     var editing by remember { mutableStateOf<CommandDto?>(null) }
     Page("Commands", action = {
         Button({ editing = CommandDto(UUID.randomUUID().toString(), "", "") }, shapes = ButtonDefaults.shapes()) {
-            Ico(Res.drawable.ic_add, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("New")
+            Ico(Res.drawable.ic_add, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("New command")
         }
     }) {
         if (!hub.config.allowCommands) {

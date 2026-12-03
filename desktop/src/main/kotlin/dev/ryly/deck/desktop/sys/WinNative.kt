@@ -26,6 +26,7 @@ internal object WinNative {
         fun CoInitializeEx(reserved: Pointer?, flags: Int): Int
         fun CoCreateInstance(clsid: Pointer, outer: Pointer?, context: Int, iid: Pointer, out: PointerByReference): Int
         fun CoTaskMemFree(p: Pointer?)
+        fun CoUninitialize()
     }
 
     @Suppress("FunctionName")

@@ -60,21 +60,22 @@ enum class Integration(val icon: DrawableResource, val title: String, val onDeck
     SECRETS(Res.drawable.ic_g_lock, "Secrets", true),
     OBS(Res.drawable.ic_g_videocam, "OBS", false),
     AI(Res.drawable.ic_g_auto_awesome, "AI usage", false),
-    /** Installing a plugin; each installed one is listed above it (AppNav.plugin). */
-    INSTALL(Res.drawable.ic_add, "Install plugin", false),
 }
 
-/** Where the window is: a tab, the integration it shows, or the Add deck wizard over them. */
+/** Where the window is: a tab, the integration it shows, or the Add deck wizard over them, and the Add plugin popup. */
 class AppNav {
     var tab by mutableStateOf(Tab.DECK)
     var integration by mutableStateOf(Integration.HA)
     /** An installed plugin's page, shown instead of [integration] while set. */
     var plugin by mutableStateOf<String?>(null)
     var addingDeck by mutableStateOf(false)
+    /** The Add plugin popup is open, on this source. */
+    var addingPlugin by mutableStateOf<PluginSource?>(null)
 
     fun show(t: Tab) { tab = t; addingDeck = false }
     fun open(i: Integration) { integration = i; plugin = null; show(Tab.INTEGRATIONS) }
     fun openPlugin(id: String) { plugin = id; show(Tab.INTEGRATIONS) }
+    fun addPlugin(from: PluginSource = PluginSource.GITHUB) { addingPlugin = from }
 }
 
 /** For screens that link elsewhere (an inspector's Connect, Add widget's Set up). */

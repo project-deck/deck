@@ -6,7 +6,7 @@ Settings appear in two places: full-screen Settings pages (with the settings tab
 
 - **A vertical list of uniform rows.** Settings pages are split into titled groups.
 - **Order by use:** common and shared settings at the top, advanced and rare ones at the bottom. A setting that affects others goes above them.
-- **Group links.** A settings tab lists its page's groups under it (`RailEntry` in `shared/ui/.../common/Rail.kt`), so keep group titles short and unique within the tab. Moving between tabs with the gamepad keeps the links closed; A or Right goes into the page and opens them, and Left from a row goes back to the highlighted link.
+- **Group links.** A settings tab lists its page's groups under it (`RailEntry` in `shared/ui/.../common/Rail.kt`), so keep group titles short and unique within the tab. Moving between tabs with the gamepad keeps the links closed; A or Right goes into the page and opens them. Left goes back to the tab until focus moves Up or Down in the page; after that it goes to the highlighted link.
 - **Settings live with their screen.** A screen's settings go in that screen's tab (Home settings in Home, Deck mode settings in Deck).
 - **Hide what has no effect, gray out what's unavailable.** Hide a setting when another setting makes it pointless (with "Show icon" off, there's no icon picker). Gray it out when it's unavailable for an outside reason (no root, the desktop is offline, a permission is missing).
 - **Sensible defaults.** New options default to what most people want, and extras default to off. New things copy the current ones (a new page copies the current page's colors).
@@ -39,3 +39,13 @@ Each setting is one row and one focus stop: its name on the left, its current va
 - **B, or the keyboard's Enter, Done or Send button, closes the keyboard and only the keyboard.** A common bug is B closing the whole popup instead.
 - **Closing the keyboard returns focus to the row.**
 - In code, use `InlineKeyboard` from `app/.../ui/Focus.kt`.
+
+### Text fields
+
+An empty field must look empty. Text inside a field reads as a value someone already typed.
+
+- **The label goes above the field, never inside it.** Use `Field` (`shared/ui/.../common/Field.kt`), or let the group's title name it when the group holds only that field. Never use Material's floating `label`, or a placeholder that repeats the name.
+- **No examples inside the field.** If it isn't clear what to type, first try a clearer label ("Refresh every" instead of "Refresh"). If that isn't enough, put a short note under the field (`Field`'s `note`, or `FieldNote`): "Like 30s or 5m", "Usually homeassistant.local:8123".
+- **A placeholder only says what an empty field means,** when leaving it empty is a real choice: a widget's default label, "Default" for a service call. Search fields are the other exception: "Search" next to the search icon.
+- **A field inside a labeled group** (Range: Min, Max, Step) gets a small label: `Field(small = true)`.
+- **Deck Keyboard's hint** (`KeyboardField`'s `hint`) follows the same rule: the field's name or what empty means, never an example.

@@ -431,8 +431,8 @@ fun AddWidgetShelf(
                                                     )
                                                 }
                                                 if (s.showAddCard) {
-                                                    ActionCard("Add plugin", "Install one, or add a server you run", Res.drawable.ic_g_extension, "Add in Integrations") {
-                                                        nav.open(Integration.INSTALL)
+                                                    ActionCard("Add plugin", "Install one, or add a server you run", Res.drawable.ic_g_extension, "Add") {
+                                                        nav.addPlugin()
                                                     }
                                                 }
                                             }

@@ -66,6 +66,7 @@ Use these words, with these meanings, in code, UI text, docs and replies. Each t
 **DeckTV** uses Deck's words where the idea is the same (Home, Quick bar, Settings, Edit mode). Its own:
 - **Tile**: one app on DeckTV's Home: its 16:9 **banner**, or its icon and name.
 - **Hidden apps**: the apps that aren't on Home, under the **All apps** button.
+- **Recommendations**: the row of things to watch above Home's apps, from what apps publish to Android's TV provider (**Watch Next** and their **channels**).
 - **Screen saver**: what DeckTV shows when idle. Picked on the **Screen savers screen** (`SaversScreen`).
 - **Home button service**: `HomeService`, the accessibility service that opens DeckTV on Home. Google TV won't let another app be the Home app.
 

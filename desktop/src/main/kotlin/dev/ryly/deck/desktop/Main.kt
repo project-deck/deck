@@ -49,6 +49,7 @@ import dev.ryly.deck.desktop.sys.NativeTray
 import dev.ryly.deck.desktop.sys.SniTray
 import dev.ryly.deck.desktop.sys.WinTray
 import dev.ryly.deck.desktop.ui.AddDeckScreen
+import dev.ryly.deck.desktop.ui.AddPluginDialog
 import dev.ryly.deck.desktop.ui.AppNav
 import dev.ryly.deck.desktop.ui.CommandsScreen
 import dev.ryly.deck.desktop.ui.DEFAULT_LOOK
@@ -271,6 +272,7 @@ private fun App(hub: Hub, onEditing: (DeckInfo?) -> Unit = {}) {
                 }
             }
         }
+        nav.addingPlugin?.let { from -> AddPluginDialog(hub, nav, deck, from) { nav.addingPlugin = null } }
         hub.setupOpen?.let { id -> SetupDialog(hub, id) { hub.setupOpen = null } }
         hub.pairing.firstOrNull()?.let { req ->
             AlertDialog(

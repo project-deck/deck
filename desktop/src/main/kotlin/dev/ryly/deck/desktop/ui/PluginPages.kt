@@ -42,17 +42,20 @@ import androidx.compose.ui.unit.dp
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.desktop.plugins.RunState
+import dev.ryly.deck.desktop.sys.FolderPicker
+import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.Field
+import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.Glyph
 import dev.ryly.deck.ui.common.glyph
 import dev.ryly.deck.ui.common.glyphOf
 import dev.ryly.deck.web.PluginChoice
 import dev.ryly.deck.web.PluginOption
 import kotlinx.coroutines.launch
-import java.io.File
 
 // Installed plugins in the Integrations tab: a page for each (status, settings, updates, its log),
-// and installing one from GitHub or from a folder.
+// and the Add plugin popup (from GitHub, a folder, or by address).
 
 internal fun pluginTitle(hub: Hub, id: String) = hub.plugins.runs[id]?.pkg?.name ?: id
 
@@ -183,7 +186,7 @@ private fun SettingField(hub: Hub, id: String, o: PluginOption, value: String, r
                 val shown = if (choices.none { it.value == value } && value.isNotEmpty()) choices + PluginChoice(value) else choices
                 Dropdown(shown.map { it.value to it.title }, value, empty = if (o.dynamic && !running) "Start the plugin to choose" else "Choose") { set(it) }
                 problem?.let { Text(it, color = c.error, style = MaterialTheme.typography.bodySmall) }
-                o.description?.let { Description(it) }
+                o.description?.let { FieldNote(it) }
             }
             else -> Field(o.title) {
                 var text by remember(id, o.key, value) { mutableStateOf(value) }
@@ -196,17 +199,11 @@ private fun SettingField(hub: Hub, id: String, o: PluginOption, value: String, r
                         { IconAction(Res.drawable.ic_check, "Save") { set(text) } }
                     } else null,
                 )
-                o.description?.let { Description(it) }
+                o.description?.let { FieldNote(it) }
             }
         }
     }
 }
-
-@Composable
-private fun Description(text: String) = Text(
-    text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-)
 
 /** What the plugin printed lately, newest at the bottom. */
 @Composable
@@ -235,63 +232,90 @@ private fun PluginLogView(hub: Hub, id: String) {
     }
 }
 
-/** Installing a plugin: from GitHub, or from a folder on this PC while making one. Also links to adding one by address. */
+/** Where a new plugin comes from: installed from GitHub or a folder (this desktop runs it), or reached by the deck at its address. */
+enum class PluginSource(val label: String) { GITHUB("GitHub"), FOLDER("Folder"), ADDRESS("Address") }
+
+/**
+ * Adding a plugin: installing one from GitHub, from a folder on this PC while making one, or (with a
+ * deck connected) adding one by address. Opened with [AppNav.addPlugin]; [App] shows it.
+ */
 @Composable
-internal fun InstallPlugin(hub: Hub, nav: AppNav, deck: DeckConn?) {
+internal fun AddPluginDialog(hub: Hub, nav: AppNav, deck: DeckConn?, start: PluginSource, onDismiss: () -> Unit) {
     val pm = hub.plugins
     val scope = rememberCoroutineScope()
-    val c = MaterialTheme.colorScheme
+    val sources = PluginSource.entries.filter { it != PluginSource.ADDRESS || deck != null }
+    var source by remember { mutableStateOf(start.takeIf { it in sources } ?: PluginSource.GITHUB) }
     var repo by remember { mutableStateOf("") }
     var folder by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
     var step by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    fun run(f: suspend () -> String) {
+    // Installing runs in this popup's scope: closing it stops the install.
+    fun install(f: suspend () -> String) {
         error = null
         step = "Installing"
         scope.launch {
-            runCatching { f() }.onSuccess { id -> repo = ""; folder = ""; nav.openPlugin(id) }.onFailure { error = it.message ?: it.toString() }
-            step = null
+            runCatching { f() }
+                .onSuccess { id -> onDismiss(); if (nav.tab == Tab.INTEGRATIONS) nav.openPlugin(id) }
+                .onFailure { error = it.message ?: it.toString(); step = null }
         }
     }
-    SectionHeader("From GitHub")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            repo, { repo = it.trim().take(200); error = null }, Modifier.weight(1f), singleLine = true,
-            placeholder = { Text("owner/repo") }, shape = RoundedCornerShape(20.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        FilledTonalButton(
-            { run { pm.installFromGitHub(repo) { step = it } } },
-            enabled = step == null && dev.ryly.deck.desktop.plugins.parseRepo(repo) != null, shapes = ButtonDefaults.shapes(),
-        ) { Text("Install") }
+    val ok = when (source) {
+        PluginSource.GITHUB -> dev.ryly.deck.desktop.plugins.parseRepo(repo) != null
+        PluginSource.FOLDER -> folder.isNotBlank()
+        PluginSource.ADDRESS -> url.startsWith("http://") || url.startsWith("https://")
     }
-    Description("Installs its latest release. Plugins run on this computer with your account's access: install only ones you trust.")
-    SectionHeader("From a folder")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            folder, { folder = it.take(1000); error = null }, Modifier.weight(1f), singleLine = true,
-            placeholder = { Text("Folder with a plugin.json") }, shape = RoundedCornerShape(20.dp),
-            trailingIcon = { IconAction(Res.drawable.ic_folder, "Choose a folder") { chooseFolder()?.let { folder = it } } },
-        )
-        Spacer(Modifier.width(8.dp))
-        FilledTonalButton({ run { pm.installFromFolder(folder) } }, enabled = step == null && folder.isNotBlank(), shapes = ButtonDefaults.shapes()) { Text("Add") }
-    }
-    Description("For making a plugin: it runs from that folder, and Restart picks up your changes.")
-    step?.let { Progress(it) }
-    error?.let { Text(it, color = c.error) }
-    if (deck != null) {
-        SectionHeader("By address")
-        DetailRow("A plugin running elsewhere", "The deck reaches it itself, at its address on your network.") {
-            IconAction(Res.drawable.ic_open_in_new, "Plugins by address") { nav.open(Integration.PLUGINS) }
+    FormDialog(
+        "Add plugin", { if (step == null) onDismiss() },
+        action = if (source == PluginSource.GITHUB) "Install" else "Add",
+        enabled = ok, busy = step != null,
+        onAction = {
+            when (source) {
+                PluginSource.GITHUB -> install { pm.installFromGitHub(repo) { step = it } }
+                PluginSource.FOLDER -> install { pm.installFromFolder(folder) }
+                PluginSource.ADDRESS -> deck?.let { d ->
+                    hub.send(d, PcMsg.AddPlugin(url))
+                    onDismiss()
+                    if (nav.tab == Tab.INTEGRATIONS) nav.open(Integration.PLUGINS)
+                }
+            }
+        },
+    ) {
+        if (sources.size > 1) Choice(sources.map { it to it.label }, source) { if (step == null) { source = it; error = null } }
+        when (source) {
+            PluginSource.GITHUB -> {
+                Field("Repository", note = "Its link, or owner/repo") {
+                    OutlinedTextField(
+                        repo, { repo = it.trim().take(200); error = null }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, enabled = step == null,
+                        shape = RoundedCornerShape(20.dp),
+                    )
+                }
+                FormNote("Installs its latest release. Plugins run on this computer with your account's access: install only ones you trust.")
+            }
+            PluginSource.FOLDER -> {
+                Field("Folder", note = "The one with its plugin.json") {
+                    OutlinedTextField(
+                        folder, { folder = it.take(1000); error = null }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, enabled = step == null,
+                        shape = RoundedCornerShape(20.dp),
+                        trailingIcon = { IconAction(Res.drawable.ic_folder, "Choose a folder", enabled = step == null) {
+                            scope.launch { FolderPicker.choose("Plugin folder")?.let { folder = it; error = null } }
+                        } },
+                    )
+                }
+                FormNote("For making a plugin: it runs from that folder, and Restart picks up your changes.")
+            }
+            PluginSource.ADDRESS -> {
+                Field("Address") {
+                    OutlinedTextField(
+                        url, { url = it.trim() }, Modifier.fillMaxWidth().autoFocus(), singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                    )
+                }
+                FormNote("A plugin running elsewhere. The deck reaches it itself, at its address on your network.")
+            }
         }
+        step?.let { FormNote(it) }
+        error?.let { FormNote(it, error = true) }
     }
 }
 
-/** The system's folder picker. */
-private fun chooseFolder(): String? {
-    val chooser = javax.swing.JFileChooser(File(System.getProperty("user.home"))).apply {
-        fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
-        dialogTitle = "Plugin folder"
-    }
-    return if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile?.path else null
-}

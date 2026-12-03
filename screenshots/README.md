@@ -56,6 +56,11 @@ Reference screenshots of every major page across the **Deck** (Android launcher/
   - [Editor & Page settings](desktop/editor/editor.png)
   - [Add widget panel](desktop/editor/add-widget.png)
   - [Widget inspector](desktop/editor/widget-inspector.png)
+- **Integrations**
+  - [Integrations (Home Assistant)](desktop/integrations/integrations.png)
+    - [Add server](desktop/integrations/add-server.png)
+  - [Add secret](desktop/integrations/add-secret.png)
+  - [Add plugin](desktop/integrations/add-plugin.png)
 - **Commands**
   - [Commands](desktop/commands/commands.png)
 - **Devices**

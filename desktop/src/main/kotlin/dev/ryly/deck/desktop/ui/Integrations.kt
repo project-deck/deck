@@ -48,6 +48,8 @@ import dev.ryly.deck.protocol.ObsState
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.protocol.aiProviderName
 import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.Field
+import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.Glyph
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.glyph
@@ -78,28 +80,27 @@ fun IntegrationsScreen(hub: Hub, deck: DeckConn?, nav: AppNav) {
             }
             Spacer(Modifier.height(16.dp))
             ListLabel("On this desktop")
-            Integration.entries.filter { !it.onDeck && it != Integration.INSTALL }.forEach { i -> Item(i, statusOf(i), plugin == null && i == selected) { nav.open(i) } }
-            // Installed plugins, each with its own page, then installing another.
+            Integration.entries.filter { !it.onDeck }.forEach { i -> Item(i, statusOf(i), plugin == null && i == selected) { nav.open(i) } }
+            // Installed plugins, each with its own page, then adding another.
             hub.plugins.entries.forEach { e ->
                 val s = pluginStatus(hub, e.id)
                 ItemRow(pluginGlyph(hub, e.id), pluginTitle(hub, e.id), Status(s.first, s.second), plugin == e.id) { nav.openPlugin(e.id) }
             }
-            Item(Integration.INSTALL, Status("From GitHub or a folder", Health.OFF), plugin == null && selected == Integration.INSTALL) { nav.open(Integration.INSTALL) }
+            Box(Modifier.padding(start = 14.dp, top = 12.dp)) { AddButton("Add plugin") { nav.addPlugin() } }
         }
         Spacer(Modifier.width(24.dp))
         Surface(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (plugin != null) PluginPage(hub, plugin) { nav.plugin = null; nav.integration = Integration.INSTALL } else when (selected) {
+                if (plugin != null) PluginPage(hub, plugin) { nav.plugin = null; nav.integration = Integration.AI } else when (selected) {
                     Integration.HA -> deck?.let { Detail(selected, "The deck signs in to each server itself.") { HaSetup(hub, it) } }
                     Integration.PLUGINS -> deck?.let { d ->
                         Detail(selected, "Plugins the deck reaches itself, at an address on your network.", trailing = {
                             if (d.plugins.any { it.desktop == null }) IconAction(Res.drawable.ic_g_refresh, "Reload plugins") { hub.send(d, PcMsg.RefreshPlugins) }
-                        }) { PluginsSetup(hub, d) }
+                        }) { PluginsSetup(hub, d, nav) }
                     }
                     Integration.SECRETS -> deck?.let { Detail(selected, "Kept only on the deck. Use one in a web widget as {secret:name}.") { SecretsSetup(hub, it) } }
                     Integration.OBS -> ObsSetup(hub)
                     Integration.AI -> AiSetup(hub)
-                    Integration.INSTALL -> Detail(selected, "Plugins this desktop runs: their widgets work on every paired deck.") { InstallPlugin(hub, nav, deck) }
                 }
             }
         }
@@ -156,7 +157,6 @@ private fun status(hub: Hub, deck: DeckConn?, i: Integration, obs: ObsState, obs
             else -> Status("${all.size} servers", Health.OK)
         }
     }
-    Integration.INSTALL -> Status("", Health.OFF)
     Integration.PLUGINS -> {
         val all = deck!!.plugins.filter { it.desktop == null }
         val failed = all.count { it.error != null }
@@ -224,10 +224,9 @@ internal fun DetailRow(title: String, detail: String?, error: Boolean = false, m
     }
 }
 
-/** Plugins added on the deck by address: each with its URL or error, and a field to add one. */
+/** Plugins added on the deck by address: each with its URL or error, and Add plugin. */
 @Composable
-private fun PluginsSetup(hub: Hub, deck: DeckConn) {
-    var url by remember(deck.id) { mutableStateOf("") }
+private fun PluginsSetup(hub: Hub, deck: DeckConn, nav: AppNav) {
     var removing by remember(deck.id) { mutableStateOf<dev.ryly.deck.web.PluginDto?>(null) }
     deck.plugins.filter { it.desktop == null }.forEach { p ->
         DetailRow(pluginName(p), p.error ?: p.url, error = p.error != null) {
@@ -235,63 +234,54 @@ private fun PluginsSetup(hub: Hub, deck: DeckConn) {
         }
     }
     removing?.let { p -> ConfirmDialog("Remove ${pluginName(p)}?", "Remove", { removing = null }) { hub.send(deck, PcMsg.RemovePlugin(p.url)) } }
-    SectionHeader("Add a plugin")
-    val ok = url.startsWith("http://") || url.startsWith("https://")
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(url, { url = it.trim() }, Modifier.weight(1f), singleLine = true, placeholder = { Text("https://…/deck") }, shape = RoundedCornerShape(20.dp))
-        Spacer(Modifier.width(8.dp))
-        FilledTonalButton({ hub.send(deck, PcMsg.AddPlugin(url)); url = "" }, enabled = ok, shapes = ButtonDefaults.shapes()) { Text("Add") }
-    }
+    Row { AddButton("Add plugin") { nav.addPlugin(PluginSource.ADDRESS) } }
 }
 
 /** Secrets on the deck: names only come back, values only go to it. */
 @Composable
 private fun SecretsSetup(hub: Hub, deck: DeckConn) {
-    var name by remember(deck.id) { mutableStateOf("") }
-    var value by remember(deck.id) { mutableStateOf("") }
+    // The secret being changed, or "" while adding one.
     var editing by remember(deck.id) { mutableStateOf<String?>(null) }
-    var editValue by remember(deck.id) { mutableStateOf("") }
     var deleting by remember(deck.id) { mutableStateOf<String?>(null) }
-    val c = MaterialTheme.colorScheme
     deleting?.let { s -> ConfirmDialog("Delete {secret:$s}?", "Delete", { deleting = null }) { hub.send(deck, PcMsg.SetSecret(s, null)) } }
+    editing?.let { s -> SecretDialog(s.ifEmpty { null }, deck.secrets, { editing = null }) { name, value -> hub.send(deck, PcMsg.SetSecret(name, value)); editing = null } }
     deck.secrets.forEach { s ->
-        if (editing == s) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
-                    .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("{secret:$s}", style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    IconAction(Res.drawable.ic_close, "Cancel") { editing = null; editValue = "" }
-                }
-                Row(Modifier.padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        editValue, { editValue = it }, Modifier.weight(1f), singleLine = true,
-                        placeholder = { Text("New value") }, visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(20.dp),
-                    )
-                    FilledTonalButton(
-                        { hub.send(deck, PcMsg.SetSecret(s, editValue)); editing = null; editValue = "" },
-                        enabled = editValue.isNotEmpty(), shapes = ButtonDefaults.shapes(),
-                    ) { Text("Save") }
-                }
-            }
-        } else {
-            DetailRow("{secret:$s}", null, mono = true) {
-                IconAction(Res.drawable.ic_g_edit, "Edit") { editing = s; editValue = "" }
-                IconAction(Res.drawable.ic_delete, "Delete") { deleting = s }
-            }
+        DetailRow("{secret:$s}", null, mono = true) {
+            IconAction(Res.drawable.ic_g_edit, "Change value") { editing = s }
+            IconAction(Res.drawable.ic_delete, "Delete") { deleting = s }
         }
     }
-    SectionHeader("Add a secret")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(name, { name = it.filter { ch -> ch.isLetterOrDigit() || ch in "_-." }.take(64) }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Name") }, shape = RoundedCornerShape(20.dp))
-        OutlinedTextField(value, { value = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Value") }, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(20.dp))
-        FilledTonalButton(
-            { hub.send(deck, PcMsg.SetSecret(name, value)); name = ""; value = "" },
-            enabled = name.isNotBlank() && value.isNotEmpty(), shapes = ButtonDefaults.shapes(),
-        ) { Text("Save") }
+    Row { AddButton("Add secret") { editing = "" } }
+}
+
+/** Adding a secret (a name and its value), or giving [existing] a new value. */
+@Composable
+private fun SecretDialog(existing: String?, taken: List<String>, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by remember { mutableStateOf(existing.orEmpty()) }
+    var value by remember { mutableStateOf("") }
+    val clash = existing == null && name in taken
+    FormDialog(
+        if (existing == null) "Add secret" else "{secret:$existing}", onDismiss,
+        action = if (existing == null) "Add" else "Save",
+        enabled = name.isNotBlank() && value.isNotEmpty() && !clash,
+        onAction = { onSave(name, value) },
+    ) {
+        if (existing == null) {
+            Field("Name") {
+                OutlinedTextField(
+                    name, { name = it.filter { ch -> ch.isLetterOrDigit() || ch in "_-." }.take(64) }, Modifier.fillMaxWidth().autoFocus(), singleLine = true,
+                    isError = clash, supportingText = if (clash) { { Text("There's already a secret with this name") } } else null,
+                    shape = RoundedCornerShape(20.dp),
+                )
+            }
+        }
+        Field(if (existing == null) "Value" else "New value") {
+            OutlinedTextField(
+                value, { value = it }, Modifier.fillMaxWidth().then(if (existing != null) Modifier.autoFocus() else Modifier), singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                shape = RoundedCornerShape(20.dp),
+            )
+        }
     }
 }
 
@@ -316,16 +306,22 @@ private fun ObsSetup(hub: Hub) {
                 val changed = host != cfg.host || port != cfg.port.toString() || password != cfg.password
                 val portOk = port.toIntOrNull()?.let { it in 1..65535 } == true
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(host, { host = it.trim().take(253) }, Modifier.weight(2f), singleLine = true, label = { Text("Host") }, shape = RoundedCornerShape(20.dp))
-                    OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, Modifier.weight(1f), singleLine = true, isError = !portOk, label = { Text("Port") }, shape = RoundedCornerShape(20.dp))
+                    Field("Host", Modifier.weight(2f)) {
+                        OutlinedTextField(host, { host = it.trim().take(253) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp))
+                    }
+                    Field("Port", Modifier.weight(1f)) {
+                        OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, Modifier.fillMaxWidth(), singleLine = true, isError = !portOk, shape = RoundedCornerShape(20.dp))
+                    }
                 }
-                OutlinedTextField(
-                    password, { password = it.take(128) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Password") }, shape = RoundedCornerShape(20.dp),
-                    visualTransformation = PasswordVisualTransformation(),
-                    trailingIcon = if (changed && portOk && host.isNotBlank()) {
-                        { IconAction(Res.drawable.ic_check, "Save") { hub.setObs(cfg.copy(host = host, port = port.toInt(), password = password)) } }
-                    } else null,
-                )
+                Field("Password") {
+                    OutlinedTextField(
+                        password, { password = it.take(128) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp),
+                        visualTransformation = PasswordVisualTransformation(),
+                        trailingIcon = if (changed && portOk && host.isNotBlank()) {
+                            { IconAction(Res.drawable.ic_check, "Save") { hub.setObs(cfg.copy(host = host, port = port.toInt(), password = password)) } }
+                        } else null,
+                    )
+                }
             }
         }
     }
@@ -350,14 +346,18 @@ private fun AiSetup(hub: Hub) {
             ) { hub.setAi(cfg.copy(auto = !it)) }
             if (!cfg.auto) {
                 val changed = url != cfg.url || key != cfg.key
-                OutlinedTextField(url, { url = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("CLIProxyAPI address") }, shape = RoundedCornerShape(20.dp))
-                OutlinedTextField(
-                    key, { key = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Management key") }, shape = RoundedCornerShape(20.dp),
-                    visualTransformation = PasswordVisualTransformation(),
-                    trailingIcon = if (changed && url.isNotBlank() && key.isNotBlank()) {
-                        { IconAction(Res.drawable.ic_check, "Save") { hub.setAi(cfg.copy(url = url, key = key)) } }
-                    } else null,
-                )
+                Field("CLIProxyAPI address") {
+                    OutlinedTextField(url, { url = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp))
+                }
+                Field("Management key") {
+                    OutlinedTextField(
+                        key, { key = it.trim().take(300) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp),
+                        visualTransformation = PasswordVisualTransformation(),
+                        trailingIcon = if (changed && url.isNotBlank() && key.isNotBlank()) {
+                            { IconAction(Res.drawable.ic_check, "Save") { hub.setAi(cfg.copy(url = url, key = key)) } }
+                        } else null,
+                    )
+                }
             }
             ai.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (ai.accounts.isNotEmpty()) {

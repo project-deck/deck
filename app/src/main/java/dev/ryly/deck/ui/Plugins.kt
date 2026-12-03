@@ -103,10 +103,9 @@ fun AddPluginPanel(vm: MainViewModel, p: Panel.AddPlugin) {
             Group("Address") {
                 Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     InlineKeyboard {
-                        KeyboardField("192.168.1.20:8787/deck") {
+                        KeyboardField("Address") {
                             OutlinedTextField(
                                 text, { text = it.take(500).trim(); error = null }, Modifier.weight(1f),
-                                placeholder = { Text("192.168.1.20:8787/deck") },
                                 singleLine = true, shape = RoundedCornerShape(20.dp),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(onGo = { add() }),
@@ -118,6 +117,7 @@ fun AddPluginPanel(vm: MainViewModel, p: Panel.AddPlugin) {
                         if (adding != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Add")
                     }
                 }
+                FieldNote("Like 192.168.1.20:8787/deck", Modifier.padding(start = 8.dp, bottom = 8.dp))
                 error?.let { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)) }
             }
         }

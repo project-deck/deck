@@ -38,6 +38,8 @@ import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.res.*
+import dev.ryly.deck.ui.common.Field
+import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.web.PluginDto
 import dev.ryly.deck.web.PluginOption
@@ -82,17 +84,18 @@ fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
         Text("The plugin no longer has this widget", color = c.onSurfaceVariant)
     }
     if (!fromPlugin) {
-        LocalText("Endpoint", w.id, w.opt("url").orEmpty(), 2000, placeholder = "https://…") { opt("url", it) }
+        LocalText("Endpoint", w.id, w.opt("url").orEmpty(), 2000) { opt("url", it) }
         if (w.opt("url") != null) {
-            LocalText("Key", w.id, w.opt("key").orEmpty(), 100, placeholder = "The whole answer") { opt("key", it) }
+            LocalText("Key", w.id, w.opt("key").orEmpty(), 100, default = "The whole answer") { opt("key", it) }
         }
     }
     if (w.opt("url") != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!fromPlugin) Column(Modifier.weight(1f)) { LocalText("Refresh", w.id, w.opt("poll").orEmpty(), 16, placeholder = "30s") { opt("poll", it) } }
+            if (!fromPlugin) Column(Modifier.weight(1f)) { LocalText("Refresh every", w.id, w.opt("poll").orEmpty(), 16) { opt("poll", it) } }
             if (!fromPlugin) Spacer(Modifier.width(8.dp))
             Column(Modifier.padding(top = if (fromPlugin) 0.dp else 30.dp)) { IconAction(Res.drawable.ic_g_refresh, "Refresh now", tonal = true) { hub.send(deck, PcMsg.RefreshWidget(w.id)) } }
         }
+        if (!fromPlugin) FieldNote("Like 30s or 5m")
     }
     val kind = w.type.kind
     if (!fromPlugin) {
@@ -104,14 +107,14 @@ fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     if (kind == Kind.SLIDER || kind == Kind.PROGRESS) {
         Field("Range") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((key, hint) in listOf("min" to "0", "max" to "100", "step" to "Step", "unit" to "Unit")) {
-                    Column(Modifier.weight(1f)) { LocalText(null, w.id, w.opt(key).orEmpty(), 8, placeholder = hint) { opt(key, it) } }
+                for ((key, title, default) in listOf(Triple("min", "Min", "0"), Triple("max", "Max", "100"), Triple("step", "Step", null), Triple("unit", "Unit", null))) {
+                    Column(Modifier.weight(1f)) { LocalText(title, w.id, w.opt(key).orEmpty(), 8, default = default, small = true) { opt(key, it) } }
                 }
             }
         }
     }
     if (!fromPlugin) {
-        LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, placeholder = "Authorization: Bearer {secret:token}", singleLine = false) { opt("headers", it) }
+        LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, note = HEADERS_NOTE, singleLine = false) { opt("headers", it) }
     }
     SecretsRow(deck)
 }
@@ -134,13 +137,15 @@ private fun ActionFields(title: String, prefix: String, w: Widget, opt: (String,
     Field(title) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Choice(METHODS.map { it to it }, w.opt("${prefix}Method") ?: "POST") { opt("${prefix}Method", if (it == "POST") null else it) }
-            LocalText(null, w.id, w.opt("${prefix}Url").orEmpty(), 2000, placeholder = if (prefix == "value") "https://…?v={value}" else "https://…") { opt("${prefix}Url", it) }
+            LocalText("URL", w.id, w.opt("${prefix}Url").orEmpty(), 2000, note = if (prefix == "value") "{value} becomes the new value" else null, small = true) { opt("${prefix}Url", it) }
             if ((w.opt("${prefix}Method") ?: "POST") != "GET") {
-                LocalText(null, w.id, w.opt("${prefix}Body").orEmpty(), 4000, placeholder = "Body", singleLine = false) { opt("${prefix}Body", it) }
+                LocalText("Body", w.id, w.opt("${prefix}Body").orEmpty(), 4000, small = true, singleLine = false) { opt("${prefix}Body", it) }
             }
         }
     }
 }
+
+private const val HEADERS_NOTE = "One per line, like Authorization: Bearer {secret:token}"
 
 private fun Widget.stateUrlOrNull() = opt("url")?.takeIf { it.isNotBlank() }
 
@@ -213,11 +218,11 @@ fun PictureFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
         shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth(),
     ) { Ico(Res.drawable.ic_g_upload, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Upload image") }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    LocalText("Image URL", w.id, if (src.startsWith("file:")) "" else src, 2000, placeholder = "https://…/snapshot.jpg") { opt("src", it) }
+    LocalText("Image URL", w.id, if (src.startsWith("file:")) "" else src, 2000) { opt("src", it) }
     Field("Fit") { Choice(listOf("cover" to "Cover", "contain" to "Contain", "fill" to "Fill"), w.opt("fit") ?: "cover") { opt("fit", if (it == "cover") null else it) } }
     if (!src.startsWith("file:") && src.isNotBlank()) {
-        LocalText("Refresh", w.id, w.opt("poll").orEmpty(), 16, placeholder = "10s") { opt("poll", it) }
-        LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, placeholder = "Authorization: Bearer {secret:token}", singleLine = false) { opt("headers", it) }
+        LocalText("Refresh every", w.id, w.opt("poll").orEmpty(), 16, note = "Like 10s or 5m") { opt("poll", it) }
+        LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, note = HEADERS_NOTE, singleLine = false) { opt("headers", it) }
         SecretsRow(deck)
     }
 }
