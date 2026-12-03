@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -73,6 +74,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -94,10 +96,12 @@ val TOP = 27.dp
 val GRID_TOP = 112.dp
 
 const val COLUMNS = 4
-private val GAP = 16.dp
+val GAP = 16.dp
 /** Room kept under the focused row, so part of the next one shows. */
 private val AHEAD = 64.dp
 val TILE_SHAPE = RoundedCornerShape(16.dp)
+/** Recommendation cards are this much taller than a tile. */
+private const val REC_SCALE = 1.35f
 
 /** One place in a [TvGrid]. */
 sealed interface Cell { val key: String }
@@ -111,6 +115,11 @@ data class MoreCell(val open: Boolean) : Cell {
     override val key = MORE_KEY
 }
 
+/** Home's row of recommendations, a full row above the apps. Left and Right move along it. */
+class RecsCell(val cards: List<RecCard>) : Cell {
+    override val key = RECS_KEY
+}
+
 /** The grid's focusable cells by row, as d-pad moves see them (the divider isn't one). */
 private class Rows(cells: List<Cell>) {
     val rows = ArrayList<List<Int>>()
@@ -120,6 +129,12 @@ private class Rows(cells: List<Cell>) {
     init {
         var row: MutableList<Int>? = null
         for ((i, cell) in cells.withIndex()) {
+            if (cell is RecsCell) {
+                row = null
+                rowOf[i] = rows.size
+                rows += listOf(i)
+                continue
+            }
             if (cell is MoreCell) {
                 row = null
                 if (!cell.open) { rowOf[i] = rows.size; rows += listOf(i) }
@@ -134,8 +149,8 @@ private class Rows(cells: List<Cell>) {
 }
 
 /**
- * Home's 4-column grid of 16:9 app tiles. Up and Down stay in their column;
- * Up from the first row calls [onTopEdge]. While a tile is [lifted], the d-pad carries it
+ * Home's 4-column grid of 16:9 app tiles, under its row of recommendations, if it has one ([RecsCell]).
+ * Up and Down stay in their column; Up from the first row calls [onTopEdge]. While a tile is [lifted], the d-pad carries it
  * ([onMoveLifted]) instead of moving focus. [entry] focuses the cell that last had focus (or the
  * first one), for coming back from outside the grid.
  *
@@ -149,6 +164,10 @@ fun TvGrid(
     onClick: (Cell) -> Unit,
     onLongClick: (TvApp) -> Unit,
     modifier: Modifier = Modifier,
+    onRecClick: (RecCard) -> Unit = {},
+    onRecLongClick: (RecCard) -> Unit = {},
+    recsReset: Int = 0,
+    onRecFocused: (Int) -> Unit = {},
     focusTarget: FocusTarget? = null,
     lifted: String? = null,
     onMoveLifted: (Int) -> Unit = {},
@@ -164,6 +183,7 @@ fun TvGrid(
     val nav = remember(cells) { Rows(cells) }
     val currentNav by rememberUpdatedState(nav)
     val first = keys.firstOrNull()
+    val currentFirst by rememberUpdatedState(first)
     var lastFocused by remember { mutableStateOf<String?>(null) }
     // The cell with focus now; null while focus is outside the grid.
     val focusedKey = remember { arrayOfNulls<String>(1) }
@@ -176,12 +196,22 @@ fun TvGrid(
     val glide = remember(grid) { Glide(grid, scope) }
     // Where the focused row's top goes, from the top of the screen: one row down from the grid's top.
     val pivot = remember { floatArrayOf(0f) }
+    // The recommendations' height, taller than a row of tiles.
+    val recsHeight = remember { intArrayOf(0) }
+    val gap = with(density) { GAP.toPx() }
 
-    /** Glides the grid so the cell at [i] is on the pivot row, if it can scroll that way. */
+    /**
+     * Glides the grid so the cell at [i] is on the pivot row, if it can scroll that way. Under the
+     * recommendations, the pivot is under them instead, so they show in full.
+     */
     fun glideTo(i: Int) = glide.by {
         val info = grid.layoutInfo
         val item = info.visibleItemsInfo.firstOrNull { it.index == i } ?: return@by 0f
-        item.offset.y - info.viewportStartOffset - pivot[0]
+        val above = currentNav.rows.getOrNull(currentNav.rowOf.getOrElse(i) { -1 } - 1)?.first()
+        val to = if (above != null && currentKeys.getOrNull(above) == RECS_KEY) {
+            with(density) { GRID_TOP.toPx() } + recsHeight[0] + gap
+        } else pivot[0]
+        item.offset.y - info.viewportStartOffset - to
     }
 
     /** Focuses the cell at [i]. [onlyVisible]: d-pad moves wait for the grid to catch up. */
@@ -208,11 +238,19 @@ fun TvGrid(
     LaunchedEffect(nav) {
         val k = lastFocused ?: return@LaunchedEffect
         val i = keys.indexOf(k).takeIf { it >= 0 && nav.rowOf[it] >= 0 } ?: return@LaunchedEffect
-        if (cells[i] !is MoreCell) column[0] = nav.colOf[i]
+        if (cells[i] !is MoreCell && cells[i] !is RecsCell) column[0] = nav.colOf[i]
         if (focusedKey[0] != k) return@LaunchedEffect
         withFrameNanos { }
         if (grid.layoutInfo.visibleItemsInfo.any { it.index == i }) glideTo(i)
         else grid.animateScrollToItem(nav.rows.getOrNull(nav.rowOf[i] - 1)?.first() ?: i)
+    }
+
+    // The recommendations went while focused (an app took its own down, or Settings turned them
+    // off): focus goes to the first app. Not if focus had gone up to the Quick bar.
+    LaunchedEffect(RECS_KEY in keys) {
+        if (RECS_KEY in keys || lastFocused != RECS_KEY || !inGrid[0]) return@LaunchedEffect
+        withFrameNanos { }
+        first?.let(::focusKey)
     }
 
     // The first tile, once there is one; after that focus stays where the user left it.
@@ -230,7 +268,11 @@ fun TvGrid(
     val layer = LocalFocusLayer.current
     val pending = remember { arrayOfNulls<String>(1) }
     DisposableEffect(layer) {
-        layer?.restoreFocus = { (pending[0] ?: lastFocused.takeIf { inGrid[0] })?.let(::focusKey) ?: false }
+        // A cell that's gone since (the recommendations) sends focus to the first one.
+        layer?.restoreFocus = {
+            (pending[0] ?: lastFocused.takeIf { inGrid[0] }?.let { k -> k.takeIf { it in currentKeys } ?: currentFirst })
+                ?.let(::focusKey) ?: false
+        }
         onDispose { layer?.restoreFocus = null }
     }
     LaunchedEffect(focusTarget) {
@@ -258,15 +300,21 @@ fun TvGrid(
         val n = currentNav
         val r = n.rowOf[i]
         if (r < 0) return false
-        fun toRow(to: Int) = n.rows[to].let { focusAt(it[minOf(column[0], it.lastIndex)], onlyVisible = true) }
+        // Into the recommendations, the first row, it scrolls up to them if it has to: they're
+        // taller than a row, so the grid's glide may not have brought them into view.
+        fun toRow(to: Int) = n.rows[to].let {
+            val target = it[minOf(column[0], it.lastIndex)]
+            focusAt(target, onlyVisible = currentKeys[target] != RECS_KEY)
+        }
         return when (e.key) {
             Key.DirectionUp -> {
                 if (r == 0) { inGrid[0] = false; onTopEdge() } else toRow(r - 1)
                 true
             }
             Key.DirectionDown -> { if (r < n.rows.lastIndex) toRow(r + 1); true }
-            Key.DirectionLeft -> n.colOf[i] == 0
-            Key.DirectionRight -> n.colOf[i] == n.rows[r].lastIndex
+            // The recommendations move along themselves.
+            Key.DirectionLeft -> currentKeys[i] != RECS_KEY && n.colOf[i] == 0
+            Key.DirectionRight -> currentKeys[i] != RECS_KEY && n.colOf[i] == n.rows[r].lastIndex
             else -> false
         }
     }
@@ -281,6 +329,7 @@ fun TvGrid(
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val tileW = (maxWidth - SIDE * 2 - GAP * (COLUMNS - 1)) / COLUMNS
+        val screenW = maxWidth
         pivot[0] = with(density) { (GRID_TOP + tileW * 9f / 16f + GAP).toPx() }
         val placement = MaterialTheme.motionScheme.defaultEffectsSpec<androidx.compose.ui.unit.IntOffset>()
         // Focus never scrolls the grid by itself: [glideTo] does, as focus moves.
@@ -298,12 +347,14 @@ fun TvGrid(
                 itemsIndexed(
                     cells,
                     key = { _, cell -> cell.key },
-                    span = { _, cell -> if (cell is MoreCell) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
+                    span = { _, cell -> if (cell is AppCell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
                 ) { i, cell ->
                     val key = cell.key
-                    val focus = Modifier
+                    // The recommendations put these on the card focus goes back to, and the rest on the row.
+                    val requesters = Modifier
                         .focusRequester(req(key))
                         .then(if (entry != null && key == entryKey) Modifier.focusRequester(entry) else Modifier)
+                    val watch = Modifier
                         .onFocusChanged {
                             if (!it.hasFocus) {
                                 if (focusedKey[0] == key) focusedKey[0] = null
@@ -321,12 +372,24 @@ fun TvGrid(
                             }
                             glideTo(i)
                             lastFocused = key
-                            if (cell !is MoreCell) column[0] = currentNav.colOf.getOrElse(i) { 0 }
+                            if (cell is AppCell) column[0] = currentNav.colOf.getOrElse(i) { 0 }
                             onFocused(key)
                         }
                         .onPreviewKeyEvent { onKey(it, i) }
+                    val focus = requesters.then(watch)
                     val item = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = placement)
                     when (cell) {
+                        is RecsCell -> RecsRow(
+                            cards = cell.cards,
+                            cardHeight = tileW * 9f / 16f * REC_SCALE,
+                            screenWidth = screenW,
+                            modifier = item.then(watch).onSizeChanged { recsHeight[0] = it.height },
+                            entry = requesters,
+                            onClick = onRecClick,
+                            onLongClick = onRecLongClick,
+                            reset = recsReset,
+                            onFocused = onRecFocused,
+                        )
                         is MoreCell -> MoreRow(cell.open, { onClick(cell) }, item, focus)
                         is AppCell -> Tile(
                             app = cell.app,
@@ -396,7 +459,7 @@ private val NoBringIntoView = object : BringIntoViewSpec {
  * Slow, smooth scrolling for a big screen (deck-design motion). A scroll that starts while one is
  * still moving carries on from its speed, so holding Down glides instead of stopping at each row.
  */
-private class Glide(private val grid: LazyGridState, private val scope: CoroutineScope) {
+class Glide(private val grid: ScrollableState, private val scope: CoroutineScope) {
     /** Total distance glided so far; only differences matter. */
     private val anim = Animatable(0f)
 
@@ -502,7 +565,7 @@ private val ICON_SIZE: Dp = 52.dp
 
 /** A dim container and its content color in the icon's hue. Gray icons stay gray. */
 @Composable
-private fun tileColors(seed: Int): Pair<Color, Color> = remember(seed) {
+fun tileColors(seed: Int): Pair<Color, Color> = remember(seed) {
     val hct = Hct.fromInt(seed)
     val p = TonalPalette.fromHueAndChroma(hct.hue, hct.chroma.coerceAtMost(48.0))
     Color(p.tone(25)) to Color(p.tone(90))

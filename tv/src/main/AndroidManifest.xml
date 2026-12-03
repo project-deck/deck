@@ -12,6 +12,11 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- TV listings access, allowed in Setup: other apps' Watch Next and channels, for Home's
+         recommendations (Recs.kt). And the internet, for their art. -->
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- The apps DeckTV lists: TV apps, and phone apps installed on the TV. And Google's home
          screen, which HomeService opens DeckTV over. -->
     <queries>
@@ -27,6 +32,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Android's TV provider, which holds the recommendations. -->
+        <provider android:authorities="android.media.tv" />
         <!-- Google TV's panels, opened from the Quick bar (TvDevice.kt). -->
         <intent><action android:name="com.android.tv.settings.CONNECTED_DEVICES" /></intent>
         <intent><action android:name="android.settings.BLUETOOTH_SETTINGS" /></intent>

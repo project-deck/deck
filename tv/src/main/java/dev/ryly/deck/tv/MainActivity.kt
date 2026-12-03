@@ -1,6 +1,7 @@
 package dev.ryly.deck.tv
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
@@ -9,6 +10,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.compositionContext
@@ -32,14 +34,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val home = HomeOrder(this)
         val apps = TvApps(this, lifecycleScope, onChange = home::sync)
-        state = TvState(apps, home, TvSettings(this), ButtonStore(this), TvDevice(this), TvUsage(this, lifecycleScope))
+        val recs = TvRecs(this, lifecycleScope)
+        state = TvState(apps, home, TvSettings(this), ButtonStore(this), TvDevice(this), TvUsage(this, lifecycleScope), recs)
+        recs.onRequestAccess = ::requestListings
         apps.start()
+        // Watched for as long as DeckTV runs, so they're up to date when an app closes.
+        recs.start()
         handleIntent(intent, coldStart = true)
 
         // In-app motion runs at normal speed, whatever the system's animation scale.
         val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(FixedMotionDurationScale, lifecycle)
         window.decorView.compositionContext = recomposer
         setContent(parent = recomposer) { TvRoot(state) }
+
+        // New recommendations, or a moment it's safe to show them (TvState.recsHeld): shown then.
+        lifecycleScope.launch {
+            snapshotFlow { Triple(state.recCards, state.recsHeld, state.apps.loaded && state.recs.loaded) }
+                .collect { state.applyRecs() }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -55,14 +67,18 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         state.device.start()
         state.usage.refresh()
+        state.recs.refresh()
+        state.backHome()
     }
 
     override fun onStop() {
+        state.away = true
         state.device.stop()
         super.onStop()
     }
 
     override fun onDestroy() {
+        state.recs.stop()
         state.apps.stop()
         super.onDestroy()
     }
@@ -70,6 +86,22 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         state.blank = false
+    }
+
+    private val askListings = registerForActivityResult(ActivityResultContracts.RequestPermission()) { state.recs.refresh() }
+
+    /**
+     * Setup's TV listings row: Android's permission prompt, or once it's been turned down for good
+     * (Android stops showing it), DeckTV's app info, where it can still be allowed.
+     */
+    private fun requestListings() {
+        val prefs = getSharedPreferences("recs", MODE_PRIVATE)
+        if (prefs.getBoolean(ASKED, false) && !shouldShowRequestPermissionRationale(TvRecs.PERMISSION)) {
+            state.apps.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            return
+        }
+        prefs.edit().putBoolean(ASKED, true).apply()
+        askListings.launch(TvRecs.PERMISSION)
     }
 
     /** Starts the screen saver after Settings' Start after without input, while DeckTV is on screen. */
@@ -203,6 +235,8 @@ class MainActivity : ComponentActivity() {
         /** Settings.Secure.SLEEP_TIMEOUT (hidden, but readable): when the TV goes to sleep after no input. */
         const val SLEEP_TIMEOUT = "sleep_timeout"
         const val SLEEP_MARGIN = 5_000L
+        /** Android's TV listings prompt has been shown once (in the "recs" prefs). */
+        const val ASKED = "asked"
 
         val FixedMotionDurationScale = object : MotionDurationScale {
             override val scaleFactor: Float = 1f

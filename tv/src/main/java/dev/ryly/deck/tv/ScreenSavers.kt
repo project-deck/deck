@@ -81,6 +81,7 @@ import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_diamond
 import dev.ryly.deck.res.ic_g_gesture
 import dev.ryly.deck.res.ic_g_local_fire_department
+import dev.ryly.deck.res.ic_g_movie
 import dev.ryly.deck.res.ic_g_nightlight
 import dev.ryly.deck.res.ic_g_stream
 import dev.ryly.deck.res.ic_g_tv
@@ -120,6 +121,7 @@ internal val Saver.icon: DrawableResource
         Saver.MESH_GRADIENT -> Res.drawable.ic_palette
         Saver.HARMONOGRAPH -> Res.drawable.ic_g_brush
         Saver.MYSTIFY -> Res.drawable.ic_g_diamond
+        Saver.RECS -> Res.drawable.ic_g_movie
         Saver.SYSTEM -> Res.drawable.ic_g_tv
     }
 
@@ -177,14 +179,15 @@ private fun Saver.isTransparent(s: TvSettings) = when (this) {
  * darkened by Settings' [TvSettings.saverDim].
  */
 @Composable
-fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
+fun BoxScope.Blank(visible: Boolean, saver: Saver, state: TvState) {
+    val s = state.settings
     AnimatedVisibility(visible, enter = fadeIn(tween(1000)), exit = fadeOut(tween(200))) {
         val shown = if (saver == Saver.SYSTEM) Saver.CLOCK else saver
         Box(Modifier.fillMaxSize()) {
             if (shown.isTransparent(s) && s.saverDim > 0f) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = s.saverDim)))
             }
-            SaverView(shown, s)
+            SaverView(shown, state)
         }
     }
 }
@@ -194,7 +197,8 @@ fun BoxScope.Blank(visible: Boolean, saver: Saver, s: TvSettings) {
  * Bubbles fills up faster, and the clocks move to the top while [top].
  */
 @Composable
-private fun SaverView(saver: Saver, s: TvSettings, preview: Boolean = false, top: Boolean = false) {
+private fun SaverView(saver: Saver, state: TvState, preview: Boolean = false, top: Boolean = false) {
+    val s = state.settings
     val b = s.saverBrightness
     when (saver) {
         Saver.CLOCK -> ClockSaver(s, b, preview, top)
@@ -211,6 +215,7 @@ private fun SaverView(saver: Saver, s: TvSettings, preview: Boolean = false, top
         Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient.run { copy(brightness = brightness * b) })
         Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph.run { copy(brightness = brightness * b) })
         Saver.MYSTIFY -> Mystify(s.mystify.run { copy(brightness = brightness * b) })
+        Saver.RECS -> RecsSaver(state.allRecs, state.recs.hasAccess, s.recsInterval, b, hideText = top)
         Saver.SYSTEM -> SystemPreview()
     }
 }
@@ -494,7 +499,7 @@ fun SaversScreen(state: TvState) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Crossfade(current, animationSpec = motion.slowEffectsSpec(), label = "preview") { saver ->
-            SaverView(saver, s, preview = true, top = showOptions)
+            SaverView(saver, state, preview = true, top = showOptions)
         }
 
         AnimatedVisibility(
@@ -568,6 +573,9 @@ fun SaversScreen(state: TvState) {
                     Saver.MESH_GRADIENT -> MeshGradientOptionsList(s.meshGradient, s::updateMeshGradient)
                     Saver.HARMONOGRAPH -> HarmonographOptionsList(s.harmonograph, s::updateHarmonograph)
                     Saver.MYSTIFY -> MystifyOptionsList(s.mystify, s::updateMystify)
+                    Saver.RECS -> Translucent {
+                        ChoiceRow("Change every", RecsInterval.entries.map { it to it.label }, s.recsInterval) { s.updateRecsInterval(it) }
+                    }
                     Saver.SYSTEM -> {}
                 }
             }

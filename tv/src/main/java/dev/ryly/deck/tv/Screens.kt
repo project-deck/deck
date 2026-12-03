@@ -90,6 +90,8 @@ import dev.ryly.deck.res.ic_volume_up
 import dev.ryly.deck.res.ic_g_edit
 import dev.ryly.deck.res.ic_info
 import dev.ryly.deck.res.ic_remove
+import dev.ryly.deck.res.ic_visibility
+import dev.ryly.deck.res.ic_visibility_off
 import dev.ryly.deck.res.ic_settings
 import dev.ryly.deck.res.ic_wifi
 import dev.ryly.deck.ui.common.AppTheme
@@ -213,7 +215,7 @@ fun TvRoot(state: TvState) {
 
                 ChoicePopupHost()
 
-                Blank(state.blank, state.blankSaver, state.settings)
+                Blank(state.blank, state.blankSaver, state)
             }
         }
     }
@@ -236,25 +238,50 @@ private fun Home(state: TvState) {
         lastOrder[0] = state.order
         if (state.order == AppOrder.MANUAL && !newOrder) return@LaunchedEffect
         grid.scrollToItem(0)
-        keys.firstOrNull()?.let(state::focus)
+        // At startup, Home's start. Not from the recommendations: their row keeps its own focus
+        // (TvState.applyRecs).
+        when (state.focused) {
+            null -> state.focus(state.homeStart)
+            RECS_KEY -> Unit
+            else -> keys.firstOrNull()?.let(state::focus)
+        }
+    }
+    // The recommendations come and go (as apps change them, and with edit mode). Coming in above
+    // the first row, the grid would keep its first app at the top and leave them above the
+    // screen: show them, if it was at the top.
+    val hasRecs = state.homeCells.firstOrNull() is RecsCell
+    LaunchedEffect(hasRecs) {
+        if (hasRecs && grid.firstVisibleItemIndex == 1 && grid.firstVisibleItemScrollOffset == 0) grid.scrollToItem(0)
     }
     Box(Modifier.fillMaxSize()) {
-        if (state.apps.loaded) TvGrid(
+        if (state.recsReady) TvGrid(
             cells = state.homeCells,
             grid = grid,
             focusTarget = state.focusTarget,
             lifted = state.lifted,
             entry = gridEntry,
-            onFocused = { state.focused = it },
+            onFocused = {
+                state.focused = it
+                state.inBar = false
+            },
+            recsReset = state.recsReset,
+            onRecFocused = { state.recIndex = it },
             onClick = { cell ->
                 when (cell) {
                     is MoreCell -> state.openHidden()
                     is AppCell -> if (state.editing) state.toggleLift(cell.app) else state.launch(cell.app)
+                    // Its cards open themselves (onRecClick).
+                    is RecsCell -> Unit
                 }
             },
             onLongClick = { app -> if (state.lifted == null) state.options = Options(app, Layer.HOME) },
+            onRecClick = state::openRec,
+            onRecLongClick = { card -> state.options = Options(card.app, Layer.HOME, fromRec = true) },
             onMoveLifted = state::moveLifted,
-            onTopEdge = { if (!state.editing) runCatching { bar.requestFocus() } },
+            onTopEdge = {
+                if (!state.editing) runCatching { bar.requestFocus() }
+                state.inBar = true
+            },
         )
         val fast = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
         // No fade behind the bar, so the tiles stay in sight as they scroll under it.
@@ -470,6 +497,13 @@ private fun OptionsPanel(state: TvState, o: Options) {
             MenuItem(Res.drawable.ic_remove, "Remove from Home", if (edit) Modifier else first) { state.removeFromHome(app) }
         } else {
             MenuItem(Res.drawable.ic_add, "Add to Home", first) { state.addToHome(app) }
+        }
+        if (state.hasRecs(app)) {
+            val shown = state.recs.shows(app.pkg)
+            MenuItem(
+                if (shown) Res.drawable.ic_visibility_off else Res.drawable.ic_visibility,
+                if (shown) "Hide recommendations" else "Show recommendations",
+            ) { state.setRecsShown(app, !shown) }
         }
         MenuItem(Res.drawable.ic_info, "App info") {
             state.options = null

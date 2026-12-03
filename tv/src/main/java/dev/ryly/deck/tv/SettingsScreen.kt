@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_g_check_circle
 import dev.ryly.deck.res.ic_g_landscape
+import dev.ryly.deck.res.ic_g_movie
 import dev.ryly.deck.res.ic_home
 import dev.ryly.deck.res.ic_home_app_logo
 import dev.ryly.deck.res.ic_info
@@ -105,6 +107,18 @@ private fun HomePage(state: TvState) {
             enabled = access,
         ) { s.updateOrder(it) }
     }
+    Group("Recommendations") {
+        // Grayed out without TV listings access, like Order without Usage access.
+        val listings = state.recs.hasAccess
+        SettingRow(
+            "Show on Home",
+            description = if (listings) null else "Needs TV listings access, in Setup.",
+            enabled = listings,
+            onClick = { s.updateRecs(!s.recs) },
+        ) { Switch(s.recs && listings, null, enabled = listings) }
+        // Which kinds, hidden while the row is off.
+        if (s.recs && listings) RecKind.entries.forEach { k -> SwitchRow(k.label, s.shows(k)) { s.setShown(k, it) } }
+    }
     Group("Quick bar") {
         QuickButton.entries.forEach { b -> SwitchRow(b.label, s.shows(b)) { s.setShown(b, it) } }
     }
@@ -161,6 +175,10 @@ private fun SetupPage(state: TvState) {
             Res.drawable.ic_sort, "Usage access", state.usage.hasAccess,
             "Order Home by recently opened or most used.",
         ) { state.apps.open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        SetupRow(
+            Res.drawable.ic_g_movie, "TV listings", state.recs.hasAccess,
+            "Show what your apps recommend, on Home.",
+        ) { state.recs.onRequestAccess() }
     }
 }
 

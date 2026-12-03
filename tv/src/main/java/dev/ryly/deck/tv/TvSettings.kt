@@ -49,6 +49,7 @@ enum class Saver(val label: String) {
     MESH_GRADIENT("Gradient"),
     HARMONOGRAPH("Harmonograph"),
     MYSTIFY("Mystify"),
+    RECS("Recommendations"),
     SYSTEM("Google TV"),
 }
 
@@ -444,6 +445,9 @@ data class MystifyOptions(
     }
 }
 
+/** How long the Recommendations screen saver shows each one before the next. */
+enum class RecsInterval(val label: String, val seconds: Int) { SHORT("10 s", 10), MEDIUM("20 s", 20), LONG("1 min", 60) }
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -598,6 +602,11 @@ class TvSettings(context: Context) {
     )
         private set
 
+    var recsInterval by mutableStateOf(
+        prefs.getString(RECS_INTERVAL, null)?.let { n -> RecsInterval.entries.firstOrNull { it.name == n } } ?: RecsInterval.MEDIUM,
+    )
+        private set
+
     /**
      * How bright every screen saver is, from 0 to 1. It scales each one's own designed brightness
      * (its options' `brightness`); for the see-through ones, it's how much of them shows over DeckTV.
@@ -641,6 +650,27 @@ class TvSettings(context: Context) {
         prefs.getString(ORDER, null)?.let { n -> AppOrder.entries.firstOrNull { it.name == n } } ?: AppOrder.MANUAL,
     )
         private set
+
+    /** Home shows apps' recommendations above its apps, with TV listings access. */
+    var recs by mutableStateOf(prefs.getBoolean(RECS, true))
+        private set
+
+    fun updateRecs(on: Boolean) {
+        recs = on
+        prefs.edit().putBoolean(RECS, on).apply()
+    }
+
+    /** The kinds of recommendation turned off; all are on at first. */
+    private var recsOff by mutableStateOf(
+        prefs.getStringSet(RECS_OFF, null).orEmpty().mapNotNull { n -> RecKind.entries.firstOrNull { it.name == n } }.toSet(),
+    )
+
+    fun shows(k: RecKind) = k !in recsOff
+
+    fun setShown(k: RecKind, shown: Boolean) {
+        recsOff = if (shown) recsOff - k else recsOff + k
+        prefs.edit().putStringSet(RECS_OFF, recsOff.map { it.name }.toSet()).apply()
+    }
 
     fun updateOrder(o: AppOrder) {
         order = o
@@ -773,6 +803,11 @@ class TvSettings(context: Context) {
             .apply()
     }
 
+    fun updateRecsInterval(i: RecsInterval) {
+        recsInterval = i
+        prefs.edit().putString(RECS_INTERVAL, i.name).apply()
+    }
+
     fun updateSaverBrightness(b: Float) {
         saverBrightness = b
         prefs.edit().putFloat(SAVER_BRIGHTNESS, b).apply()
@@ -807,6 +842,8 @@ class TvSettings(context: Context) {
 
         private const val HIDDEN = "quick_hidden"
         private const val ORDER = "app_order"
+        private const val RECS = "recs"
+        private const val RECS_OFF = "recs_off"
         /** Before several could be picked: the one screen saver. Read once, into [SAVERS]. */
         private const val SAVER = "saver"
         private const val SAVERS = "savers"
@@ -865,6 +902,7 @@ class TvSettings(context: Context) {
         private const val MYSTIFY_COUNT = "mystify_count"
         private const val MYSTIFY_SIDES = "mystify_sides"
         private const val MYSTIFY_TRAILS = "mystify_trails"
+        private const val RECS_INTERVAL = "recs_interval"
         private const val SAVER_AFTER = "saver_after"
         private const val SAVER_BRIGHTNESS = "saver_brightness"
         private const val SAVER_DIM = "saver_dim"
