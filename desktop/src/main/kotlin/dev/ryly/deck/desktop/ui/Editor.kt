@@ -305,7 +305,7 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
                     Modifier.width(380.dp).fillMaxHeight().padding(top = 8.dp, end = 16.dp, bottom = 12.dp),
                     shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    if (selected != null) Inspector(hub, deck, selected, st, ::op)
+                    if (selected != null) Inspector(hub, deck, layout, selected, st, ::op)
                     else PagePanel(info, layout, msg.home, st, ::op)
                 }
             }
@@ -459,7 +459,13 @@ private class PreviewEnv(
         if (w.type.web) return dev.ryly.deck.ui.common.viewLive(w, web.states[w.id], online = w.id !in web.offline, problem = !web.problems[w.id].isNullOrEmpty())
         // This desktop's OBS (another desktop's widgets show as idle).
         if (w.type.obs) return dev.ryly.deck.ui.common.obsLive(w, if (mine) obs else null, { obsLevels.value[it] }, online = true, failedAt = null)
-        if (w.type.ai) return dev.ryly.deck.ui.common.aiLive(w, if (mine) ai else null, online = true)
+        if (w.type.ai) {
+            return if (w.type == WidgetType.AI_MULTI) {
+                dev.ryly.deck.ui.common.aiMultiLive(w, if (mine) ai else null, online = true)
+            } else {
+                dev.ryly.deck.ui.common.aiLive(w, if (mine) ai else null, online = true)
+            }
+        }
         return when (w.type) {
             WidgetType.PICTURE -> {
                 val data = images[w.id]

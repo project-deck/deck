@@ -94,13 +94,20 @@ import dev.ryly.deck.ui.common.obsName
 import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
+import dev.ryly.deck.protocol.AiLimitRef
 import dev.ryly.deck.protocol.CommandDto
 import dev.ryly.deck.protocol.DeckInfo
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.KeyNames
 import dev.ryly.deck.protocol.LookDto
+import dev.ryly.deck.protocol.encodeAiLimits
+import dev.ryly.deck.protocol.parseAiLimits
 import dev.ryly.deck.protocol.toDto
 import dev.ryly.deck.protocol.toLook
+import dev.ryly.deck.web.haEntity
+import dev.ryly.deck.web.haIcon
+import dev.ryly.deck.web.haInstance
+import dev.ryly.deck.web.haView
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.GLYPHS
 import dev.ryly.deck.ui.common.Ico
@@ -182,11 +189,21 @@ private enum class InspectorPage(val title: String) {
 /** The deck's widget inspector, for the desktop. Visual settings drill down in-place; actions live in ⋮. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
+fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
     val t = w.type
     val c = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     fun set(n: Widget) = op(EditOp.Update(n.toDto()))
+    fun switchView(target: WidgetType) {
+        if (target == t) return
+        var switched = w.switchView(target, layout.cols, layout.rows)
+        val haView = target.haView
+        val entity = switched.opt("entity")
+        if (haView != null && !entity.isNullOrBlank()) {
+            switched = switched.withOpt("defIcon", haIcon(entity, haView))
+        }
+        op(EditOp.Place(switched.toDto()))
+    }
     var page by remember(w.id) { mutableStateOf(InspectorPage.ROOT) }
     var menuOpen by remember(w.id) { mutableStateOf(false) }
     var picking by remember(w.id) { mutableStateOf(false) }
@@ -206,7 +223,13 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                 Text(t.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box {
                     IconAction(Res.drawable.ic_more_vert, "More") { menuOpen = true }
-                    androidx.compose.material3.DropdownMenu(menuOpen, { menuOpen = false }, shape = RoundedCornerShape(20.dp)) {
+                    androidx.compose.material3.DropdownMenu(
+                        menuOpen,
+                        { menuOpen = false },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = c.surfaceContainerHighest,
+                        shadowElevation = 8.dp,
+                    ) {
                         DropdownMenuItem(
                             text = { Text("Duplicate") },
                             leadingIcon = { Ico(Res.drawable.ic_g_content_copy) },
@@ -376,6 +399,21 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
 
                     InspectorPage.APPEARANCE -> {
                         val viewLook = view?.look
+                        val compatible = remember(t, w.haEntity, w.haInstance, deck.ha) {
+                            val base = t.compatibleViews()
+                            if (t.ha && w.haEntity != null) {
+                                val inst = deck.ha.instance(w.haInstance)
+                                val known = deck.haEntitiesFor(inst?.id).entities.find { it.id == w.haEntity }
+                                if (known != null) base.filter { it == t || (it.haView?.key in known.views) } else base
+                            } else base
+                        }
+                        if (compatible.size > 1) {
+                            Field("Display as") {
+                                DesktopStyleChips(compatible.map { it to it.viewTitle() }, t) { picked ->
+                                    switchView(picked)
+                                }
+                            }
+                        }
                         if (t.isSlider) {
                             Field("Style") {
                                 Choice(SliderLook.entries.map { it to it.title }, w.sliderLook) {
@@ -385,14 +423,22 @@ fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp)
                         }
                         if (t.kind == Kind.PROGRESS) {
                             val currentLook = w.progressLook(viewLook)
-                            val styles = ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }
+                            val styles = if (t.isMultiProgress) {
+                                listOf(ProgressLook.BAR to "Bars", ProgressLook.GRAPH to "Graph")
+                            } else {
+                                ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }.map { it to it.title }
+                            }
                             Field("Style") {
-                                DesktopStyleChips(styles.map { it to it.title }, currentLook) { picked ->
-                                    val stored = if (picked == ProgressLook.FILL && !t.web) null else picked.key
+                                DesktopStyleChips(styles, currentLook) { picked ->
+                                    val stored = when {
+                                        t.isMultiProgress -> if (picked == ProgressLook.BAR) null else picked.key
+                                        picked == ProgressLook.FILL && !t.web -> null
+                                        else -> picked.key
+                                    }
                                     set(w.withOpt("look", stored))
                                 }
                             }
-                            if (currentLook == ProgressLook.FILL) {
+                            if (currentLook == ProgressLook.FILL && !t.isMultiProgress) {
                                 val defDir = t.defaultFillDir
                                 Field("Fill direction") {
                                     Choice(listOf("up" to "Up", "down" to "Down", "right" to "Right", "left" to "Left"), w.opt("dir") ?: defDir) {
@@ -492,7 +538,7 @@ private fun desktopHasContent(w: Widget): Boolean {
 
 private fun desktopHasAppearance(w: Widget): Boolean {
     val t = w.type
-    return t.hasColor || t.hasShape || t.isSlider || t.kind == Kind.PROGRESS
+    return t.hasColor || t.hasShape || t.isSlider || t.kind == Kind.PROGRESS || t.compatibleViews().size > 1
 }
 
 private fun desktopHasBehavior(w: Widget, view: dev.ryly.deck.web.ViewState?): Boolean {
@@ -590,7 +636,7 @@ private fun <T> DesktopStyleChips(options: List<Pair<T, String>>, selected: T, o
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
+                    .background(if (sel) c.primary else c.surfaceContainerHigh)
                     .clickable { onPick(value) }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -598,7 +644,7 @@ private fun <T> DesktopStyleChips(options: List<Pair<T, String>>, selected: T, o
                 Text(
                     label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (sel) c.onSecondaryContainer else c.onSurface,
+                    color = if (sel) c.onPrimary else c.onSurface,
                     maxLines = 1,
                 )
             }
@@ -681,7 +727,7 @@ private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit
     }
 }
 
-/** Which limit an AI usage widget shows, picked from this desktop's hub in a popup. */
+/** Which limit(s) an AI usage widget shows, picked from this desktop's hub in a popup. */
 @Composable
 private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     if (otherDesktop(hub, w)) { OtherDesktopNote(deck, w); return }
@@ -689,19 +735,29 @@ private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit)
     val ai by hub.ai.state.collectAsState()
     val c = MaterialTheme.colorScheme
     var picking by remember(w.id) { mutableStateOf(false) }
-    val current = ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
-        ?: w.opt("title")
-        ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
-    Field("Limit") {
+    val isMulti = w.type == WidgetType.AI_MULTI
+    val pickedLimits = remember(w.opt("items")) { parseAiLimits(w.opt("items")) }
+    val current = if (isMulti) {
+        if (pickedLimits.isEmpty()) "Auto" else if (pickedLimits.size == 1) (pickedLimits[0].title ?: "1 limit") else "${pickedLimits.size} limits"
+    } else {
+        ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
+            ?: w.opt("title")
+            ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
+    }
+    Field(if (isMulti) "Limits" else "Limit") {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
                 .clickable { picking = true }.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Ico(aiProviderIcon(w.opt("ai")), tint = c.onSurface)
+            Ico(if (isMulti) Res.drawable.ic_g_auto_awesome else aiProviderIcon(w.opt("ai")), tint = c.onSurface)
             Spacer(Modifier.width(12.dp))
             Text(current ?: "Choose", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant)
+            if (isMulti && pickedLimits.isNotEmpty()) {
+                IconAction(Res.drawable.ic_close, "Auto") { set(w.withOpt("items", null)) }
+            } else {
+                Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant)
+            }
         }
     }
     Field("Shows") {
@@ -718,10 +774,109 @@ private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit)
     } else if (problem != null) {
         Text(problem, color = c.onSurfaceVariant)
     }
-    if (picking) AiLimitPickerDialog(ai, w, problem, onDismiss = { picking = false }) { provider, winId, acct, title ->
-        set(w.withOpt("ai", provider).withOpt("win", winId).withOpt("acct", acct).withOpt("title", title))
-        picking = false
+    if (picking) {
+        if (isMulti) {
+            AiMultiLimitPickerDialog(ai, w, problem, onDismiss = { picking = false }) { next ->
+                set(w.withOpt("items", encodeAiLimits(next)))
+            }
+        } else {
+            AiLimitPickerDialog(ai, w, problem, onDismiss = { picking = false }) { provider, winId, acct, title ->
+                set(w.withOpt("ai", provider).withOpt("win", winId).withOpt("acct", acct).withOpt("title", title))
+                picking = false
+            }
+        }
     }
+}
+
+@Composable
+private fun AiMultiLimitPickerDialog(
+    ai: dev.ryly.deck.protocol.AiState,
+    w: Widget,
+    problem: String?,
+    onDismiss: () -> Unit,
+    onChange: (List<AiLimitRef>) -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    val q = query.trim()
+    val providers = ai.accounts.groupingBy { it.provider }.eachCount()
+    val all = ai.accounts.flatMap { a ->
+        val multi = (providers[a.provider] ?: 0) > 1
+        a.windows.map { win -> Triple(a, win, multi) }
+    }
+    val results = all.filter { (a, win, _) ->
+        val hay = "${win.title} ${dev.ryly.deck.protocol.aiProviderName(a.provider)} ${a.email.orEmpty()} ${win.id}"
+        q.isEmpty() || q.split(' ').filter { it.isNotEmpty() }.all { hay.contains(it, ignoreCase = true) }
+    }
+    val grouped = results.groupBy { it.first.provider }
+    val selected = parseAiLimits(w.opt("items"))
+    val left = w.opt("show") != "used"
+    fun isSel(provider: String, winId: String, email: String?) = selected.any { it.matches(provider, winId, email) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            OutlinedTextField(
+                query, { query = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("Search limits") }, leadingIcon = { Ico(Res.drawable.ic_search) }, shape = CircleShape,
+            )
+        },
+        text = {
+            Box(Modifier.width(440.dp).height(380.dp)) {
+                when {
+                    results.isEmpty() && problem != null -> Text(problem, color = c.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
+                    results.isEmpty() -> Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center), tint = c.onSurfaceVariant, size = 48.dp)
+                    else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        grouped.forEach { (provider, items) ->
+                            item(key = "provider:$provider") {
+                                Text(
+                                    dev.ryly.deck.protocol.aiProviderName(provider),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = c.primary,
+                                    modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp),
+                                )
+                            }
+                            items.forEach { (a, win, multi) ->
+                                val sel = isSel(a.provider, win.id, a.email)
+                                val pct = (if (left) 100f - win.used else win.used).roundToInt().coerceIn(0, 100)
+                                item(key = "${a.provider}|${a.email}|${win.id}") {
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                            .background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
+                                            .clickable {
+                                                val next = if (sel) {
+                                                    selected.filterNot { it.matches(a.provider, win.id, a.email) }
+                                                } else {
+                                                    selected + AiLimitRef(a.provider, win.id, if (multi) a.email else null, win.title)
+                                                }
+                                                onChange(next)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Ico(if (sel) Res.drawable.ic_check else aiProviderIcon(a.provider), tint = if (sel) c.onSecondaryContainer else c.onSurfaceVariant)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(win.title, color = if (sel) c.onSecondaryContainer else c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (multi && !a.email.isNullOrBlank()) {
+                                                Text(a.email!!, color = if (sel) c.onSecondaryContainer.copy(alpha = 0.75f) else c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        Text("$pct% ${if (left) "left" else "used"}", color = if (sel) c.onSecondaryContainer else c.onSurfaceVariant, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (selected.isNotEmpty()) TextButton({ onChange(emptyList()) }) { Text("Use auto") }
+                TextButton(onDismiss) { Text("Done") }
+            }
+        },
+    )
 }
 
 @Composable

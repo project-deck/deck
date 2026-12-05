@@ -103,11 +103,27 @@ fun Widget.withView(v: ViewState?, now: Long, h24: Boolean): Widget {
     return if (v != null && TIME_TOKEN.containsMatchIn(out.label)) out.copy(label = expandTimes(out.label, v, now, h24)) else out
 }
 
-/** [this] with times in its label and caption filled in for [now]. */
+/** [this] with times in its label, caption and series captions filled in for [now]. */
 fun WidgetLive.withTimes(now: Long, h24: Boolean): WidgetLive {
     val v = view ?: return this
     fun ex(s: String?) = if (s != null && TIME_TOKEN.containsMatchIn(s)) expandTimes(s, v, now, h24) else s
-    return copy(label = ex(label), caption = ex(caption), graph = graph?.let { if (now > it.now) it.copy(now = now) else it })
+    val nextView = v.series?.let { list ->
+        if (list.any { it.caption?.let { cap -> TIME_TOKEN.containsMatchIn(cap) } == true }) {
+            v.copy(series = list.map { item ->
+                val cap = item.caption
+                if (cap != null && TIME_TOKEN.containsMatchIn(cap)) {
+                    val sv = ViewState(until = item.until ?: v.until, since = v.since)
+                    item.copy(caption = expandTimes(cap, sv, now, h24))
+                } else item
+            })
+        } else null
+    }
+    return copy(
+        label = ex(label),
+        caption = ex(caption),
+        graph = graph?.let { if (now > it.now) it.copy(now = now) else it },
+        view = nextView ?: v,
+    )
 }
 
 private val FILL_DIRS = setOf("up", "down", "left", "right")
@@ -148,10 +164,11 @@ expect fun clockTime(ms: Long, now: Long, h24: Boolean): String
 @Composable
 fun rememberViewNow(w: Widget, live: WidgetLive): Long {
     val v = live.view ?: return 0L
-    val texts = listOf(w.label, live.label, live.caption)
+    val seriesCaptions = v.series?.mapNotNull { it.caption }.orEmpty()
+    val texts = listOf(w.label, live.label, live.caption) + seriesCaptions
     val seconds = (v.until != null || v.since != null) &&
         (texts.any { it != null && TICKING_TOKEN.containsMatchIn(it) } || (w.type.web && !usesTimes(*texts.toTypedArray())))
-    val minutes = live.graph != null || usesTimes(*texts.toTypedArray())
+    val minutes = live.graph != null || usesTimes(*texts.toTypedArray()) || v.series?.any { !it.history.isNullOrEmpty() || it.until != null } == true
     if (!seconds && !minutes) return 0L
     val until = v.until
     val since = v.since
@@ -259,6 +276,10 @@ fun Widget.iconTappable(v: ViewState?): Boolean {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ProgressWidget(env: WidgetEnv, live: WidgetLive, w: Widget, colors: AccentColors, enabled: Boolean, edit: () -> Unit) {
+    if (w.type.isMultiProgress || !live.view?.series.isNullOrEmpty()) {
+        MultiProgressWidget(env, live, w, colors, enabled, edit)
+        return
+    }
     val isBattery = w.type == WidgetType.BATTERY
     val rawLevel = if (isBattery) (live.battery / 100f).coerceIn(0f, 1f) else live.level.coerceIn(0f, 1f)
     val level by animateFloatAsState(rawLevel, tween(300), label = "lvl")

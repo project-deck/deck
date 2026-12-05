@@ -8,12 +8,14 @@ import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.nowMs
 import dev.ryly.deck.protocol.AiState
 import dev.ryly.deck.protocol.aiWindowFallbackTitle
+import dev.ryly.deck.protocol.parseAiLimits
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_ai_antigravity
 import dev.ryly.deck.res.ic_ai_claude
 import dev.ryly.deck.res.ic_ai_codex
 import dev.ryly.deck.res.ic_g_auto_awesome
 import dev.ryly.deck.res.ic_restart_alt
+import dev.ryly.deck.web.ViewSeries
 import dev.ryly.deck.web.ViewState
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.DrawableResource
@@ -60,6 +62,58 @@ fun aiLive(w: Widget, ai: AiState?, online: Boolean, failedAt: Long? = null): Wi
         // An even pace: everything left at the start, nothing at the reset (opt-in via "pace" = "1").
         pace = if (span == null || w.opt("pace") != "1") null else if (left) listOf(100.0, 0.0) else listOf(0.0, 100.0),
     )
+    return viewLive(w, view, online = online && now - ai.checkedAt < STALE_MS, failedAt = failedAt, now = now)
+}
+
+/** Multi-series AI overview widget: shows either selected limits (opts["items"]) or top 4 available limits. */
+@Composable
+fun aiMultiLive(w: Widget, ai: AiState?, online: Boolean, failedAt: Long? = null): WidgetLive {
+    val selected = parseAiLimits(w.opt("items"))
+    val windows: List<Pair<String, dev.ryly.deck.protocol.AiWindow>> = if (ai == null) {
+        emptyList()
+    } else if (selected.isNotEmpty()) {
+        selected.mapNotNull { ref ->
+            ai.find(ref.provider, ref.window, ref.acct)?.let { (acct, win) -> acct.provider to win }
+        }
+    } else {
+        ai.accounts.flatMap { acct -> acct.windows.map { acct.provider to it } }.take(4)
+    }
+    val nextReset = windows.mapNotNull { it.second.resetsAt }.minOrNull()
+    val now = rememberMinuteTicker(nextReset)
+    if (ai == null || windows.isEmpty()) {
+        return WidgetLive(
+            hasValue = false,
+            online = false,
+            failedAt = failedAt,
+        )
+    }
+    val left = w.opt("show") != "used"
+    val showPace = w.opt("pace") == "1"
+    val series = windows.map { (provider, win) ->
+        val reset = win.resetsAt?.takeIf { it > now }
+        val span = win.spanMs?.takeIf { reset != null }
+        val value = if (left) 100f - win.used else win.used
+        val history = if (left) Series(win.history.t, win.history.v.map { 100f - it }) else win.history
+        val paceNow = if (showPace && span != null && reset != null) {
+            val f = ((now - (reset - span)).toFloat() / span.coerceAtLeast(1L)).coerceIn(0f, 1f)
+            if (left) (100.0 * (1.0 - f)) else (100.0 * f)
+        } else null
+        ViewSeries(
+            label = win.title,
+            value = value.toDouble(),
+            min = 0.0,
+            max = 100.0,
+            unit = "%",
+            caption = reset?.let { "{until:short}" },
+            icon = provider,
+            marker = paceNow,
+            history = List(history.size) { listOf(history.t[it].toDouble(), history.v[it].toDouble()) },
+            span = span,
+            until = reset,
+            pace = if (span == null || !showPace) null else if (left) listOf(100.0, 0.0) else listOf(0.0, 100.0),
+        )
+    }
+    val view = ViewState(series = series)
     return viewLive(w, view, online = online && now - ai.checkedAt < STALE_MS, failedAt = failedAt, now = now)
 }
 

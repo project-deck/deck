@@ -56,8 +56,11 @@ import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
 import dev.ryly.deck.protocol.AiAccount
+import dev.ryly.deck.protocol.AiLimitRef
 import dev.ryly.deck.protocol.AiWindow
 import dev.ryly.deck.protocol.aiProviderName
+import dev.ryly.deck.protocol.encodeAiLimits
+import dev.ryly.deck.protocol.parseAiLimits
 import kotlin.math.roundToInt
 
 /** Extra search words for glyphs whose names don't say what people look for. */
@@ -426,5 +429,80 @@ private fun AiLimitRow(o: AiLimitOption, left: Boolean, selected: Boolean, modif
             color = if (selected) c.onSecondaryContainer else c.onSurfaceVariant,
             maxLines = 1,
         )
+    }
+}
+
+/** Panel.PickAiLimits: multi-select AI usage limits for an AI overview card (empty = Auto). */
+@Composable
+fun AiMultiLimitPickerPanel(vm: MainViewModel, w: Widget) {
+    val conn = vm.link.pc(w.src)
+    val ai = conn?.ai
+    var query by remember { mutableStateOf("") }
+    val c = MaterialTheme.colorScheme
+    val providers = ai?.accounts?.groupingBy { it.provider }?.eachCount().orEmpty()
+    val all = ai?.accounts.orEmpty().flatMap { a ->
+        val multi = (providers[a.provider] ?: 0) > 1
+        a.windows.map { win -> AiLimitOption(a, win, multi) }
+    }
+    val results = all.filter { o ->
+        query.isBlank() || matches(query, "${o.window.title} ${aiProviderName(o.account.provider)} ${o.account.email.orEmpty()} ${o.window.id}")
+    }
+    val grouped = results.groupBy { it.account.provider }
+    val selected = parseAiLimits(w.opt("items"))
+    val left = w.opt("show") != "used"
+    val problem = when {
+        conn == null -> "Desktop isn't paired"
+        ai == null || (!ai.configured && all.isEmpty()) -> ai?.error ?: "AI usage isn't set up on this desktop"
+        all.isEmpty() -> ai.error ?: "No limits reported"
+        else -> null
+    }
+    fun isSelected(o: AiLimitOption) = selected.any { it.matches(o.account.provider, o.window.id, o.account.email) }
+    fun toggle(o: AiLimitOption) {
+        val next = if (isSelected(o)) {
+            selected.filterNot { it.matches(o.account.provider, o.window.id, o.account.email) }
+        } else {
+            selected + AiLimitRef(o.account.provider, o.window.id, if (o.multi) o.account.email else null, o.window.title)
+        }
+        vm.updateWidget(w.withOpt("items", encodeAiLimits(next)))
+    }
+    PickerFrame(
+        query, { query = it }, empty = results.isEmpty() && problem == null,
+        trailing = {
+            Spacer(Modifier.width(12.dp))
+            ToggleButton(checked = selected.isEmpty(), onCheckedChange = { vm.updateWidget(w.withOpt("items", null)) }, modifier = Modifier.height(56.dp)) {
+                Text("Auto")
+            }
+        },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            if (results.isEmpty() && problem != null) {
+                Text(problem, color = c.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
+            } else {
+                val flat = grouped.values.flatten()
+                val startKey = flat.firstOrNull { isSelected(it) } ?: flat.firstOrNull()
+                LazyColumn(contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    grouped.forEach { (provider, items) ->
+                        item(key = "provider:$provider") {
+                            Text(
+                                aiProviderName(provider),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.primary,
+                                modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
+                            )
+                        }
+                        items.forEach { o ->
+                            val sel = isSelected(o)
+                            val key = "${o.account.provider}|${o.account.email}|${o.window.id}"
+                            item(key = key) {
+                                AiLimitRow(
+                                    o, left, sel,
+                                    if (o == startKey) Modifier.focusRequester(autoFocus(key = query)) else Modifier,
+                                ) { toggle(o) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

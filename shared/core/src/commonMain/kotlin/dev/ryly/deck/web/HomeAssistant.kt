@@ -3,16 +3,20 @@ package dev.ryly.deck.web
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.math.abs
 
 // Home Assistant. The deck signs in to HA and keeps one WebSocket
 // open. HA widgets (WidgetType.ha: Button, Slider, Meter, Value) store only which entity they show
@@ -36,6 +40,7 @@ enum class HaView(val key: String, val type: WidgetType) {
     SLIDER("slider", WidgetType.HA_SLIDER),
     METER("meter", WidgetType.HA_METER),
     VALUE("value", WidgetType.HA_VALUE),
+    CONTROL("control", WidgetType.HA_CONTROL),
 }
 
 val WidgetType.haView: HaView? get() = HaView.entries.find { it.type == this }
@@ -139,9 +144,11 @@ private fun settable(id: String, s: HaState): Boolean = when (haDomain(id)) {
 /** The HA widget types that make sense for [id] in [s]. */
 fun haViews(id: String, s: HaState): List<HaView> = buildList {
     val domain = haDomain(id)
-    if (domain in BUTTON_DOMAINS) add(HaView.BUTTON)
+    val button = domain in BUTTON_DOMAINS
+    if (button) add(HaView.BUTTON)
     val slider = settable(id, s)
     if (slider) add(HaView.SLIDER)
+    if (button || slider) add(HaView.CONTROL)
     if (slider || s.state.toDoubleOrNull() != null || domain == "climate") add(HaView.METER)
     add(HaView.VALUE)
 }
@@ -182,11 +189,99 @@ fun haStateText(s: HaState): String {
     return s.state.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
+/** A user-configured quick action chip on an [WidgetType.HA_CONTROL] card (stored in opts["chips"]). */
+@Serializable
+data class QuickChip(
+    val id: String,
+    val label: String,
+    /** "entity" (toggle/activate another HA entity), "preset" (brightness/kelvin on main entity), or "service" (custom HA service). */
+    val kind: String = "entity",
+    val entity: String? = null,
+    val brightness: Int? = null,
+    val kelvin: Int? = null,
+    val service: String? = null,
+    val data: String? = null,
+    val icon: String? = null,
+)
+
+fun parseQuickChips(raw: String?): List<QuickChip> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching { WebJson.decodeFromString<List<QuickChip>>(raw) }.getOrDefault(emptyList())
+}
+
+fun encodeQuickChips(list: List<QuickChip>): String? =
+    if (list.isEmpty()) null else WebJson.encodeToString(list)
+
+/** Extra entity ids referenced by a control card's quick action chips (subscribed alongside the main entity). */
+fun Widget.haChipEntities(): Set<String> =
+    if (type != WidgetType.HA_CONTROL) emptySet()
+    else parseQuickChips(opt("chips")).mapNotNull { it.entity?.takeIf { e -> e.isNotBlank() } }.toSet()
+
+/** Whether a light entity supports setting color temperature or color. */
+private fun lightSupportsTemp(s: HaState): Boolean {
+    val modes = (s.attributes["supported_color_modes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+    return modes.any { it in setOf("color_temp", "hs", "rgb", "xy", "rgbw", "rgbww") } || s.num("color_temp_kelvin") != null
+}
+
+/** Smart default quick action chips for a Home Assistant entity when opts["chips"] is empty. */
+fun defaultHaChips(id: String, s: HaState): List<ViewChip> {
+    val on = haOn(id, s)
+    return when (haDomain(id)) {
+        "light" -> {
+            val bri = if (on) (s.num("brightness")?.let { (it / 255.0 * 100.0).toInt() } ?: 100) else 0
+            if (lightSupportsTemp(s)) {
+                val k = s.num("color_temp_kelvin")?.toInt()
+                listOf(
+                    ViewChip("auto:warm", "Warm", active = on && k != null && k in 2400..3100 && bri >= 40),
+                    ViewChip("auto:neutral", "Neutral", active = on && k != null && k in 3500..4600 && bri >= 60),
+                    ViewChip("auto:cool", "Cool", active = on && k != null && k >= 5200 && bri >= 60),
+                    ViewChip("auto:night", "Night", active = on && bri in 1..25),
+                )
+            } else {
+                listOf(
+                    ViewChip("auto:bri25", "25%", active = on && abs(bri - 25) <= 8),
+                    ViewChip("auto:bri50", "50%", active = on && abs(bri - 50) <= 8),
+                    ViewChip("auto:bri75", "75%", active = on && abs(bri - 75) <= 8),
+                    ViewChip("auto:bri100", "100%", active = on && bri >= 92),
+                )
+            }
+        }
+        "climate" -> {
+            val modes = (s.attributes["hvac_modes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            modes.take(5).map { mode ->
+                val label = when (mode) {
+                    "heat_cool" -> "Auto"
+                    "off" -> "Off"
+                    else -> mode.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                }
+                ViewChip("auto:hvac:$mode", label, active = s.state == mode)
+            }
+        }
+        "fan" -> {
+            val pct = if (on) s.num("percentage")?.toInt() ?: 100 else 0
+            listOf(
+                ViewChip("auto:fan33", "Low", active = on && pct in 1..45),
+                ViewChip("auto:fan66", "Med", active = on && pct in 46..80),
+                ViewChip("auto:fan100", "High", active = on && pct > 80),
+                ViewChip("auto:fan0", "Off", active = !on),
+            )
+        }
+        else -> emptyList()
+    }
+}
+
 /**
  * What entity [id] in [s] looks like in a widget of [view], as state JSON (ViewState). Meters take
- * their range from [opts] "min"/"max"/"unit" when set.
+ * their range from [opts] "min"/"max"/"unit" when set. For [HaView.CONTROL], [stateOf] resolves
+ * companion entities referenced by custom quick action chips so their active state stays live.
  */
-fun haViewState(view: HaView, id: String, s: HaState, opts: Map<String, String> = emptyMap()): JsonObject = buildJsonObject {
+fun haViewState(
+    view: HaView,
+    id: String,
+    s: HaState,
+    opts: Map<String, String> = emptyMap(),
+    stateOf: (String) -> HaState? = { null },
+): JsonObject = buildJsonObject {
     val on = haOn(id, s)
     put("on", on)
     if (s.state == "unavailable") put("enabled", false)
@@ -196,7 +291,7 @@ fun haViewState(view: HaView, id: String, s: HaState, opts: Map<String, String> 
         val rgb = (s.attributes["rgb_color"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
         if (rgb?.size == 3) put("color", "#" + rgb.joinToString("") { it.coerceIn(0, 255).toString(16).padStart(2, '0') }.uppercase())
     }
-    if (view == HaView.SLIDER || view == HaView.METER) {
+    if (view == HaView.SLIDER || view == HaView.METER || (view == HaView.CONTROL && settable(id, s))) {
         val l = level(id, s, on)
         val min = opts["min"]?.toDoubleOrNull() ?: l?.min ?: 0.0
         val max = opts["max"]?.toDoubleOrNull() ?: l?.max ?: 100.0
@@ -204,6 +299,88 @@ fun haViewState(view: HaView, id: String, s: HaState, opts: Map<String, String> 
         put("min", min); put("max", max)
         l?.step?.let { put("step", it) }
         (opts["unit"] ?: l?.unit)?.let { put("unit", it) }
+    }
+    if (view == HaView.CONTROL) {
+        val custom = parseQuickChips(opts["chips"])
+        val chips = if (custom.isNotEmpty()) {
+            val bri = if (on) (s.num("brightness")?.let { (it / 255.0 * 100.0).toInt() } ?: 100) else 0
+            val k = s.num("color_temp_kelvin")?.toInt()
+            custom.map { ch ->
+                val active = when (ch.kind) {
+                    "entity" -> ch.entity?.let { eid -> stateOf(eid)?.let { haOn(eid, it) } } == true
+                    "preset" -> on &&
+                        (ch.brightness == null || abs(bri - ch.brightness) <= 8) &&
+                        (ch.kelvin == null || (k != null && abs(k - ch.kelvin) <= 300))
+                    else -> false
+                }
+                ViewChip(ch.id, ch.label, icon = ch.icon, active = active)
+            }
+        } else {
+            defaultHaChips(id, s)
+        }
+        if (chips.isNotEmpty()) {
+            put("chips", buildJsonArray {
+                chips.forEach { ch ->
+                    add(buildJsonObject {
+                        put("id", ch.id)
+                        put("label", ch.label)
+                        ch.icon?.let { put("icon", it) }
+                        if (ch.active) put("active", true)
+                        ch.color?.let { put("color", it) }
+                    })
+                }
+            })
+        }
+    }
+}
+
+/** Resolves tapping quick action chip [chipId] on [w] into a Home Assistant service call. */
+fun haChipCall(w: Widget, chipId: String, stateOf: (String) -> HaState?): HaCall? {
+    val main = w.haEntity
+    // Custom configured chips first.
+    val custom = parseQuickChips(w.opt("chips")).find { it.id == chipId }
+    if (custom != null) {
+        return when (custom.kind) {
+            "entity" -> custom.entity?.takeIf { it.isNotBlank() }?.let { eid -> haPress(eid, stateOf(eid)) }
+            "preset" -> main?.let { eid ->
+                if (custom.brightness == 0) {
+                    HaCall(haDomain(eid), "turn_off", buildJsonObject { put("entity_id", eid) })
+                } else {
+                    HaCall(haDomain(eid), "turn_on", buildJsonObject {
+                        put("entity_id", eid)
+                        custom.brightness?.let { put("brightness_pct", it.coerceIn(1, 100)) }
+                        custom.kelvin?.let { put("color_temp_kelvin", it) }
+                    })
+                }
+            }
+            "service" -> custom.service?.let(::haService)?.let { (domain, service) ->
+                val data = custom.data?.takeIf { it.isNotBlank() }
+                    ?.let { runCatching { WebJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+                    ?: main?.let { eid -> buildJsonObject { put("entity_id", eid) } }
+                    ?: JsonObject(emptyMap())
+                HaCall(domain, service, data)
+            }
+            else -> null
+        }
+    }
+    // Auto domain presets.
+    main ?: return null
+    return when {
+        chipId == "auto:warm" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 2700); put("brightness_pct", 80) })
+        chipId == "auto:neutral" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 4000); put("brightness_pct", 100) })
+        chipId == "auto:cool" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 6000); put("brightness_pct", 100) })
+        chipId == "auto:night" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 2200); put("brightness_pct", 15) })
+        chipId.startsWith("auto:bri") -> chipId.removePrefix("auto:bri").toIntOrNull()?.let { pct ->
+            HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("brightness_pct", pct.coerceIn(1, 100)) })
+        }
+        chipId.startsWith("auto:hvac:") -> HaCall("climate", "set_hvac_mode", buildJsonObject {
+            put("entity_id", main); put("hvac_mode", chipId.removePrefix("auto:hvac:"))
+        })
+        chipId == "auto:fan0" -> HaCall("fan", "turn_off", buildJsonObject { put("entity_id", main) })
+        chipId.startsWith("auto:fan") -> chipId.removePrefix("auto:fan").toIntOrNull()?.let { pct ->
+            HaCall("fan", "set_percentage", buildJsonObject { put("entity_id", main); put("percentage", pct.coerceIn(0, 100)) })
+        }
+        else -> null
     }
 }
 

@@ -168,7 +168,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
         }
     }.let { w ->
         // AI usage starts on the desktop's first limit (the inspector picks another).
-        val a = if (t.ai) vm.link.pc(src)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() } else null
+        val a = if (t == WidgetType.AI_USAGE) vm.link.pc(src)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() } else null
         val first = a?.windows?.firstOrNull()
         if (a == null || first == null) w else w.withOpt("ai", a.provider).withOpt("win", first.id).withOpt("title", first.title)
     }

@@ -138,6 +138,8 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
             is Panel.PickEntity -> vm.layout.widgets.find { it.id == p.widget }?.let { EntityPickerPanel(vm, it) }
             is Panel.PickAiLimit -> vm.layout.widgets.find { it.id == p.widget }?.let { AiLimitPickerPanel(vm, it) }
+            is Panel.PickAiLimits -> vm.layout.widgets.find { it.id == p.widget }?.let { AiMultiLimitPickerPanel(vm, it) }
+            is Panel.EditQuickChips -> vm.layout.widgets.find { it.id == p.widget }?.let { QuickChipsPanel(vm, it) }
             Panel.AddDesktop -> AddDesktopPanel(vm)
             is Panel.HaSetup -> HaSetupPanel(vm, p)
             is Panel.AddPlugin -> AddPluginPanel(vm, p)

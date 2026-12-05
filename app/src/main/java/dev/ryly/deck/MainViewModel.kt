@@ -38,6 +38,7 @@ import dev.ryly.deck.protocol.DeckMsg
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.web.withPlugin
+import dev.ryly.deck.web.haView
 import dev.ryly.deck.web.ImageStore
 import dev.ryly.deck.web.PluginRegistry
 import dev.ryly.deck.web.SecretStore
@@ -83,6 +84,10 @@ sealed interface Panel {
     data class PickEntity(val widget: Long) : Panel
     /** AI usage limit chooser for an AI usage widget. */
     data class PickAiLimit(val widget: Long) : Panel
+    /** Multi-limit chooser for an AI overview widget. */
+    data class PickAiLimits(val widget: Long) : Panel
+    /** Quick action chips editor for an HA control card. */
+    data class EditQuickChips(val widget: Long) : Panel
     /** Wizard for pairing a desktop companion. */
     data object AddDesktop : Panel
     /** Connecting a Home Assistant instance (new, or re-authenticating [instanceId]). */
@@ -830,6 +835,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val labelOnly = old.copy(label = w.label) == w
         commit(layout.replace(w), coalesceLabelId = if (labelOnly) w.id else null)
         return true
+    }
+
+    /** Switches widget [w] to a compatible [target] view, adjusting size and shifting neighbors if needed. */
+    fun switchWidgetView(w: Widget, target: WidgetType): Boolean {
+        if (target == w.type) return true
+        var switched = w.switchView(target, layout.cols, layout.rows)
+        val haView = target.haView
+        val entity = switched.opt("entity")
+        if (haView != null && !entity.isNullOrBlank()) {
+            switched = switched.withOpt("defIcon", dev.ryly.deck.web.haIcon(entity, haView))
+        }
+        return if (layout.fits(switched)) updateWidget(switched) else placeWidget(switched)
     }
 
     /** Commits the result of a drag or a placement (including any widgets it parked). */

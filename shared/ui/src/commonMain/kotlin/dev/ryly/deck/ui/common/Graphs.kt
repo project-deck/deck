@@ -112,3 +112,56 @@ fun DrawScope.drawGraph(g: GraphData, color: Color, paceColor: Color, paceOnFill
         clipPath(area) { drawPace(paceOnFillColor) }
     }
 }
+
+/** One series in a multi-line graph ([MultiGraphData]). */
+data class MultiGraphSeries(val label: String, val series: Series)
+
+/** Several normalized series (0..100) drawn on the same time axis. */
+data class MultiGraphData(
+    val items: List<MultiGraphSeries>,
+    val from: Long,
+    val to: Long,
+    val now: Long,
+    val min: Float = 0f,
+    val max: Float = 100f,
+)
+
+/** Draws multiple overlaid time-series lines with subtle horizontal reference lines and end dots. */
+fun DrawScope.drawMultiGraph(g: MultiGraphData, colors: List<Color>, gridColor: Color) {
+    val w = size.width
+    val h = size.height
+    val span = (g.to - g.from).coerceAtLeast(1L).toFloat()
+    val range = (g.max - g.min).takeIf { it > 0f } ?: 1f
+    val padY = 4.dp.toPx()
+    val usableH = (h - padY * 2).coerceAtLeast(1f)
+    fun x(t: Long) = ((t - g.from) / span * w).coerceIn(0f, w)
+    fun y(v: Float) = padY + (1f - ((v - g.min) / range).coerceIn(0f, 1f)) * usableH
+
+    // Subtle 25%, 50%, 75% reference lines
+    val gridDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 6.dp.toPx()))
+    for (pct in listOf(25f, 50f, 75f)) {
+        val gy = y(g.min + range * pct / 100f)
+        drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.dp.toPx(), pathEffect = gridDash)
+    }
+
+    val stroke = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val dotR = 3.dp.toPx()
+    g.items.forEachIndexed { idx, item ->
+        val s = item.series
+        if (s.isEmpty()) return@forEachIndexed
+        val color = colors.getOrElse(idx) { colors.firstOrNull() ?: Color.White }
+        val line = Path()
+        for (i in 0 until s.size) {
+            val px = x(s.t[i])
+            val py = y(s.v[i])
+            if (i == 0) line.moveTo(px, py) else line.lineTo(px, py)
+        }
+        val endX = x(minOf(g.now, g.to).coerceAtLeast(s.t[s.size - 1]))
+        val endY = y(s.v[s.size - 1])
+        line.lineTo(endX, endY)
+        if (endX - x(s.t[0]) >= 1f) {
+            drawPath(line, color, style = stroke)
+        }
+        drawCircle(color, dotR, Offset(endX, endY))
+    }
+}

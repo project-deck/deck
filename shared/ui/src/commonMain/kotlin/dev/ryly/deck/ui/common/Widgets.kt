@@ -158,6 +158,8 @@ sealed interface WidgetAction {
         enum class Phase { TAP, DOWN, UP }
     }
     data class Media(val key: MediaKey) : WidgetAction
+    /** Control card: one of its quick action chips was tapped. */
+    data class Chip(val id: String) : WidgetAction
     /** Long press: open edit mode. */
     data object Edit : WidgetAction
     /** The failure flash finished. */
@@ -312,10 +314,11 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
     val under = when {
         w.type.kind == Kind.SLIDER -> if (w.sliderLook == SliderLook.TRACK) c.background else c.surfaceContainerHigh
         w.type.kind == Kind.PROGRESS -> {
-            if (w.progressLook(live.view?.look).framed) {
+            if (w.type.isMultiProgress || w.progressLook(live.view?.look).framed) {
                 if (colors.container == Color.Transparent) c.background else colors.container
             } else c.surfaceContainerHigh
         }
+        w.type.kind == Kind.CONTROL -> if (colors.container == Color.Transparent) c.background else colors.container
         w.type.kind == Kind.TOGGLE -> if (live.on || armed) colors.fill else c.surfaceContainerHigh
         colors.container == Color.Transparent -> c.background
         else -> colors.container
@@ -373,6 +376,7 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
                 }
                 Kind.MEDIA -> MediaWidget(env, live, w, colors, active)
                 Kind.PROGRESS -> ProgressWidget(env, live, w, colors, active, edit)
+                Kind.CONTROL -> ControlCardWidget(env, live, w, colors, active, edit)
                 Kind.PICTURE -> PictureWidget(live, w)
                 Kind.DRAWING -> DrawingWidget(live, w, colors, active, w.holds(live.view), edit) { env.act(w, it) }
                 Kind.DISPLAY -> ClockWidget(live, w, colors)

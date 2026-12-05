@@ -24,6 +24,37 @@ import kotlinx.serialization.json.longOrNull
 //
 // Anything a built-in widget can show gets a field here, so plugins can show it too.
 
+/** One series in a multi-series progress card (stacked bars or multi-line graph). */
+@Serializable
+data class ViewSeries(
+    val label: String,
+    val value: Double,
+    val min: Double? = null,
+    val max: Double? = null,
+    val unit: String? = null,
+    val caption: String? = null,
+    /** Material Symbols name or provider key ("claude", "codex", "antigravity"). */
+    val icon: String? = null,
+    val color: String? = null,
+    val marker: Double? = null,
+    val history: List<List<Double>>? = null,
+    val span: Long? = null,
+    val until: Long? = null,
+    val pace: List<Double>? = null,
+)
+
+/** One quick action chip on a control card. */
+@Serializable
+data class ViewChip(
+    val id: String,
+    val label: String,
+    val icon: String? = null,
+    val active: Boolean = false,
+    val color: String? = null,
+    /** Web widgets / plugins: HTTP action triggered when the chip is tapped. */
+    val onPress: JsonElement? = null,
+)
+
 @Serializable
 data class ViewState(
     /** Material Symbols name ("light_mode", "timer"). Toggles: the icon while on, unless [iconOff] is set. */
@@ -89,6 +120,10 @@ data class ViewState(
     val refreshAt: Long? = null,
     /** Drawing widgets: what to draw (see Drawing.kt). */
     val draw: JsonObject? = null,
+    /** Multi-series progress cards: several values/histories shown together as stacked bars or multi-line graph. */
+    val series: List<ViewSeries>? = null,
+    /** Control cards: quick action chips below the primary control. */
+    val chips: List<ViewChip>? = null,
 )
 
 /** Lenient: quoted numbers, unknown keys and odd values don't reject a whole state. */
@@ -243,6 +278,14 @@ fun normalizeTimes(o: JsonObject, now: Long, problems: MutableList<String>? = nu
                     if (list != null) put("history", list) else bad("history", "a list of [time, value] pairs")
                 }
             }
+            when (val ser = o["series"]) {
+                null -> {}
+                is JsonNull -> put("series", JsonNull)
+                is JsonArray -> put("series", JsonArray(ser.map { el ->
+                    if (el is JsonObject) normalizeTimes(el, now) else el
+                }))
+                else -> {}
+            }
         },
     )
 }
@@ -260,7 +303,7 @@ private fun history(e: JsonElement, now: Long): JsonArray? {
     return JsonArray(samples.map { (t, v) -> JsonArray(listOf(JsonPrimitive(t), JsonPrimitive(v))) })
 }
 
-private val TIME_KEYS = setOf("until", "since", "refreshAt", "refreshIn", "span", "history")
+private val TIME_KEYS = setOf("until", "since", "refreshAt", "refreshIn", "span", "history", "series")
 
 /**
  * [patch] over [base]: its keys replace, and a null value removes the key. Keys in [deep] are

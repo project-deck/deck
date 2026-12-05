@@ -11,6 +11,9 @@ import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.pickerName
+import dev.ryly.deck.web.ViewChip
+import dev.ryly.deck.web.ViewSeries
+import dev.ryly.deck.web.ViewState
 
 // Add widget shows each widget as it looks, drawn by the same code as the deck, but small and
 // with its name always on it.
@@ -47,6 +50,33 @@ class PreviewEnv(private val base: WidgetEnv) : WidgetEnv {
     @Composable
     override fun live(w: Widget): WidgetLive {
         val t = w.type
+        if (t == WidgetType.AI_MULTI) {
+            val view = ViewState(
+                series = listOf(
+                    ViewSeries("Claude 5h", 82.0, unit = "%", icon = "claude"),
+                    ViewSeries("Claude 7d", 64.0, unit = "%", icon = "claude"),
+                    ViewSeries("Codex", 91.0, unit = "%", icon = "codex"),
+                ),
+            )
+            return viewLive(w, view).copy(previewLabel = w.label.ifBlank { t.pickerName }, online = true)
+        }
+        if (t == WidgetType.HA_CONTROL) {
+            val view = ViewState(
+                on = true,
+                label = "Desk lamp",
+                icon = "lightbulb",
+                value = 72.0,
+                min = 0.0,
+                max = 100.0,
+                unit = "%",
+                chips = listOf(
+                    ViewChip("warm", "Warm", active = true),
+                    ViewChip("neutral", "Neutral"),
+                    ViewChip("cool", "Cool"),
+                ),
+            )
+            return viewLive(w, view).copy(previewLabel = w.label.ifBlank { t.pickerName }, online = true)
+        }
         val real = !t.web && !t.obs && !t.ai && t != WidgetType.PICTURE && t != WidgetType.APP &&
             t != WidgetType.PC_COMMAND && t != WidgetType.PC_KEYS
         val l = if (real) base.live(w) else WidgetLive(level = 0.5f)

@@ -235,7 +235,7 @@ fun AddWidgetShelf(
         t.ha -> haSourceId(src)?.let { mapOf("ha" to it) } ?: emptyMap()
         else -> {
             val base = mapOf("src" to src)
-            if (t.ai && src == hub.config.pcId) {
+            if (t == WidgetType.AI_USAGE && src == hub.config.pcId) {
                 val ai = hub.ai.state.value
                 val a = ai.accounts.firstOrNull { it.windows.isNotEmpty() }
                 val first = a?.windows?.firstOrNull()

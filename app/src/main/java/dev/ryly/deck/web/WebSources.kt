@@ -554,6 +554,10 @@ class WebSources(
             // Hold-to-press: the press action on the way down, the release action on the way up.
             is WidgetAction.Hold -> run(w, action(w, if (a.down) "press" else "release"), emptyMap())
             WidgetAction.IconTap -> run(w, action(w, "icon"), emptyMap())
+            is WidgetAction.Chip -> {
+                val chipAct = v?.chips?.find { it.id == a.id }?.onPress?.let { parseAction(it, stateUrl(w)) }
+                run(w, chipAct, mapOf("chip" to a.id))
+            }
             // Drawings: the tap area and where, in the drawing's units; held ones press and release.
             is WidgetAction.Touch -> {
                 val vars = mapOf(

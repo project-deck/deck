@@ -350,7 +350,18 @@ class HaClient(
     fun act(w: Widget, a: WidgetAction): Boolean = when (a) {
         WidgetAction.Press, WidgetAction.Toggle, WidgetAction.IconTap -> press(w)
         is WidgetAction.Level -> level(w, a.value)
+        is WidgetAction.Chip -> chip(w, a.id)
         else -> false
+    }
+
+    private fun chip(w: Widget, chipId: String): Boolean {
+        val inst = instanceFor(w) ?: return false
+        val call = haChipCall(w, chipId) { eid -> inst.conn?.state(eid) } ?: return false
+        scope.launch {
+            val r = inst.call(call)
+            r.onFailure { flash(w.id, it) }
+        }
+        return true
     }
 
     private fun vars(w: Widget, value: Double? = null): (String) -> String? = { name ->
@@ -662,7 +673,7 @@ class HaClient(
             /** Subscribes to what the widgets need now, and drops what they don't. */
             fun sync() {
                 if (!ready) return
-                val ids = widgets.values.mapNotNull { it.haEntity }.toSet()
+                val ids = (widgets.values.mapNotNull { it.haEntity } + widgets.values.flatMap { it.haChipEntities() }).toSet()
                 if (ids != entityIds) {
                     entitySub?.let { send("unsubscribe_events", mapOf("subscription" to JsonPrimitive(it))) }
                     entityIds = ids
@@ -732,7 +743,9 @@ class HaClient(
                 (ev["r"] as? JsonArray)?.forEach { (it as? JsonPrimitive)?.contentOrNull?.let { eid -> states.remove(eid); changed += eid } }
                 val first = !statesLoaded
                 statesLoaded = true
-                widgets.values.filter { it.haEntity != null && (first || it.haEntity in changed) }.forEach { render(it.id, fresh = true) }
+                widgets.values.filter { w ->
+                    w.haEntity != null && (first || w.haEntity in changed || w.haChipEntities().any { it in changed })
+                }.forEach { render(it.id, fresh = true) }
             }
 
             /**
@@ -748,7 +761,7 @@ class HaClient(
                     if (statesLoaded) offline[id] = true // HA doesn't have it
                     return
                 }
-                var obj = st?.let { haViewState(view, entity, it, w.opts) }
+                var obj = st?.let { haViewState(view, entity, it, w.opts) { eid -> states[eid] } }
                 templateResults[id]?.let { obj = mergeJson(obj, it) }
                 val checked = checkView(obj ?: return)
                 val wrong = listOfNotNull(templateErrors[id]) + checked.problems

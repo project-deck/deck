@@ -64,12 +64,15 @@ import dev.ryly.deck.data.Widget
 import dev.ryly.deck.web.HA_DECK_CLIENT
 import dev.ryly.deck.web.HA_DECK_REDIRECT
 import dev.ryly.deck.web.HaEntity
+import dev.ryly.deck.web.QuickChip
+import dev.ryly.deck.web.encodeQuickChips
 import dev.ryly.deck.web.haAuthorizeUrl
 import dev.ryly.deck.web.haBaseUrl
 import dev.ryly.deck.web.haEntity
 import dev.ryly.deck.web.haIcon
 import dev.ryly.deck.web.haInstance
 import dev.ryly.deck.web.haView
+import dev.ryly.deck.web.parseQuickChips
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
@@ -368,5 +371,124 @@ fun HaEntityField(vm: MainViewModel, w: Widget) {
         onClick = { vm.panel = Panel.PickEntity(w.id) },
     ) {
         Ico(entity?.let { GLYPHS[haIcon(it, view)] } ?: Res.drawable.ic_add, tint = c.onSurface)
+    }
+}
+
+/** Panel.EditQuickChips: configure quick action chips on an HA control card (Auto presets or custom entities/presets). */
+@Composable
+fun QuickChipsPanel(vm: MainViewModel, w: Widget) {
+    val ha = vm.web.ha
+    val c = MaterialTheme.colorScheme
+    val chips = parseQuickChips(w.opt("chips"))
+    var addingEntity by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val inst = ha.status.instance(w.haInstance)
+    val entities = ha.catalogFor(inst?.id)
+    LaunchedEffect(addingEntity, inst?.id, inst?.connected) {
+        if (addingEntity && entities.isEmpty() && inst?.connected == true) ha.entities(inst.id)
+    }
+    fun save(next: List<QuickChip>) = vm.updateWidget(w.withOpt("chips", encodeQuickChips(next)))
+
+    if (addingEntity) {
+        val results = entities.filter {
+            "button" in it.views && (query.isBlank() || matches(query, "${it.name} ${it.id} ${it.area.orEmpty()}"))
+        }
+        BackHandler { addingEntity = false }
+        PickerFrame(
+            query, { query = it }, empty = results.isEmpty(),
+            trailing = {
+                Spacer(Modifier.width(12.dp))
+                FilledTonalButton({ addingEntity = false }, ButtonDefaults.shapes(), modifier = Modifier.height(56.dp)) {
+                    Text("Back")
+                }
+            },
+        ) {
+            LazyColumn(contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                results.forEach { e ->
+                    item(key = e.id) {
+                        EntityRow(e, dev.ryly.deck.web.HaView.BUTTON, false, Modifier) {
+                            val id = "e:${System.nanoTime()}"
+                            save(chips + QuickChip(id = id, label = e.name.take(18), kind = "entity", entity = e.id))
+                            addingEntity = false
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    Column(Modifier.width(720.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Quick actions", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            if (chips.isNotEmpty()) {
+                FilledTonalButton({ save(emptyList()) }, ButtonDefaults.shapes()) { Text("Use auto") }
+            }
+        }
+        if (chips.isEmpty()) {
+            Text(
+                "Using automatic presets for this device. Add an action below to customize the chips.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.onSurfaceVariant,
+            )
+        } else {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                chips.forEachIndexed { idx, ch ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(c.surfaceContainerHigh)
+                            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(ch.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val sub = when (ch.kind) {
+                                "entity" -> ch.entity.orEmpty()
+                                "preset" -> listOfNotNull(ch.brightness?.let { "$it%" }, ch.kelvin?.let { "${it}K" }).joinToString(" · ")
+                                else -> ch.service.orEmpty()
+                            }
+                            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (idx > 0) {
+                            IconButton({
+                                val m = chips.toMutableList()
+                                m.add(idx - 1, m.removeAt(idx))
+                                save(m)
+                            }) { Ico(Res.drawable.ic_g_arrow_upward, tint = c.onSurfaceVariant) }
+                        }
+                        IconButton({ save(chips.filterNot { it.id == ch.id }) }) {
+                            Ico(Res.drawable.ic_delete, tint = c.error)
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton({ addingEntity = true }, ButtonDefaults.shapes()) {
+                Ico(Res.drawable.ic_add, size = 18.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Add entity or scene")
+            }
+            if (w.haEntity?.startsWith("light.") == true) {
+                FilledTonalButton({
+                    val presets = listOf(
+                        QuickChip("p:warm:${System.nanoTime()}", "Warm", kind = "preset", brightness = 80, kelvin = 2700),
+                        QuickChip("p:neutral:${System.nanoTime() + 1}", "Neutral", kind = "preset", brightness = 100, kelvin = 4000),
+                        QuickChip("p:cool:${System.nanoTime() + 2}", "Cool", kind = "preset", brightness = 100, kelvin = 6000),
+                        QuickChip("p:night:${System.nanoTime() + 3}", "Night", kind = "preset", brightness = 15, kelvin = 2200),
+                    )
+                    save(chips + presets)
+                }, ButtonDefaults.shapes()) {
+                    Ico(Res.drawable.ic_g_lightbulb, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add light presets")
+                }
+            }
+        }
     }
 }

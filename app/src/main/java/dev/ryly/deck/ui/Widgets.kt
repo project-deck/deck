@@ -81,7 +81,11 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         }
         w.type.ai -> {
             val conn = vm.link.pc(w.src)
-            dev.ryly.deck.ui.common.aiLive(w, conn?.ai, online = conn?.status == LinkStatus.ONLINE)
+            if (w.type == WidgetType.AI_MULTI) {
+                dev.ryly.deck.ui.common.aiMultiLive(w, conn?.ai, online = conn?.status == LinkStatus.ONLINE)
+            } else {
+                dev.ryly.deck.ui.common.aiLive(w, conn?.ai, online = conn?.status == LinkStatus.ONLINE)
+            }
         }
         else -> deviceLive(w)
     }
@@ -171,7 +175,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             WidgetAction.Toggle -> if (shownOn[w.id] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
             // The slider's mute tap: muting turns it on.
             WidgetAction.IconTap -> if (shownMuted[w.id] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
-            WidgetAction.Press, is WidgetAction.Media -> DeckSounds.Kind.PRESS
+            WidgetAction.Press, is WidgetAction.Media, is WidgetAction.Chip -> DeckSounds.Kind.PRESS
             is WidgetAction.Touch -> if (a.phase == WidgetAction.Touch.Phase.UP) return else DeckSounds.Kind.PRESS
             else -> return
         }
@@ -184,7 +188,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
             return
         }
         sound(w, a)
-        if (vm.settings.haptics && !vm.editing && (a == WidgetAction.Press || a == WidgetAction.Toggle || a == WidgetAction.IconTap || a is WidgetAction.Media ||
+        if (vm.settings.haptics && !vm.editing && (a == WidgetAction.Press || a == WidgetAction.Toggle || a == WidgetAction.IconTap || a is WidgetAction.Media || a is WidgetAction.Chip ||
                 (a is WidgetAction.Touch && a.phase != WidgetAction.Touch.Phase.UP))) {
             vm.haptic()
         }
@@ -198,7 +202,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
 
     private fun deviceAct(w: Widget, a: WidgetAction) {
         when (a) {
-            WidgetAction.Edit, WidgetAction.ClearFailed, is WidgetAction.Touch -> {}
+            WidgetAction.Edit, WidgetAction.ClearFailed, is WidgetAction.Touch, is WidgetAction.Chip -> {}
             WidgetAction.IconTap -> when (w.type) {
                 WidgetType.VOLUME -> vm.device.toggleMute()
                 WidgetType.PC_VOLUME -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "sink"))

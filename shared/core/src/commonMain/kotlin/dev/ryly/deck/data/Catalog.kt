@@ -19,7 +19,7 @@ object WidgetCatalog {
     )
 
     val homeAssistant = listOf(
-        WidgetGroup("Controls", "Control your devices", listOf(HA_BUTTON, HA_SLIDER)),
+        WidgetGroup("Controls", "Control your devices", listOf(HA_BUTTON, HA_SLIDER, HA_CONTROL)),
         WidgetGroup("Sensors", "Show sensor readings", listOf(HA_METER, HA_VALUE)),
     )
 
@@ -31,7 +31,7 @@ object WidgetCatalog {
         WidgetGroup("Playback", "Control playing media", listOf(PC_MEDIA, PC_PLAY_PAUSE, PC_PREV, PC_NEXT, PC_SCRUBBER)),
         WidgetGroup("Shortcuts", "Run commands and press keys", listOf(PC_KEYS, PC_COMMAND)),
         WidgetGroup("OBS", "Control OBS Studio", listOf(OBS_SCENE, OBS_SOURCE, OBS_VOLUME, OBS_STREAM, OBS_RECORD, OBS_VCAM, OBS_TIMER)),
-        WidgetGroup("AI usage", "Limits from a CLIProxyAPI hub", listOf(AI_USAGE)),
+        WidgetGroup("AI usage", "Limits from a CLIProxyAPI hub", listOf(AI_USAGE, AI_MULTI)),
     )
 }
 
@@ -41,6 +41,7 @@ val WidgetType.pickerName: String get() = when (this) {
     PLAY_PAUSE, PC_PLAY_PAUSE -> "Play"
     PC_MIC -> "Mic"
     OBS_VCAM -> "Virtual cam"
+    AI_MULTI -> "Overview"
     else -> title
 }
 
@@ -50,7 +51,8 @@ val WidgetType.pickerName: String get() = when (this) {
  */
 val WidgetType.previewSize: Pair<Int, Int> get() = when (this) {
     CLOCK, MEDIA, PC_MEDIA, TEXT, WEB_TEXT, OBS_TIMER, HA_METER, WEB_PROGRESS, AI_USAGE -> 2 to 1
-    PICTURE -> 2 to 2
+    PICTURE, AI_MULTI -> 2 to 2
+    HA_CONTROL -> 3 to 2
     HA_SLIDER, WEB_SLIDER -> 1 to 2
     else -> minW to minH
 }

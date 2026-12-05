@@ -87,8 +87,13 @@ import dev.ryly.deck.protocol.KeyNames
 import dev.ryly.deck.protocol.ObsState
 import dev.ryly.deck.protocol.ObsTimer
 import dev.ryly.deck.protocol.forType
+import dev.ryly.deck.protocol.parseAiLimits
 import dev.ryly.deck.web.ImageStore
 import dev.ryly.deck.web.configuredAction
+import dev.ryly.deck.web.haEntity
+import dev.ryly.deck.web.haInstance
+import dev.ryly.deck.web.haView
+import dev.ryly.deck.web.parseQuickChips
 import dev.ryly.deck.web.withPlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -181,7 +186,13 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             IconButton({ menuOpen = true }, IconButtonDefaults.shapes(), modifier = Modifier.noFocus()) {
                                 Ico(Res.drawable.ic_more_vert)
                             }
-                            DropdownMenu(menuOpen, { menuOpen = false }, shape = RoundedCornerShape(20.dp)) {
+                            DropdownMenu(
+                                menuOpen,
+                                { menuOpen = false },
+                                shape = RoundedCornerShape(20.dp),
+                                containerColor = c.surfaceContainerHighest,
+                                shadowElevation = 8.dp,
+                            ) {
                                 DropdownMenuItem(
                                     text = { Text("Duplicate") },
                                     leadingIcon = { Ico(Res.drawable.ic_g_content_copy) },
@@ -246,7 +257,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                         when (currentPage) {
                             SidebarPage.ROOT -> RootPage(vm, w, view, { set(it) }, { page = it })
                             SidebarPage.CONTENT -> ContentPage(vm, w) { set(it) }
-                            SidebarPage.APPEARANCE -> AppearancePage(w, view) { set(it) }
+                            SidebarPage.APPEARANCE -> AppearancePage(vm, w, view) { set(it) }
                             SidebarPage.BEHAVIOR -> BehaviorPage(vm, w, view) { set(it) }
                             SidebarPage.COMMAND -> CommandPickerPage(vm, w, { set(it); page = SidebarPage.ROOT })
                             SidebarPage.OBS_SCENE -> ObsPickerPage(
@@ -306,7 +317,14 @@ private fun RootPage(
     vm.web.problems[w.id]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
     if (w.opt("plugin") != null) PluginFields(vm, w, set)
     if (w.type.remote) RemoteTargetFields(vm, w, set, go)
-    if (w.type.ha) Field("Entity") { HaEntityField(vm, w) }
+    if (w.type.ha) {
+        Field("Entity") { HaEntityField(vm, w) }
+        if (w.type == WidgetType.HA_CONTROL) {
+            val chips = parseQuickChips(w.opt("chips"))
+            val summary = if (chips.isEmpty()) "Auto" else if (chips.size == 1) "1 action" else "${chips.size} actions"
+            NavRow("Quick actions", summary) { vm.panel = Panel.EditQuickChips(w.id) }
+        }
+    }
 
     when (w.type) {
         WidgetType.POWER -> Field("Action") {
@@ -479,9 +497,24 @@ private fun ContentPage(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AppearancePage(w: Widget, view: dev.ryly.deck.web.ViewState?, set: (Widget) -> Unit) {
+private fun AppearancePage(vm: MainViewModel, w: Widget, view: dev.ryly.deck.web.ViewState?, set: (Widget) -> Unit) {
     val t = w.type
     val viewLook = view?.look
+
+    val compatible = remember(t, w.haEntity, w.haInstance, vm.web.ha.catalogs) {
+        val base = t.compatibleViews()
+        if (t.ha && w.haEntity != null) {
+            val known = vm.web.ha.catalogFor(w.haInstance).find { it.id == w.haEntity }
+            if (known != null) base.filter { it == t || (it.haView?.key in known.views) } else base
+        } else base
+    }
+    if (compatible.size > 1) {
+        Field("Display as") {
+            StyleChips(compatible.map { it to it.viewTitle() }, t) { picked ->
+                if (picked != t) vm.switchWidgetView(w, picked)
+            }
+        }
+    }
 
     if (t.isSlider) {
         Field("Style") {
@@ -494,14 +527,22 @@ private fun AppearancePage(w: Widget, view: dev.ryly.deck.web.ViewState?, set: (
 
     if (t.kind == Kind.PROGRESS) {
         val currentLook = w.progressLook(viewLook)
-        val styles = ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }
+        val styles = if (t.isMultiProgress) {
+            listOf(ProgressLook.BAR to "Bars", ProgressLook.GRAPH to "Graph")
+        } else {
+            ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }.map { it to it.title }
+        }
         Field("Style") {
-            StyleChips(styles.map { it to it.title }, currentLook) { picked ->
-                val stored = if (picked == ProgressLook.FILL && !t.web) null else picked.key
+            StyleChips(styles, currentLook) { picked ->
+                val stored = when {
+                    t.isMultiProgress -> if (picked == ProgressLook.BAR) null else picked.key
+                    picked == ProgressLook.FILL && !t.web -> null
+                    else -> picked.key
+                }
                 set(w.withOpt("look", stored))
             }
         }
-        if (currentLook == ProgressLook.FILL) {
+        if (currentLook == ProgressLook.FILL && !t.isMultiProgress) {
             val defDir = t.defaultFillDir
             Field("Fill direction") {
                 Choice(
@@ -724,16 +765,28 @@ private fun aiName(vm: MainViewModel, w: Widget): String? =
         ?: w.opt("title")
         ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
 
-/** Which limit an AI usage widget shows, picked from its desktop's hub in a popup. */
+/** Which limit(s) an AI usage widget shows, picked from its desktop's hub in a popup. */
 @Composable
 private fun AiFields(vm: MainViewModel, ai: dev.ryly.deck.protocol.AiState?, w: Widget, set: (Widget) -> Unit) {
     val c = MaterialTheme.colorScheme
-    Field("Limit") {
-        PickerButton(
-            title = aiName(vm, w) ?: "Choose limit",
-            isDefault = false,
-            onClick = { vm.panel = Panel.PickAiLimit(w.id) },
-        ) { Ico(aiProviderIcon(w.opt("ai")), tint = c.onSurface) }
+    if (w.type == WidgetType.AI_MULTI) {
+        val picked = parseAiLimits(w.opt("items"))
+        Field("Limits") {
+            PickerButton(
+                title = if (picked.isEmpty()) "Auto" else if (picked.size == 1) (picked[0].title ?: "1 limit") else "${picked.size} limits",
+                isDefault = picked.isEmpty(),
+                onClick = { vm.panel = Panel.PickAiLimits(w.id) },
+                onReset = if (picked.isNotEmpty()) ({ set(w.withOpt("items", null)) }) else null,
+            ) { Ico(Res.drawable.ic_g_auto_awesome, tint = c.onSurface) }
+        }
+    } else {
+        Field("Limit") {
+            PickerButton(
+                title = aiName(vm, w) ?: "Choose limit",
+                isDefault = false,
+                onClick = { vm.panel = Panel.PickAiLimit(w.id) },
+            ) { Ico(aiProviderIcon(w.opt("ai")), tint = c.onSurface) }
+        }
     }
     Field("Shows") {
         Choice(listOf(true to "Left", false to "Used"), w.opt("show") != "used") { set(w.withOpt("show", if (it) null else "used")) }
@@ -753,7 +806,7 @@ private fun hasContentSection(w: Widget): Boolean {
 
 private fun hasAppearanceSection(w: Widget): Boolean {
     val t = w.type
-    return t.hasColor || t.hasShape || t.isSlider || t.kind == Kind.PROGRESS
+    return t.hasColor || t.hasShape || t.isSlider || t.kind == Kind.PROGRESS || t.compatibleViews().size > 1
 }
 
 private fun hasBehaviorSection(w: Widget, view: dev.ryly.deck.web.ViewState?): Boolean {
@@ -850,7 +903,7 @@ private fun <T> StyleChips(options: List<Pair<T, String>>, selected: T, onPick: 
             Box(
                 Modifier
                     .clip(CircleShape)
-                    .background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
+                    .background(if (sel) c.primary else c.surfaceContainerHigh)
                     .clickable { onPick(value) }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -858,7 +911,7 @@ private fun <T> StyleChips(options: List<Pair<T, String>>, selected: T, onPick: 
                 Text(
                     label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (sel) c.onSecondaryContainer else c.onSurface,
+                    color = if (sel) c.onPrimary else c.onSurface,
                     maxLines = 1,
                 )
             }

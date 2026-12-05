@@ -52,6 +52,38 @@ data class AiWindow(
     val history: Series = Series(),
 )
 
+/** One selected AI usage limit in a multi-series AI overview widget (stored in opts["items"]). */
+data class AiLimitRef(
+    val provider: String,
+    val window: String,
+    val acct: String? = null,
+    val title: String? = null,
+) {
+    fun matches(provider: String, window: String, acct: String?): Boolean =
+        this.provider == provider && this.window == window && (this.acct == null || this.acct == acct)
+}
+
+/** Parses newline-separated `provider|window|acct|title` entries from opts["items"]. */
+fun parseAiLimits(raw: String?): List<AiLimitRef> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.lines().mapNotNull { line ->
+        val parts = line.split('|')
+        val provider = parts.getOrNull(0)?.trim().orEmpty()
+        val window = parts.getOrNull(1)?.trim().orEmpty()
+        if (provider.isEmpty() || window.isEmpty()) return@mapNotNull null
+        val acct = parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }
+        val title = parts.getOrNull(3)?.trim()?.takeIf { it.isNotEmpty() }
+        AiLimitRef(provider, window, acct, title)
+    }
+}
+
+/** Encodes selected AI limits for opts["items"], or null when empty (Auto). */
+fun encodeAiLimits(list: List<AiLimitRef>): String? {
+    if (list.isEmpty()) return null
+    fun clean(s: String?) = s.orEmpty().replace("|", "").replace("\n", " ").trim()
+    return list.joinToString("\n") { "${clean(it.provider)}|${clean(it.window)}|${clean(it.acct)}|${clean(it.title)}" }
+}
+
 /** A provider's name as shown. */
 fun aiProviderName(provider: String) = when (provider) {
     "claude" -> "Claude"

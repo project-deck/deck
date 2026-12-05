@@ -44,6 +44,8 @@ enum class Kind {
     PICTURE,
     /** Shapes and text its source draws (web/Drawing.kt), with tap areas. */
     DRAWING,
+    /** A card combining a primary control (header toggle + optional slider) with quick action chips. */
+    CONTROL,
 }
 
 internal const val ANY = 99
@@ -113,6 +115,8 @@ enum class WidgetType(
 
     /** AI subscription usage from a desktop's CLIProxyAPI hub (protocol/Ai.kt). opts: ai, win, acct, look. */
     AI_USAGE("ic_g_auto_awesome", "AI usage", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, remote = true),
+    /** Multiple AI usage limits in one card (stacked bars or multi-line graph). opts: items, show, look. */
+    AI_MULTI("ic_g_auto_awesome", "AI overview", Kind.PROGRESS, 2, 1, ANY, ANY, 2, 2, remote = true),
 
     /** An image (uploaded, picked on the deck, or a URL such as a camera snapshot). opts: src, fit, poll. */
     PICTURE("ic_g_image", "Picture", Kind.PICTURE, 1, 1, ANY, ANY, 2, 2),
@@ -130,22 +134,26 @@ enum class WidgetType(
     HA_SLIDER("ic_brightness_6", "Slider", Kind.SLIDER, 1, 1, ANY, ANY, 1, 3, web = true, ha = true),
     HA_METER("ic_g_thermostat", "Meter", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, web = true, ha = true),
     HA_VALUE("ic_g_sensors", "Value", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true, ha = true),
+    /** Control + quick action chips card for a Home Assistant entity (slider/toggle + presets/scenes). */
+    HA_CONTROL("ic_tune", "Control", Kind.CONTROL, 2, 2, ANY, ANY, 3, 2, web = true, ha = true),
     ;
 
     val obs get() = name.startsWith("OBS_")
-    val ai get() = this == AI_USAGE
+    val ai get() = this == AI_USAGE || this == AI_MULTI
+    /** Multi-series progress card (stacked bars or multi-line graph). */
+    val isMultiProgress get() = this == AI_MULTI
     /** Progress widgets that can be drawn as a graph of their value over time (opts "look" = "graph"). */
-    val hasGraph get() = this == AI_USAGE || this == WEB_PROGRESS || this == HA_METER
+    val hasGraph get() = this == AI_USAGE || this == AI_MULTI || this == WEB_PROGRESS || this == HA_METER
     val isSlider get() = kind == Kind.SLIDER
     val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
     /** Sliders that run along their longer side (web sliders can be either way). */
     fun horizontal(w: Int, h: Int) = isHorizontalSlider || ((this == WEB_SLIDER || this == HA_SLIDER) && w > h)
     val hasAbsoluteFormat get() = this == BRIGHTNESS || this == VOLUME
     val hasShape get() = kind == Kind.BUTTON || kind == Kind.TOGGLE
-    val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.SLIDER || this == ICON
+    val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.SLIDER || kind == Kind.CONTROL || this == ICON
 
     /** Widgets with an icon that can be hidden or swapped for another glyph. */
-    val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || kind == Kind.PROGRESS
+    val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || kind == Kind.PROGRESS || kind == Kind.CONTROL
 
     /** Sliders that have a built-in action when their icon is tapped (mute, play/pause, toggle). */
     val hasDefaultIconTap get() = this == VOLUME || this == PC_VOLUME || this == PC_MIC || this == OBS_VOLUME ||
@@ -169,7 +177,34 @@ enum class WidgetType(
      * Single-color widgets offer a bright (dark on light), dim (light on dark) or flat (colored
      * content, no background) variant of each color.
      */
-    val toned get() = kind == Kind.BUTTON || kind == Kind.LABEL || kind == Kind.DRAWING || this == CLOCK
+    val toned get() = kind == Kind.BUTTON || kind == Kind.LABEL || kind == Kind.DRAWING || kind == Kind.CONTROL || this == CLOCK
+
+    /**
+     * Compatible views that share the same underlying source/target, so the user can switch how a
+     * widget is displayed in-place from the Inspector without deleting and re-adding it.
+     */
+    fun compatibleViews(): List<WidgetType> = when (this) {
+        MEDIA, PLAY_PAUSE, MEDIA_SCRUBBER -> listOf(MEDIA, PLAY_PAUSE, MEDIA_SCRUBBER)
+        PC_VOLUME, PC_MUTE -> listOf(PC_VOLUME, PC_MUTE)
+        PC_MIC, PC_MIC_MUTE -> listOf(PC_MIC, PC_MIC_MUTE)
+        PC_MEDIA, PC_PLAY_PAUSE, PC_SCRUBBER -> listOf(PC_MEDIA, PC_PLAY_PAUSE, PC_SCRUBBER)
+        HA_BUTTON, HA_SLIDER, HA_METER, HA_VALUE, HA_CONTROL -> listOf(HA_BUTTON, HA_SLIDER, HA_METER, HA_VALUE, HA_CONTROL)
+        WEB_BUTTON, WEB_TOGGLE, WEB_SLIDER, WEB_PROGRESS, WEB_TEXT -> listOf(WEB_BUTTON, WEB_TOGGLE, WEB_SLIDER, WEB_PROGRESS, WEB_TEXT)
+        AI_USAGE, AI_MULTI -> listOf(AI_USAGE, AI_MULTI)
+        else -> emptyList()
+    }
+
+    /** Short name used inside the Inspector's "Display as" view switcher. */
+    fun viewTitle(): String = when (this) {
+        MEDIA, PC_MEDIA -> "Controls"
+        PLAY_PAUSE, PC_PLAY_PAUSE -> "Play / pause"
+        MEDIA_SCRUBBER, PC_SCRUBBER -> "Scrubber"
+        PC_VOLUME, PC_MIC -> "Slider"
+        PC_MUTE, PC_MIC_MUTE -> "Mute"
+        AI_USAGE -> "Single"
+        AI_MULTI -> "Overview"
+        else -> title
+    }
 
 }
 
@@ -235,7 +270,7 @@ fun newWidget(type: WidgetType, id: Long, page: Int) = Widget(
         else -> "primary"
     },
     // Web widgets show the endpoint's label when it sends one; scenes and sources their name.
-    showLabel = (type.web && type.kind != Kind.LABEL && type.kind != Kind.DRAWING) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE || type == WidgetType.AI_USAGE,
+    showLabel = (type.web && type.kind != Kind.LABEL && type.kind != Kind.DRAWING) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE || type.ai,
     opts = if (type.kind == Kind.LABEL && !type.web) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
 )
 
@@ -293,6 +328,10 @@ data class Widget(
 
     /** Progress widgets: chosen visual style, clamped to Fill when Graph isn't supported. */
     fun progressLook(viewLook: String? = null): ProgressLook {
+        if (type.isMultiProgress) {
+            val look = ProgressLook.of(opt("look") ?: viewLook?.takeIf { type.web })
+            return if (look == ProgressLook.GRAPH) ProgressLook.GRAPH else ProgressLook.BAR
+        }
         val look = ProgressLook.of(opt("look") ?: viewLook?.takeIf { type.web })
         return if (look == ProgressLook.GRAPH && !type.hasGraph) ProgressLook.FILL else look
     }
@@ -302,11 +341,56 @@ data class Widget(
 
     /** Whether this widget currently supports Tone (Bright, Dim, Flat). */
     fun supportsTone(viewLook: String? = null): Boolean =
-        type.toned || (type.kind == Kind.PROGRESS && progressLook(viewLook).framed)
+        type.toned || type.isMultiProgress || (type.kind == Kind.PROGRESS && progressLook(viewLook).framed)
 
     /** Sliders: whether tapping the icon triggers its built-in or configured icon action. */
     val iconTapEnabled: Boolean get() = opts["iconTap"] != "0"
     fun withIconTap(on: Boolean) = withOpt("iconTap", if (on) null else "0")
+
+    /**
+     * Switches this widget to a compatible [target] view while preserving its source/target
+     * bindings, color and label, and clamping size/position into the grid.
+     */
+    fun switchView(target: WidgetType, cols: Int, rows: Int): Widget {
+        if (target == type) return this
+        var nextOpts = opts
+        if (target.kind != type.kind || target.isMultiProgress != type.isMultiProgress) {
+            nextOpts = nextOpts - "look"
+        }
+        // Carry over AI limit selection between single and overview views.
+        if (type == WidgetType.AI_USAGE && target == WidgetType.AI_MULTI) {
+            if (nextOpts["items"].isNullOrBlank()) {
+                val p = nextOpts["ai"]
+                val win = nextOpts["win"]
+                if (!p.isNullOrBlank() && !win.isNullOrBlank()) {
+                    val acct = nextOpts["acct"].orEmpty()
+                    val title = nextOpts["title"].orEmpty()
+                    nextOpts = nextOpts + ("items" to "$p|$win|$acct|$title")
+                }
+            }
+        } else if (type == WidgetType.AI_MULTI && target == WidgetType.AI_USAGE) {
+            if (nextOpts["ai"].isNullOrBlank()) {
+                val first = nextOpts["items"]?.lines()?.firstOrNull { it.isNotBlank() }?.split('|')
+                if (first != null && first.size >= 2) {
+                    nextOpts = nextOpts + mapOf("ai" to first[0], "win" to first[1]) +
+                        (first.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { mapOf("acct" to it) } ?: emptyMap()) +
+                        (first.getOrNull(3)?.takeIf { it.isNotBlank() }?.let { mapOf("title" to it) } ?: emptyMap())
+                }
+            }
+        }
+        val newW = w.coerceIn(target.minW, min(target.maxW, cols))
+        val newH = h.coerceIn(target.minH, min(target.maxH, rows))
+        val newX = x.coerceIn(0, (cols - newW).coerceAtLeast(0))
+        val newY = y.coerceIn(0, (rows - newH).coerceAtLeast(0))
+        return copy(
+            type = target,
+            x = newX,
+            y = newY,
+            w = newW,
+            h = newH,
+            opts = nextOpts,
+        )
+    }
 
     /**
      * Resets appearance and content customizations back to the type's defaults while keeping
