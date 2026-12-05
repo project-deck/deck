@@ -124,25 +124,26 @@ class TvApps(
     private fun load(ri: ResolveInfo, pkg: String, label: String, component: ComponentName, leanback: Boolean, updated: Long): TvApp {
         val banner = runCatching { ri.activityInfo.loadBanner(pm)?.toBitmap(BANNER_W, BANNER_H, Bitmap.Config.ARGB_8888) }.getOrNull()
         val icon = runCatching { ri.loadIcon(pm)?.toBitmap(ICON, ICON, Bitmap.Config.ARGB_8888) }.getOrNull()
-        return TvApp(pkg, label, component, leanback, banner?.asImageBitmap(), icon?.asImageBitmap(), icon?.let(::seedOf) ?: FALLBACK, updated)
-    }
-
-    /** The color Material You would pick from this icon. */
-    private fun seedOf(icon: Bitmap): Int {
-        val small = icon.scale(32, 32)
-        val px = IntArray(32 * 32).also { small.getPixels(it, 0, 32, 0, 0, 32, 32) }
-        val opaque = px.filter { (it ushr 24) > 128 }.toIntArray()
-        if (opaque.isEmpty()) return FALLBACK
-        return Score.score(QuantizerCelebi.quantize(opaque, 64), 1, FALLBACK, true).firstOrNull() ?: FALLBACK
+        return TvApp(pkg, label, component, leanback, banner?.asImageBitmap(), icon?.asImageBitmap(), icon?.let(::seedOf) ?: FALLBACK_SEED, updated)
     }
 
     private companion object {
         const val BANNER_W = 480
         const val BANNER_H = 270
         const val ICON = 192
-        const val FALLBACK = 0xFF8A8A8A.toInt()
     }
 }
+
+/** The color Material You would pick from this image (an app icon, a recommendation's art); gray if it has none. */
+fun seedOf(image: Bitmap): Int {
+    val small = image.scale(32, 32)
+    val px = IntArray(32 * 32).also { small.getPixels(it, 0, 32, 0, 0, 32, 32) }
+    val opaque = px.filter { (it ushr 24) > 128 }.toIntArray()
+    if (opaque.isEmpty()) return FALLBACK_SEED
+    return Score.score(QuantizerCelebi.quantize(opaque, 64), 1, FALLBACK_SEED, true).firstOrNull() ?: FALLBACK_SEED
+}
+
+private const val FALLBACK_SEED = 0xFF8A8A8A.toInt()
 
 /**
  * Which apps are on Home, in order, saved on the TV. New apps go at the end; apps taken off Home

@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
         lastInput = SystemClock.uptimeMillis()
         // The press that wakes the blank screen only wakes it.
         if (event.action == KeyEvent.ACTION_DOWN && state.blank) {
-            state.blank = false
+            state.wake(ok = event.keyCode in OK_KEYS)
             swallowKey = event.keyCode
             return true
         }
@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         lastInput = SystemClock.uptimeMillis()
         if (state.blank) {
-            state.blank = false
+            state.wake(ok = false)
             return true
         }
         return super.dispatchGenericMotionEvent(event)
@@ -241,6 +241,11 @@ class MainActivity : ComponentActivity() {
         val FixedMotionDurationScale = object : MotionDurationScale {
             override val scaleFactor: Float = 1f
         }
+
+        /** OK, which opens what the Recommendations screen saver shows. */
+        val OK_KEYS = setOf(
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+        )
 
         val CONFIRM_KEYS = setOf(
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,

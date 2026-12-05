@@ -4,6 +4,7 @@ import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOutCubic
@@ -41,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -176,13 +178,20 @@ private fun Saver.isTransparent(s: TvSettings) = when (this) {
 /**
  * DeckTV's own screen saver, [saver]. Any button wakes it (MainActivity), and that press does nothing else.
  * Transparent ones (Bubbles, and Fireflies or Snowfall set to Transparent) let DeckTV show under them,
- * darkened by Settings' [TvSettings.saverDim].
+ * darkened by Settings' [TvSettings.saverDim]. [onCovers] hears whether it's fully in and hides
+ * everything under it, so DeckTV can stop drawing what's under it.
  */
 @Composable
-fun BoxScope.Blank(visible: Boolean, saver: Saver, state: TvState) {
+fun BoxScope.Blank(visible: Boolean, saver: Saver, state: TvState, onCovers: (Boolean) -> Unit = {}) {
     val s = state.settings
     AnimatedVisibility(visible, enter = fadeIn(tween(1000)), exit = fadeOut(tween(200))) {
         val shown = if (saver == Saver.SYSTEM) Saver.CLOCK else saver
+        val covers = !shown.isTransparent(s) &&
+            transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible
+        DisposableEffect(covers) {
+            onCovers(covers)
+            onDispose { onCovers(false) }
+        }
         Box(Modifier.fillMaxSize()) {
             if (shown.isTransparent(s) && s.saverDim > 0f) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = s.saverDim)))
@@ -215,7 +224,13 @@ private fun SaverView(saver: Saver, state: TvState, preview: Boolean = false, to
         Saver.MESH_GRADIENT -> MeshGradient(s.meshGradient.run { copy(brightness = brightness * b) })
         Saver.HARMONOGRAPH -> Harmonograph(s.harmonograph.run { copy(brightness = brightness * b) })
         Saver.MYSTIFY -> Mystify(s.mystify.run { copy(brightness = brightness * b) })
-        Saver.RECS -> RecsSaver(state.allRecs, state.recs.hasAccess, s.recsInterval, b, hideText = top)
+        Saver.RECS -> RecsSaver(
+            state.allRecs, state.recs.hasAccess, s.recsSaver, b,
+            hideText = top,
+            // Not in the Screen savers screen, where OK picks the screen saver.
+            hint = !preview && s.recsSaver.opens,
+            onShown = { if (!preview) state.saverRec = it },
+        )
         Saver.SYSTEM -> SystemPreview()
     }
 }
@@ -464,6 +479,16 @@ private fun MystifyOptionsList(o: MystifyOptions, change: (MystifyOptions) -> Un
     Translucent { ChoiceRow("Trails", MystifyTrails.entries.map { it to it.label }, o.trails) { change(o.copy(trails = it)) } }
 }
 
+@Composable
+private fun RecsOptionsList(o: RecsSaverOptions, change: (RecsSaverOptions) -> Unit) {
+    Translucent { SwitchRow("Open with OK", o.opens) { change(o.copy(opens = it)) } }
+    Translucent { ChoiceRow("Change every", RecsInterval.entries.map { it to it.label }, o.interval) { change(o.copy(interval = it)) } }
+    Translucent { SwitchRow("Title", o.title) { change(o.copy(title = it)) } }
+    Translucent { SwitchRow("Description", o.description) { change(o.copy(description = it)) } }
+    Translucent { SwitchRow("App and type", o.label) { change(o.copy(label = it)) } }
+    Translucent { SwitchRow("Slow zoom", o.zoom) { change(o.copy(zoom = it)) } }
+}
+
 /** Five option rows, leaving the top of the screen to the preview; more scroll. */
 private val OPTIONS_HEIGHT = 372.dp
 
@@ -573,9 +598,7 @@ fun SaversScreen(state: TvState) {
                     Saver.MESH_GRADIENT -> MeshGradientOptionsList(s.meshGradient, s::updateMeshGradient)
                     Saver.HARMONOGRAPH -> HarmonographOptionsList(s.harmonograph, s::updateHarmonograph)
                     Saver.MYSTIFY -> MystifyOptionsList(s.mystify, s::updateMystify)
-                    Saver.RECS -> Translucent {
-                        ChoiceRow("Change every", RecsInterval.entries.map { it to it.label }, s.recsInterval) { s.updateRecsInterval(it) }
-                    }
+                    Saver.RECS -> RecsOptionsList(s.recsSaver, s::updateRecsSaver)
                     Saver.SYSTEM -> {}
                 }
             }

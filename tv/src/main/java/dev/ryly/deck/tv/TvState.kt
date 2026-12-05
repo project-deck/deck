@@ -46,6 +46,12 @@ class TvState(
     /** Which of DeckTV's own screen savers [blank] shows. */
     var blankSaver by mutableStateOf(Saver.CLOCK)
 
+    /** The recommendation on screen in the Recommendations screen saver, while it shows. */
+    var saverRec by mutableStateOf<RecCard?>(null)
+
+    /** The key of the recommendation Home's row is to focus (RecsRow), until it has. */
+    var recsGoTo by mutableStateOf<String?>(null)
+
     /** Settings' selected tab. Settings opens on its first tab, or on Setup to finish it. */
     var settingsTab by mutableStateOf(Tab.APPEARANCE)
 
@@ -347,12 +353,32 @@ class TvState(
     /** Starts [saver], or one of the screen savers picked in Settings at random. DeckTV's Clock, if Google TV's won't start or there are no recommendations. */
     fun startScreenSaver(saver: Saver = settings.savers.random()) {
         if (saver == Saver.SYSTEM && device.startSystemSaver()) return
+        saverRec = null
         blankSaver = when {
             saver == Saver.SYSTEM -> Saver.CLOCK
             saver == Saver.RECS && allRecs.isEmpty() -> Saver.CLOCK
             else -> saver
         }
         blank = true
+    }
+
+    /**
+     * A button wakes the screen saver; [ok]: it was OK. On the Recommendations one, OK opens the one
+     * on screen when Settings' Open with OK is on. When it's off, any button wakes it, and Home's row
+     * focuses that one, if Home is in front.
+     */
+    fun wake(ok: Boolean) {
+        blank = false
+        val card = saverRec?.takeIf { blankSaver == Saver.RECS } ?: return
+        saverRec = null
+        if (settings.recsSaver.opens) {
+            if (ok) openRec(card)
+            return
+        }
+        if (layer != Layer.HOME || editing || options != null || saverPicker != null) return
+        if (shownRecs.none { it.rec.key == card.rec.key }) return
+        recsGoTo = card.rec.key
+        focus(RECS_KEY)
     }
 
     /** Pressing the Quick bar's Screen saver button: starts one or opens the picker, per Settings. */

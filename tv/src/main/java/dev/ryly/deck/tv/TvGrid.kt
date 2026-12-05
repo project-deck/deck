@@ -168,6 +168,8 @@ fun TvGrid(
     onRecLongClick: (RecCard) -> Unit = {},
     recsReset: Int = 0,
     onRecFocused: (Int) -> Unit = {},
+    recsGoTo: String? = null,
+    onRecsGoneTo: () -> Unit = {},
     focusTarget: FocusTarget? = null,
     lifted: String? = null,
     onMoveLifted: (Int) -> Unit = {},
@@ -389,6 +391,8 @@ fun TvGrid(
                             onLongClick = onRecLongClick,
                             reset = recsReset,
                             onFocused = onRecFocused,
+                            goTo = recsGoTo,
+                            onGoneTo = onRecsGoneTo,
                         )
                         is MoreCell -> MoreRow(cell.open, { onClick(cell) }, item, focus)
                         is AppCell -> Tile(

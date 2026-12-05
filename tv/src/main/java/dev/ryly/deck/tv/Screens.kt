@@ -129,7 +129,13 @@ fun TvRoot(state: TvState) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 val popup = state.options != null || state.saverPicker != null || openChoice != null ||
                     state.homeButtonHelp || state.capturingButton || state.editingButton != null
-                FocusLayer(blocked = state.layer != Layer.HOME || popup, Modifier.fillMaxSize()) {
+                // Not drawn while an opaque screen saver covers it: drawing it unseen costs the
+                // screen saver frames.
+                var covered by remember { mutableStateOf(false) }
+                FocusLayer(
+                    blocked = state.layer != Layer.HOME || popup,
+                    Modifier.fillMaxSize().graphicsLayer { alpha = if (covered) 0f else 1f },
+                ) {
                     Home(state)
                 }
 
@@ -215,7 +221,7 @@ fun TvRoot(state: TvState) {
 
                 ChoicePopupHost()
 
-                Blank(state.blank, state.blankSaver, state)
+                Blank(state.blank, state.blankSaver, state, onCovers = { covered = it })
             }
         }
     }
@@ -266,6 +272,8 @@ private fun Home(state: TvState) {
             },
             recsReset = state.recsReset,
             onRecFocused = { state.recIndex = it },
+            recsGoTo = state.recsGoTo,
+            onRecsGoneTo = { state.recsGoTo = null },
             onClick = { cell ->
                 when (cell) {
                     is MoreCell -> state.openHidden()

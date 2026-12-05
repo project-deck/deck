@@ -448,6 +448,24 @@ data class MystifyOptions(
 /** How long the Recommendations screen saver shows each one before the next. */
 enum class RecsInterval(val label: String, val seconds: Int) { SHORT("10 s", 10), MEDIUM("20 s", 20), LONG("1 min", 60) }
 
+/**
+ * The Recommendations screen saver's options. [opens]: OK opens the one on screen; off, any
+ * button only wakes it. [title] shows its title, episode and how far it's been watched;
+ * [description] its description; [label] its app icon and kind (or channel); [zoom] slowly zooms
+ * landscape art in.
+ */
+data class RecsSaverOptions(
+    val opens: Boolean = true,
+    val interval: RecsInterval = RecsInterval.MEDIUM,
+    val title: Boolean = true,
+    val description: Boolean = true,
+    val label: Boolean = true,
+    val zoom: Boolean = true,
+) {
+    /** Any of its text shows. */
+    val text get() = title || description || label
+}
+
 /** DeckTV's settings, saved on the TV. */
 class TvSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -602,8 +620,15 @@ class TvSettings(context: Context) {
     )
         private set
 
-    var recsInterval by mutableStateOf(
-        prefs.getString(RECS_INTERVAL, null)?.let { n -> RecsInterval.entries.firstOrNull { it.name == n } } ?: RecsInterval.MEDIUM,
+    var recsSaver by mutableStateOf(
+        RecsSaverOptions(
+            opens = prefs.getBoolean(RECS_SAVER_OPENS, true),
+            interval = prefs.getString(RECS_INTERVAL, null)?.let { n -> RecsInterval.entries.firstOrNull { it.name == n } } ?: RecsInterval.MEDIUM,
+            title = prefs.getBoolean(RECS_SAVER_TITLE, true),
+            description = prefs.getBoolean(RECS_SAVER_DESCRIPTION, true),
+            label = prefs.getBoolean(RECS_SAVER_LABEL, true),
+            zoom = prefs.getBoolean(RECS_SAVER_ZOOM, true),
+        ),
     )
         private set
 
@@ -803,9 +828,13 @@ class TvSettings(context: Context) {
             .apply()
     }
 
-    fun updateRecsInterval(i: RecsInterval) {
-        recsInterval = i
-        prefs.edit().putString(RECS_INTERVAL, i.name).apply()
+    fun updateRecsSaver(o: RecsSaverOptions) {
+        recsSaver = o
+        prefs.edit()
+            .putBoolean(RECS_SAVER_OPENS, o.opens).putString(RECS_INTERVAL, o.interval.name)
+            .putBoolean(RECS_SAVER_TITLE, o.title).putBoolean(RECS_SAVER_DESCRIPTION, o.description)
+            .putBoolean(RECS_SAVER_LABEL, o.label).putBoolean(RECS_SAVER_ZOOM, o.zoom)
+            .apply()
     }
 
     fun updateSaverBrightness(b: Float) {
@@ -903,6 +932,11 @@ class TvSettings(context: Context) {
         private const val MYSTIFY_SIDES = "mystify_sides"
         private const val MYSTIFY_TRAILS = "mystify_trails"
         private const val RECS_INTERVAL = "recs_interval"
+        private const val RECS_SAVER_OPENS = "recs_saver_opens"
+        private const val RECS_SAVER_TITLE = "recs_saver_title"
+        private const val RECS_SAVER_DESCRIPTION = "recs_saver_description"
+        private const val RECS_SAVER_LABEL = "recs_saver_label"
+        private const val RECS_SAVER_ZOOM = "recs_saver_zoom"
         private const val SAVER_AFTER = "saver_after"
         private const val SAVER_BRIGHTNESS = "saver_brightness"
         private const val SAVER_DIM = "saver_dim"

@@ -36,6 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +78,8 @@ import dev.ryly.deck.ui.common.focusRing
  * follows once the card is on screen, so holding either key moves at the same speed.
  *
  * [entry] goes on the card focus comes back to (the last one focused), for the grid's moves into it.
+ * [goTo] is a card's key: it becomes that one and is focused (back from the Recommendations screen saver),
+ * then [onGoneTo].
  */
 @Composable
 fun RecsRow(
@@ -88,6 +92,8 @@ fun RecsRow(
     onLongClick: (RecCard) -> Unit,
     reset: Int,
     onFocused: (Int) -> Unit,
+    goTo: String? = null,
+    onGoneTo: () -> Unit = {},
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -99,8 +105,9 @@ fun RecsRow(
     var rowFocused by remember { mutableStateOf(false) }
     val requesters = remember { HashMap<String, FocusRequester>() }
     fun req(key: String) = requesters.getOrPut(key) { FocusRequester() }
-    // The card focus comes back to: the last one focused, or the one that took its place.
-    val at = cards.indexOfFirst { it.rec.key == current }.takeIf { it >= 0 } ?: lastIndex.coerceAtMost(cards.lastIndex)
+    // The card focus comes back to: the one asked for, the last one focused, or the one that took its place.
+    // The one asked for counts from the start, so the grid's focus move into the row lands on it.
+    val at = cards.indexOfFirst { it.rec.key == (goTo ?: current) }.takeIf { it >= 0 } ?: lastIndex.coerceAtMost(cards.lastIndex)
     val currentCards by rememberUpdatedState(cards)
     // Where each card starts along the row, in px, as the row lays them out (rounded the same way).
     val starts = remember(cards, cardHeight, density) {
@@ -143,6 +150,25 @@ fun RecsRow(
         lastIndex = 0
         heading[0] = -1
         list.scrollToItem(0)
+    }
+
+    // To one card: on screen, and focused once it's laid out. The grid's own move into the row
+    // (TvState.focus) lands on it too, as it's [at].
+    LaunchedEffect(goTo) {
+        val key = goTo ?: return@LaunchedEffect
+        // Cleared at the end, not first: clearing it restarts this effect.
+        try {
+            val i = currentCards.indexOfFirst { it.rec.key == key }.takeIf { it >= 0 } ?: return@LaunchedEffect
+            current = key
+            lastIndex = i
+            heading[0] = -1
+            list.scrollToItem(i)
+            snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.index == i } }.first { it }
+            withFrameNanos { }
+            runCatching { req(key).requestFocus() }
+        } finally {
+            onGoneTo()
+        }
     }
 
     // Changed under focus (the user hid an app's): the row follows the focused card.

@@ -53,6 +53,8 @@ class Rec(
     /** How far it's been watched, 0 to 1; null when the app didn't say. */
     val progress: Float?,
     val kind: RecKind,
+    /** The name of the app's channel it's on, for [RecKind.CHANNEL]; null when unknown. */
+    val channel: String? = null,
 ) {
     /** From Watch Next, not one of the app's channels. */
     val watchNext get() = kind != RecKind.CHANNEL
@@ -171,11 +173,13 @@ class TvRecs(private val context: Context, private val scope: CoroutineScope) {
             WatchNextRow(rec(c, "w$id", pkg, kind) ?: return@read null, c.long(TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS))
         }.sortedByDescending { it.engaged }.map { it.rec }
 
+        val names = channelNames()
         val programs = read(TvContract.PreviewPrograms.CONTENT_URI, PREVIEW) { c, id, pkg ->
             if (c.int(TvContract.PreviewPrograms.COLUMN_BROWSABLE) == 0) return@read null
+            val channel = c.long(TvContract.PreviewPrograms.COLUMN_CHANNEL_ID)
             PreviewRow(
-                rec(c, "p$id", pkg, RecKind.CHANNEL) ?: return@read null,
-                c.long(TvContract.PreviewPrograms.COLUMN_CHANNEL_ID),
+                rec(c, "p$id", pkg, RecKind.CHANNEL, names[channel]) ?: return@read null,
+                channel,
                 c.int(TvContract.PreviewPrograms.COLUMN_WEIGHT),
             )
         }
@@ -188,6 +192,13 @@ class TvRecs(private val context: Context, private val scope: CoroutineScope) {
         return watchNext + byApp
     }
 
+    /** Every channel's name, by its id. Empty if the provider won't show other apps' channels. */
+    private fun channelNames(): Map<Long, String> = runCatching {
+        read(TvContract.Channels.CONTENT_URI, CHANNELS) { c, id, _ ->
+            c.str(TvContract.Channels.COLUMN_DISPLAY_NAME)?.trim()?.takeIf { it.isNotEmpty() }?.let { id to it }
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
     private fun <T> read(uri: Uri, projection: Array<String>, row: (Cursor, Long, String) -> T?): List<T> =
         context.contentResolver.query(uri, projection, null, null, null)?.use { c ->
             buildList {
@@ -198,7 +209,7 @@ class TvRecs(private val context: Context, private val scope: CoroutineScope) {
             }
         }.orEmpty()
 
-    private fun rec(c: Cursor, key: String, pkg: String, kind: RecKind): Rec? {
+    private fun rec(c: Cursor, key: String, pkg: String, kind: RecKind, channel: String? = null): Rec? {
         val title = c.str(TvContract.PreviewPrograms.COLUMN_TITLE)?.takeIf { it.isNotBlank() } ?: return null
         val poster = c.str(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI)
         val thumb = c.str(TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI)
@@ -220,6 +231,7 @@ class TvRecs(private val context: Context, private val scope: CoroutineScope) {
             intent = c.str(TvContract.PreviewPrograms.COLUMN_INTENT_URI),
             progress = if (duration > 0 && position > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else null,
             kind = kind,
+            channel = channel,
         )
     }
 
@@ -262,6 +274,11 @@ class TvRecs(private val context: Context, private val scope: CoroutineScope) {
         private val WATCH_NEXT = COMMON + arrayOf(
             TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS,
             TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE,
+        )
+        private val CHANNELS = arrayOf(
+            TvContract.BaseTvColumns._ID,
+            TvContract.BaseTvColumns.COLUMN_PACKAGE_NAME,
+            TvContract.Channels.COLUMN_DISPLAY_NAME,
         )
         private val PREVIEW = COMMON + arrayOf(TvContract.PreviewPrograms.COLUMN_CHANNEL_ID, TvContract.PreviewPrograms.COLUMN_WEIGHT)
 
