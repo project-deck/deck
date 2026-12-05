@@ -34,7 +34,7 @@ fun WidgetPreview(env: WidgetEnv, w: Widget, scale: Float, modifier: Modifier = 
  * color as the other previews, so it reads as a tile like them.
  */
 fun Widget.asPreview(): Widget = copy(label = type.pickerName, showLabel = true)
-    .let { if (it.type.toned && it.tone == Tone.FLAT) it.withTone(Tone.DIM).copy(color = "primary") else it }
+    .let { if (it.supportsTone() && it.tone == Tone.FLAT) it.withTone(Tone.DIM).copy(color = "primary") else it }
 
 /**
  * Live state for Add widget's previews: [base]'s real state for widgets that have it without

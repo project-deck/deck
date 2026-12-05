@@ -348,7 +348,7 @@ class HaClient(
 
     /** A tap or a drag on HA widget [w]. False if it has nothing to do yet (no entity). */
     fun act(w: Widget, a: WidgetAction): Boolean = when (a) {
-        WidgetAction.Press, WidgetAction.Toggle -> press(w)
+        WidgetAction.Press, WidgetAction.Toggle, WidgetAction.IconTap -> press(w)
         is WidgetAction.Level -> level(w, a.value)
         else -> false
     }

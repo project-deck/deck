@@ -342,33 +342,78 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
             )
         }
     }
-    if (w.type.kind == Kind.PROGRESS) {
-        Field("Range") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((key, title) in listOf("min" to "Min", "max" to "Max", "unit" to "Unit")) {
-                    Column(Modifier.weight(1f)) { LocalText(title, w.id, w.opt(key).orEmpty(), 8, small = true) { opt(key, it) } }
-                }
-            }
-        }
-    }
-    // Advanced: a service call of your own instead of the default, and a template over the state.
-    var advanced by remember(w.id) { mutableStateOf(w.opt("service") != null || w.opt("template") != null) }
-    SwitchLine("Advanced", advanced) { advanced = it }
-    if (advanced) {
-        if (view.type.kind != Kind.LABEL && view.type.kind != Kind.PROGRESS) {
-            LocalText("Service", w.id, w.opt("service").orEmpty(), 200, default = "Default") { opt("service", it.trim()) }
-            if (w.opt("service") != null) {
-                LocalText("Data", w.id, w.opt("data").orEmpty(), 4000, note = "JSON, like {\"entity_id\": \"${w.haEntity ?: "light.x"}\"}", singleLine = false) { opt("data", it) }
-            }
-        }
-        LocalText("Template", w.id, w.opt("template").orEmpty(), 4000, note = "Returns state JSON, like {{ {\"label\": states('sensor.x')} | tojson }}", singleLine = false) { opt("template", it) }
-    }
     if (picking) EntityPickerDialog(hub, deck, w, onDismiss = { picking = false }) { instanceId, e ->
         val updated = w.let { if (instanceId != null) it.withOpt("ha", instanceId) else it }
             .withOpt("entity", e.id)
             .withOpt("defIcon", haIcon(e.id, view))
         set(updated)
         picking = false
+    }
+}
+
+/** Summary row inside Behavior that opens a centered popup for custom HA service/data/template overrides. */
+@Composable
+fun HaAdvancedRow(w: Widget, set: (Widget) -> Unit) {
+    val view = w.type.haView ?: return
+    var open by remember(w.id) { mutableStateOf(false) }
+    val summary = buildList {
+        w.opt("service")?.let { add(it) }
+        if (w.opt("template") != null) add("Template")
+    }.ifEmpty { listOf("Default") }.joinToString(" · ")
+
+    InspectorNavRow("Advanced", summary) { open = true }
+
+    if (open) {
+        var service by remember(w.id) { mutableStateOf(w.opt("service").orEmpty()) }
+        var data by remember(w.id) { mutableStateOf(w.opt("data").orEmpty()) }
+        var template by remember(w.id) { mutableStateOf(w.opt("template").orEmpty()) }
+        val hasService = view.type.kind != Kind.LABEL && view.type.kind != Kind.PROGRESS
+        FormDialog(
+            title = "Advanced",
+            onDismiss = { open = false },
+            action = "Save",
+            enterSubmits = false,
+            onAction = {
+                val next = w
+                    .withOpt("service", if (hasService) service.trim().takeIf { it.isNotEmpty() } else null)
+                    .withOpt("data", if (hasService && service.isNotBlank()) data.takeIf { it.isNotBlank() } else null)
+                    .withOpt("template", template.takeIf { it.isNotBlank() })
+                set(next)
+                open = false
+            },
+            secondary = {
+                if (w.opt("service") != null || w.opt("template") != null) {
+                    TextButton({
+                        set(w.withOpt("service", null).withOpt("data", null).withOpt("template", null))
+                        open = false
+                    }) { Text("Clear") }
+                }
+            },
+        ) {
+            if (hasService) {
+                Field("Service") {
+                    OutlinedTextField(
+                        service, { service = it.take(200) }, Modifier.fillMaxWidth().autoFocus(),
+                        singleLine = true, placeholder = { Text("Default") }, shape = RoundedCornerShape(20.dp),
+                    )
+                }
+                if (service.isNotBlank()) {
+                    Field("Data", note = "JSON, like {\"entity_id\": \"${w.haEntity ?: "light.x"}\"}") {
+                        OutlinedTextField(
+                            data, { data = it.take(4000) }, Modifier.fillMaxWidth(),
+                            singleLine = false, maxLines = 4, shape = RoundedCornerShape(20.dp),
+                        )
+                    }
+                }
+            }
+            Field("Template", note = "Returns state JSON, like {{ {\"label\": states('sensor.x')} | tojson }}") {
+                OutlinedTextField(
+                    template, { template = it.take(4000) },
+                    if (hasService) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().autoFocus(),
+                    singleLine = false, maxLines = 5, shape = RoundedCornerShape(20.dp),
+                )
+            }
+        }
     }
 }
 

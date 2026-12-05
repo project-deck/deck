@@ -196,7 +196,7 @@ private fun invalid(k: String, v: JsonElement): String? {
         "color" -> if (colorKey(s) == null) "isn't a color" else null
         "style" -> if (s !in setOf("bright", "dim", "flat")) "isn't bright, dim or flat" else null
         "fill" -> if (s !in setOf("up", "down", "left", "right")) "isn't up, down, left or right" else null
-        "look" -> if (s !in setOf("bar", "graph")) "isn't bar or graph" else null
+        "look" -> if (s !in setOf("fill", "bar", "ring", "arc", "graph")) "isn't fill, bar, ring, arc or graph" else null
         "format" -> if (s !in setOf("number", "duration")) "isn't number or duration" else null
         "onPress", "onRelease", "onValue", "onIconPress" -> if (parseAction(v, null) == null) "isn't an action" else null
         "history" -> if ((v as? JsonArray)?.all { (it as? JsonArray)?.size == 2 } != true) "isn't a list of [time, value] pairs" else null

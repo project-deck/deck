@@ -65,8 +65,9 @@ private fun pluginOf(deck: DeckConn, w: Widget): Pair<PluginDto, PluginWidget>? 
 }
 
 /**
- * Settings of a web widget. A plugin's widget shows only the plugin's options: its endpoint,
- * actions, refresh and headers come from the plugin's manifest.
+ * Settings of a web widget. A plugin's widget shows only the plugin's options: its state URL,
+ * actions, refresh and headers come from the plugin's manifest. Custom web widgets use summary
+ * rows that open centered popups so the inspector stays compact.
  */
 @Composable
 fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
@@ -74,49 +75,141 @@ fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     val c = MaterialTheme.colorScheme
     val fromPlugin = w.opt("plugin") != null
     val plugin = pluginOf(deck, w)
+    var stateDialog by remember(w.id) { mutableStateOf(false) }
+    var actionDialog by remember(w.id) { mutableStateOf<Pair<String, String>?>(null) }
+
     deck.web.problems[w.id]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
     if (plugin != null) {
         val (p, pw) = plugin
         for (o in pw.options) OptionField(deck, w, o) { opt("o.${o.key}", it) }
         if (pw.options.isEmpty()) Text(p.manifest?.name?.ifBlank { null } ?: p.url, color = c.onSurfaceVariant)
     } else if (fromPlugin && deck.plugins.find { it.url == w.opt("plugin") }?.manifest != null) {
-        // It keeps running as it was added.
         Text("The plugin no longer has this widget", color = c.onSurfaceVariant)
     }
+
     if (!fromPlugin) {
-        LocalText("Endpoint", w.id, w.opt("url").orEmpty(), 2000) { opt("url", it) }
-        if (w.opt("url") != null) {
-            LocalText("Key", w.id, w.opt("key").orEmpty(), 100, default = "The whole answer") { opt("key", it) }
+        val url = w.opt("url")
+        val stateSummary = if (url == null) {
+            "Optional · JSON state source"
+        } else {
+            val short = url.substringAfter("://").take(36)
+            val poll = w.opt("poll")
+            if (poll != null) "$short · $poll" else short
         }
-    }
-    if (w.opt("url") != null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!fromPlugin) Column(Modifier.weight(1f)) { LocalText("Refresh every", w.id, w.opt("poll").orEmpty(), 16) { opt("poll", it) } }
-            if (!fromPlugin) Spacer(Modifier.width(8.dp))
-            Column(Modifier.padding(top = if (fromPlugin) 0.dp else 30.dp)) { IconAction(Res.drawable.ic_g_refresh, "Refresh now", tonal = true) { hub.send(deck, PcMsg.RefreshWidget(w.id)) } }
-        }
-        if (!fromPlugin) FieldNote("Like 30s or 5m")
-    }
-    val kind = w.type.kind
-    if (!fromPlugin) {
-        if (kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.DRAWING) ActionFields("On press", "press", w, ::opt)
-        if (w.type == WidgetType.WEB_BUTTON || w.type == WidgetType.WEB_DRAWING) ActionFields("On release", "release", w, ::opt)
-        if (kind == Kind.SLIDER || kind == Kind.PROGRESS) ActionFields("On change", "value", w, ::opt)
-        if (w.type == WidgetType.WEB_SLIDER) ActionFields("On icon press", "icon", w, ::opt)
-    }
-    if (kind == Kind.SLIDER || kind == Kind.PROGRESS) {
-        Field("Range") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((key, title, default) in listOf(Triple("min", "Min", "0"), Triple("max", "Max", "100"), Triple("step", "Step", null), Triple("unit", "Unit", null))) {
-                    Column(Modifier.weight(1f)) { LocalText(title, w.id, w.opt(key).orEmpty(), 8, default = default, small = true) { opt(key, it) } }
-                }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            InspectorNavRow("State URL", stateSummary) { stateDialog = true }
+            val kind = w.type.kind
+            if (kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.DRAWING) {
+                InspectorNavRow("On press", actionSummary("press", w)) { actionDialog = "On press" to "press" }
+            }
+            if (w.type == WidgetType.WEB_BUTTON || w.type == WidgetType.WEB_DRAWING) {
+                InspectorNavRow("On release", actionSummary("release", w)) { actionDialog = "On release" to "release" }
+            }
+            if (kind == Kind.SLIDER || kind == Kind.PROGRESS) {
+                InspectorNavRow("On change", actionSummary("value", w)) { actionDialog = "On change" to "value" }
+            }
+            if (w.type == WidgetType.WEB_SLIDER || w.type == WidgetType.WEB_PROGRESS) {
+                InspectorNavRow("On icon press", actionSummary("icon", w)) { actionDialog = "On icon press" to "icon" }
             }
         }
     }
-    if (!fromPlugin) {
-        LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, note = HEADERS_NOTE, singleLine = false) { opt("headers", it) }
-    }
     SecretsRow(deck)
+
+    if (stateDialog) {
+        WebStateDialog(w, onDismiss = { stateDialog = false }) { updated -> set(updated); stateDialog = false }
+    }
+    actionDialog?.let { (title, prefix) ->
+        WebActionDialog(title, prefix, w, onDismiss = { actionDialog = null }) { updated -> set(updated); actionDialog = null }
+    }
+}
+
+private fun actionSummary(prefix: String, w: Widget): String {
+    val url = w.opt("${prefix}Url")?.takeIf { it.isNotBlank() } ?: return "Not set"
+    val method = w.opt("${prefix}Method") ?: "POST"
+    return "$method ${url.substringAfter("://")}"
+}
+
+@Composable
+private fun WebStateDialog(w: Widget, onDismiss: () -> Unit, onSave: (Widget) -> Unit) {
+    var url by remember(w.id) { mutableStateOf(w.opt("url").orEmpty()) }
+    var key by remember(w.id) { mutableStateOf(w.opt("key").orEmpty()) }
+    var poll by remember(w.id) { mutableStateOf(w.opt("poll").orEmpty()) }
+    var headers by remember(w.id) { mutableStateOf(w.opt("headers").orEmpty()) }
+
+    fun save() {
+        val next = w
+            .withOpt("url", url.trim().takeIf { it.isNotEmpty() })
+            .withOpt("key", key.trim().takeIf { it.isNotEmpty() })
+            .withOpt("poll", poll.trim().takeIf { it.isNotEmpty() })
+            .withOpt("headers", headers.takeIf { it.isNotBlank() })
+        onSave(next)
+    }
+
+    FormDialog(
+        title = "State URL",
+        onDismiss = onDismiss,
+        action = "Save",
+        enterSubmits = false,
+        onAction = ::save,
+    ) {
+        FormNote("Optional. Polls or streams JSON state for this widget.")
+        Field("State URL") {
+            OutlinedTextField(url, { url = it.take(2000) }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, shape = RoundedCornerShape(20.dp))
+        }
+        if (url.isNotBlank()) {
+            Field("Key") {
+                OutlinedTextField(key, { key = it.take(100) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("The whole answer") }, shape = RoundedCornerShape(20.dp))
+            }
+            Field("Refresh every", note = "Like 30s or 5m") {
+                OutlinedTextField(poll, { poll = it.take(16) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp))
+            }
+        }
+        Field("Headers", note = HEADERS_NOTE) {
+            OutlinedTextField(headers, { headers = it.take(2000) }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 4, shape = RoundedCornerShape(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun WebActionDialog(title: String, prefix: String, w: Widget, onDismiss: () -> Unit, onSave: (Widget) -> Unit) {
+    var method by remember(w.id, prefix) { mutableStateOf(w.opt("${prefix}Method") ?: "POST") }
+    var url by remember(w.id, prefix) { mutableStateOf(w.opt("${prefix}Url").orEmpty()) }
+    var body by remember(w.id, prefix) { mutableStateOf(w.opt("${prefix}Body").orEmpty()) }
+
+    fun save() {
+        val next = w
+            .withOpt("${prefix}Method", if (method == "POST" || url.isBlank()) null else method)
+            .withOpt("${prefix}Url", url.trim().takeIf { it.isNotEmpty() })
+            .withOpt("${prefix}Body", if (method == "GET" || url.isBlank()) null else body.takeIf { it.isNotBlank() })
+        onSave(next)
+    }
+
+    FormDialog(
+        title = title,
+        onDismiss = onDismiss,
+        action = "Save",
+        enterSubmits = false,
+        onAction = ::save,
+        secondary = {
+            if (url.isNotBlank()) {
+                TextButton({
+                    onSave(w.withOpt("${prefix}Method", null).withOpt("${prefix}Url", null).withOpt("${prefix}Body", null))
+                }) { Text("Clear") }
+            }
+        },
+    ) {
+        Field("Method") {
+            Choice(METHODS.map { it to it }, method) { method = it }
+        }
+        Field("URL", note = if (prefix == "value") "{value} becomes the new value" else null) {
+            OutlinedTextField(url, { url = it.take(2000) }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, shape = RoundedCornerShape(20.dp))
+        }
+        if (method != "GET") {
+            Field("Body") {
+                OutlinedTextField(body, { body = it.take(4000) }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 5, shape = RoundedCornerShape(20.dp))
+            }
+        }
+    }
 }
 
 /** A source's problems, one per line, in the error color. */
@@ -132,22 +225,7 @@ fun ProblemList(problems: List<String>) {
     }
 }
 
-@Composable
-private fun ActionFields(title: String, prefix: String, w: Widget, opt: (String, String?) -> Unit) {
-    Field(title) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Choice(METHODS.map { it to it }, w.opt("${prefix}Method") ?: "POST") { opt("${prefix}Method", if (it == "POST") null else it) }
-            LocalText("URL", w.id, w.opt("${prefix}Url").orEmpty(), 2000, note = if (prefix == "value") "{value} becomes the new value" else null, small = true) { opt("${prefix}Url", it) }
-            if ((w.opt("${prefix}Method") ?: "POST") != "GET") {
-                LocalText("Body", w.id, w.opt("${prefix}Body").orEmpty(), 4000, small = true, singleLine = false) { opt("${prefix}Body", it) }
-            }
-        }
-    }
-}
-
 private const val HEADERS_NOTE = "One per line, like Authorization: Bearer {secret:token}"
-
-private fun Widget.stateUrlOrNull() = opt("url")?.takeIf { it.isNotBlank() }
 
 /** One plugin option, as its manifest describes it. */
 @Composable
@@ -221,9 +299,37 @@ fun PictureFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
     LocalText("Image URL", w.id, if (src.startsWith("file:")) "" else src, 2000) { opt("src", it) }
     Field("Fit") { Choice(listOf("cover" to "Cover", "contain" to "Contain", "fill" to "Fill"), w.opt("fit") ?: "cover") { opt("fit", if (it == "cover") null else it) } }
     if (!src.startsWith("file:") && src.isNotBlank()) {
-        LocalText("Refresh every", w.id, w.opt("poll").orEmpty(), 16, note = "Like 10s or 5m") { opt("poll", it) }
-        LocalText("Headers", w.id, w.opt("headers").orEmpty(), 2000, note = HEADERS_NOTE, singleLine = false) { opt("headers", it) }
+        var extraDialog by remember(w.id) { mutableStateOf(false) }
+        val extraSummary = buildList {
+            w.opt("poll")?.let { add("Every $it") }
+            if (w.opt("headers") != null) add("Headers")
+        }.ifEmpty { listOf("Default") }.joinToString(" · ")
+        InspectorNavRow("Refresh & headers", extraSummary) { extraDialog = true }
         SecretsRow(deck)
+        if (extraDialog) {
+            var poll by remember(w.id) { mutableStateOf(w.opt("poll").orEmpty()) }
+            var headers by remember(w.id) { mutableStateOf(w.opt("headers").orEmpty()) }
+            FormDialog(
+                title = "Refresh & headers",
+                onDismiss = { extraDialog = false },
+                action = "Save",
+                enterSubmits = false,
+                onAction = {
+                    set(
+                        w.withOpt("poll", poll.trim().takeIf { it.isNotEmpty() })
+                            .withOpt("headers", headers.takeIf { it.isNotBlank() }),
+                    )
+                    extraDialog = false
+                },
+            ) {
+                Field("Refresh every", note = "Like 10s or 5m") {
+                    OutlinedTextField(poll, { poll = it.take(16) }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, shape = RoundedCornerShape(20.dp))
+                }
+                Field("Headers", note = HEADERS_NOTE) {
+                    OutlinedTextField(headers, { headers = it.take(2000) }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 4, shape = RoundedCornerShape(20.dp))
+                }
+            }
+        }
     }
 }
 

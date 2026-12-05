@@ -322,6 +322,10 @@ sealed interface EditOp {
     @Serializable @SerialName("remove")
     data class Remove(val id: Long) : EditOp
 
+    /** Copies widget [id] (same size, look and options) into the nearest free spot. */
+    @Serializable @SerialName("duplicate")
+    data class Duplicate(val id: Long) : EditOp
+
     /** New empty page right after [after] (-1 = first), with that page's colors. */
     @Serializable @SerialName("page.add")
     data class AddPage(val after: Int) : EditOp

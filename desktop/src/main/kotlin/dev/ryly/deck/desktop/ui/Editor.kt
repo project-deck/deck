@@ -480,7 +480,7 @@ private class PreviewEnv(
                 on = deck.playing,
                 format = if (deck.mediaDurationMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * deck.mediaDurationMs).toLong()) } else null,
             )
-            WidgetType.BATTERY -> WidgetLive(battery = deck.battery, plugged = deck.plugged)
+            WidgetType.BATTERY -> WidgetLive(level = deck.battery / 100f, battery = deck.battery, plugged = deck.plugged)
             WidgetType.CLOCK -> {
                 val d = Date(now)
                 WidgetLive(

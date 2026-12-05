@@ -71,6 +71,8 @@ import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.TransformResult
 import androidx.graphics.shapes.rectangle
 import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.ProgressLook
+import dev.ryly.deck.data.SliderLook
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetType
@@ -301,14 +303,19 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
     val colors = when {
         flash -> AccentColors(c.errorContainer, c.onErrorContainer, c.error, c.onError)
         armed -> AccentColors(c.error, c.onError, c.error, c.onError)
-        else -> toneColors(w, widgetColors(w.color))
+        else -> toneColors(w, widgetColors(w.color), live.view?.look)
     }
     val active = enabled && live.online
     val edit = { env.act(w, WidgetAction.Edit) }
     val alpha by animateFloatAsState(if ((live.online && !live.disabled) || env.editing) 1f else 0.4f, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "online")
     // The background behind the corner badges, which they're outlined against.
     val under = when {
-        w.type.kind == Kind.SLIDER || w.type == WidgetType.BATTERY -> c.surfaceContainerHigh
+        w.type.kind == Kind.SLIDER -> if (w.sliderLook == SliderLook.TRACK) c.background else c.surfaceContainerHigh
+        w.type.kind == Kind.PROGRESS -> {
+            if (w.progressLook(live.view?.look).framed) {
+                if (colors.container == Color.Transparent) c.background else colors.container
+            } else c.surfaceContainerHigh
+        }
         w.type.kind == Kind.TOGGLE -> if (live.on || armed) colors.fill else c.surfaceContainerHigh
         colors.container == Color.Transparent -> c.background
         else -> colors.container
@@ -316,20 +323,47 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
             when (w.type.kind) {
-                Kind.SLIDER -> BigSlider(
-                    live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live),
-                    // A muted input keeps its level, faintly.
-                    if (live.muted && (w.type == WidgetType.OBS_VOLUME || w.type.web)) colors.copy(fill = colors.fill.copy(alpha = 0.3f), onFill = c.onSurface) else colors,
-                    Modifier.fillMaxSize(),
-                    vertical = !w.type.horizontal(w.w, w.h),
-                    enabled = active, corner = 32.dp, showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
-                    commitOnRelease = w.type.isHorizontalSlider,
-                    absolute = if (w.absoluteValue && w.type.hasAbsoluteFormat) live.absolute else null,
-                    format = live.format,
-                    onIconTap = if (w.type == WidgetType.OBS_VOLUME || w.iconTappable(live.view)) { { env.act(w, WidgetAction.IconTap) } } else null,
-                    meter = live.meter,
-                    label = live.previewLabel,
-                )
+                Kind.SLIDER -> {
+                    val mutedAudio = live.muted && (w.type == WidgetType.VOLUME || w.type == WidgetType.PC_VOLUME || w.type == WidgetType.PC_MIC || w.type == WidgetType.OBS_VOLUME || w.type.web)
+                    val sliderColors = if (mutedAudio) colors.copy(fill = colors.fill.copy(alpha = 0.35f), onFill = c.onSurface) else colors
+                    val sliderLabel = live.previewLabel ?: (if (w.showLabel) w.label.ifBlank { live.label ?: w.type.title } else null)
+                    val iconTap: (() -> Unit)? = if (w.iconTappable(live.view)) { { env.act(w, WidgetAction.IconTap) } } else null
+                    val vertical = !w.type.horizontal(w.w, w.h)
+                    val absFmt = if (w.absoluteValue && w.type.hasAbsoluteFormat) live.absolute else null
+                    if (w.sliderLook == SliderLook.TRACK) {
+                        TrackSlider(
+                            value = live.level.coerceIn(0f, 1f),
+                            onValueChange = { env.act(w, WidgetAction.Level(it)) },
+                            icon = sliderIcon(w, live),
+                            colors = sliderColors,
+                            modifier = Modifier.fillMaxSize(),
+                            vertical = vertical,
+                            enabled = active,
+                            showIcon = w.showIcon,
+                            alwaysShowValue = w.alwaysShowValue,
+                            absolute = absFmt,
+                            format = live.format,
+                            commitOnRelease = w.type.isHorizontalSlider,
+                            onIconTap = iconTap,
+                            meter = live.meter,
+                            label = sliderLabel,
+                        )
+                    } else {
+                        BigSlider(
+                            live.level.coerceIn(0f, 1f), { env.act(w, WidgetAction.Level(it)) }, sliderIcon(w, live),
+                            sliderColors,
+                            Modifier.fillMaxSize(),
+                            vertical = vertical,
+                            enabled = active, corner = 32.dp, showIcon = w.showIcon, alwaysShowValue = w.alwaysShowValue, handle = true,
+                            commitOnRelease = w.type.isHorizontalSlider,
+                            absolute = absFmt,
+                            format = live.format,
+                            onIconTap = iconTap,
+                            meter = live.meter,
+                            label = sliderLabel,
+                        )
+                    }
+                }
                 Kind.TOGGLE -> {
                     // A web toggle's plugin icon, else the type's own pair.
                     val (onIcon, offIcon) = if (w.type.web) defaultGlyph(w).let { it to it } else toggleIcons(w.type).let { it.first.glyph to it.second.glyph }
@@ -341,7 +375,7 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
                 Kind.PROGRESS -> ProgressWidget(env, live, w, colors, active, edit)
                 Kind.PICTURE -> PictureWidget(live, w)
                 Kind.DRAWING -> DrawingWidget(live, w, colors, active, w.holds(live.view), edit) { env.act(w, it) }
-                Kind.DISPLAY -> if (w.type == WidgetType.CLOCK) ClockWidget(live, w, colors) else BatteryWidget(live, w, colors)
+                Kind.DISPLAY -> ClockWidget(live, w, colors)
                 Kind.LABEL -> when (w.type) {
                     // Web text shows its plugin's icon too, when it has one.
                     WidgetType.TEXT, WidgetType.WEB_TEXT, WidgetType.HA_VALUE -> TextWidget(w, colors, live.icon ?: w.opt("defIcon")?.takeIf { w.type.web }?.let { defaultGlyph(w) })
@@ -429,14 +463,15 @@ private fun KeysWidget(env: WidgetEnv, w: Widget, colors: AccentColors, enabled:
 }
 
 /**
- * Single-color widgets draw from container/onContainer: dim as is, bright swaps in the fill pair,
- * flat drops the background and colors the content with the fill.
+ * Single-color widgets (and framed progress styles) draw from container/onContainer: dim as is,
+ * bright swaps in the fill pair, flat drops the background and colors the content with the fill.
  */
-fun toneColors(w: Widget, base: AccentColors): AccentColors = if (!w.type.toned) base else when (w.tone) {
-    Tone.BRIGHT -> base.copy(container = base.fill, onContainer = base.onFill)
-    Tone.DIM -> base
-    Tone.FLAT -> base.copy(container = Color.Transparent, onContainer = base.fill)
-}
+fun toneColors(w: Widget, base: AccentColors, viewLook: String? = null): AccentColors =
+    if (!w.supportsTone(viewLook)) base else when (w.tone) {
+        Tone.BRIGHT -> base.copy(container = base.fill, onContainer = base.onFill)
+        Tone.DIM -> base
+        Tone.FLAT -> base.copy(container = Color.Transparent, onContainer = base.fill)
+    }
 
 /** Text options: "align" = "center" (default start), "size" = "s" / "l" (default medium). */
 @Composable
@@ -861,73 +896,25 @@ private fun ClockWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
     }
 }
 
-/** Battery fill. Options: "dir" up/down/left/right, "wave" = "1" for a wavy edge, "icon" = "1". */
-@Composable
-private fun BatteryWidget(live: WidgetLive, w: Widget, colors: AccentColors) {
-    val b = live
-    val level by animateFloatAsState(b.battery / 100f, tween(300), label = "lvl")
-    val c = MaterialTheme.colorScheme
-    val dir = w.opt("dir") ?: "up"
-    val wave = w.opt("wave") == "1"
-    val showIcon = w.showIcon
-    val fill = if (b.battery <= 15 && !b.plugged) c.error else colors.fill
-    BoxWithConstraints(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp)).background(c.surfaceContainerHigh),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) { drawBatteryFill(level, dir, wave, fill) }
-        val d = LocalDensity.current
-        val extras = (if (showIcon) 1 else 0) + (if (w.showLabel) 1 else 0)
-        val size = with(d) { min(maxHeight.toPx() * (0.36f - 0.07f * extras), maxWidth.toPx() * 0.3f).toSp() }
-        // The center is covered once the fill passes halfway, whichever way it runs.
-        val fg = if (level > 0.5f) colors.onFill else c.onSurface
-        val iconSize = (min(maxWidth.value, maxHeight.value) * 0.2f).dp.coerceIn(20.dp, 48.dp)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (showIcon) {
-                val custom = w.glyph
-                if (custom != null) {
-                    Ico(custom, tint = fg, size = iconSize)
-                } else {
-                    DynamicBatteryIcon(b.battery / 100f, b.plugged, fg, iconSize)
-                }
-            }
-            Text(
-                buildAnnotatedString {
-                    append("${b.battery}")
-                    withStyle(SpanStyle(fontSize = size * 0.5f)) { append("%") }
-                },
-                fontSize = size, fontWeight = FontWeight.SemiBold, color = fg,
-            )
-            if (w.showLabel) {
-                Text(
-                    w.displayLabel, style = MaterialTheme.typography.labelLarge, color = fg,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
-        }
-    }
-}
-
-/** The wavy edge is static: Deck mode has no idle animation. */
-internal fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean, color: Color) {
-    if (level <= 0f) return
+/** Builds the fill path (flat or static wavy edge) for Fill-style progress widgets. */
+internal fun batteryFillPath(level: Float, dir: String, wave: Boolean, size: Size, density: Density): Path? {
+    if (level <= 0f) return null
     val vertical = dir == "up" || dir == "down"
     val along = if (vertical) size.height else size.width
     val cross = if (vertical) size.width else size.height
-    val edge = along * level // distance of the fill edge from where the fill starts
+    val edge = along * level.coerceIn(0f, 1f)
     if (!wave || level >= 0.999f) {
-        when (dir) {
-            "down" -> drawRect(color, Offset.Zero, Size(size.width, edge))
-            "right" -> drawRect(color, Offset.Zero, Size(edge, size.height))
-            "left" -> drawRect(color, Offset(size.width - edge, 0f), Size(edge, size.height))
-            else -> drawRect(color, Offset(0f, size.height - edge), Size(size.width, edge))
+        val rect = when (dir) {
+            "down" -> androidx.compose.ui.geometry.Rect(0f, 0f, size.width, edge)
+            "right" -> androidx.compose.ui.geometry.Rect(0f, 0f, edge, size.height)
+            "left" -> androidx.compose.ui.geometry.Rect(size.width - edge, 0f, size.width, size.height)
+            else -> androidx.compose.ui.geometry.Rect(0f, size.height - edge, size.width, size.height)
         }
-        return
+        return Path().apply { addRect(rect) }
     }
-    // Build the shape in "fill runs along +a from a=0" coordinates, then map to the real direction.
-    // Fixed-size ripples, so every widget size gets the same fine wave.
-    val amp = min(along * 0.015f, 2.dp.toPx())
-    val wavelength = 28.dp.toPx()
+    val amp = with(density) { min(along * 0.015f, 2.dp.toPx()) }
+    val wavelength = with(density) { 28.dp.toPx() }
+    val stepPx = with(density) { 2.dp.toPx() }
     fun map(a: Float, x: Float): Offset = when (dir) {
         "down" -> Offset(x, a)
         "right" -> Offset(a, x)
@@ -937,7 +924,7 @@ internal fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean,
     val path = Path()
     val start = map(0f, 0f)
     path.moveTo(start.x, start.y)
-    val steps = (cross / 2.dp.toPx()).toInt().coerceAtLeast(16)
+    val steps = (cross / stepPx).toInt().coerceAtLeast(16)
     for (i in 0..steps) {
         val x = cross * i / steps
         val a = edge + amp * sin(x / wavelength * 2f * PI.toFloat())
@@ -947,6 +934,12 @@ internal fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean,
     val end = map(0f, cross)
     path.lineTo(end.x, end.y)
     path.close()
+    return path
+}
+
+/** The wavy edge is static: Deck mode has no idle animation. */
+internal fun DrawScope.drawBatteryFill(level: Float, dir: String, wave: Boolean, color: Color) {
+    val path = batteryFillPath(level, dir, wave, size, this) ?: return
     drawPath(path, color)
 }
 

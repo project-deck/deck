@@ -78,7 +78,7 @@ enum class WidgetType(
     MEDIA_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
     MEDIA_SCRUBBER("ic_play_arrow", "Playback", Kind.SLIDER, 2, 1, ANY, 2, 3, 1),
     CLOCK("ic_schedule", "Clock", Kind.DISPLAY, 1, 1, ANY, ANY, 2, 1),
-    BATTERY("ic_battery_full", "Battery", Kind.DISPLAY, 1, 1, ANY, ANY, 1, 1),
+    BATTERY("ic_battery_full", "Battery", Kind.PROGRESS, 1, 1, ANY, ANY, 1, 1),
     WIFI("ic_wifi", "Wi-Fi", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
     BLUETOOTH("ic_bluetooth", "Bluetooth", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
     DND("ic_do_not_disturb_on", "Do not disturb", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
@@ -142,10 +142,25 @@ enum class WidgetType(
     fun horizontal(w: Int, h: Int) = isHorizontalSlider || ((this == WEB_SLIDER || this == HA_SLIDER) && w > h)
     val hasAbsoluteFormat get() = this == BRIGHTNESS || this == VOLUME
     val hasShape get() = kind == Kind.BUTTON || kind == Kind.TOGGLE
-    val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || this == BATTERY || this == ICON
+    val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.SLIDER || this == ICON
 
     /** Widgets with an icon that can be hidden or swapped for another glyph. */
-    val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || kind == Kind.PROGRESS || this == BATTERY
+    val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || kind == Kind.PROGRESS
+
+    /** Sliders that have a built-in action when their icon is tapped (mute, play/pause, toggle). */
+    val hasDefaultIconTap get() = this == VOLUME || this == PC_VOLUME || this == PC_MIC || this == OBS_VOLUME ||
+        this == MEDIA_SCRUBBER || this == PC_SCRUBBER || this == HA_SLIDER
+
+    /** Short description of what tapping the icon does, for the inspector. */
+    val iconTapDescription: String get() = when (this) {
+        VOLUME, PC_VOLUME, PC_MIC, OBS_VOLUME -> "Mute or unmute"
+        MEDIA_SCRUBBER, PC_SCRUBBER -> "Play or pause"
+        HA_SLIDER -> "Toggle on or off"
+        else -> "Run icon action"
+    }
+
+    /** Default fill direction for Fill-style progress widgets. */
+    val defaultFillDir: String get() = if (this == BATTERY) "up" else "right"
 
     /** Widgets with a color (pictures draw only their image). */
     val hasColor get() = kind != Kind.PICTURE
@@ -156,6 +171,32 @@ enum class WidgetType(
      */
     val toned get() = kind == Kind.BUTTON || kind == Kind.LABEL || kind == Kind.DRAWING || this == CLOCK
 
+}
+
+/** Visual styles for progress widgets (stored in opts["look"]). */
+enum class ProgressLook(val key: String, val title: String) {
+    FILL("fill", "Fill"),
+    BAR("bar", "Bar"),
+    RING("ring", "Ring"),
+    ARC("arc", "Arc"),
+    GRAPH("graph", "Graph");
+
+    /** Card-framed progress styles that support widget Tone (Bright, Dim, Flat). */
+    val framed: Boolean get() = this == BAR || this == RING || this == ARC
+
+    companion object {
+        fun of(key: String?): ProgressLook = entries.firstOrNull { it.key == key?.lowercase() } ?: FILL
+    }
+}
+
+/** Visual styles for slider widgets (stored in opts["look"]). */
+enum class SliderLook(val key: String?, val title: String) {
+    FILL(null, "Fill"),
+    TRACK("track", "Track");
+
+    companion object {
+        fun of(key: String?): SliderLook = entries.firstOrNull { it.key == key?.lowercase() } ?: FILL
+    }
 }
 
 const val LOCAL_SOURCE = "This deck"
@@ -249,6 +290,43 @@ data class Widget(
 
     /** Sliders: show the raw value (backlight level, volume step) instead of a percentage. */
     val absoluteValue: Boolean get() = opts["fmt"] == "abs"
+
+    /** Progress widgets: chosen visual style, clamped to Fill when Graph isn't supported. */
+    fun progressLook(viewLook: String? = null): ProgressLook {
+        val look = ProgressLook.of(opt("look") ?: viewLook?.takeIf { type.web })
+        return if (look == ProgressLook.GRAPH && !type.hasGraph) ProgressLook.FILL else look
+    }
+
+    /** Sliders: Fill (chunky boxed slider) or Track (frameless expressive track slider). */
+    val sliderLook: SliderLook get() = SliderLook.of(opt("look"))
+
+    /** Whether this widget currently supports Tone (Bright, Dim, Flat). */
+    fun supportsTone(viewLook: String? = null): Boolean =
+        type.toned || (type.kind == Kind.PROGRESS && progressLook(viewLook).framed)
+
+    /** Sliders: whether tapping the icon triggers its built-in or configured icon action. */
+    val iconTapEnabled: Boolean get() = opts["iconTap"] != "0"
+    fun withIconTap(on: Boolean) = withOpt("iconTap", if (on) null else "0")
+
+    /**
+     * Resets appearance and content customizations back to the type's defaults while keeping
+     * position, size, and source/target/action bindings intact.
+     */
+    fun resetAppearance(): Widget {
+        val def = newWidget(type, id, page)
+        val drop = setOf(
+            "tone", "look", "dir", "wave", "glyph", "icon", "badge", "badgeGlyph",
+            "shapeOn", "value", "fmt", "size", "align", "date", "ampm", "pace",
+            "meter", "iconTap", "confirm",
+        )
+        return copy(
+            label = if (type == WidgetType.TEXT) label else "",
+            color = def.color,
+            shape = def.shape,
+            showLabel = def.showLabel,
+            opts = (opts - drop) + def.opts,
+        )
+    }
 
     fun opt(key: String) = opts[key]
     fun withOpt(key: String, value: String?) = copy(opts = if (value == null) opts - key else opts + (key to value))

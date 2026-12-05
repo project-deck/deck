@@ -955,6 +955,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         commit(layout.park(listOf(w)).pruned())
     }
 
+    /** Copies widget [id] with its size, look and options into the nearest free spot. */
+    fun duplicateWidget(id: Long): Widget? {
+        val src = layout.widgets.find { it.id == id } ?: return null
+        val copy = src.copy(id = System.nanoTime())
+        layout.firstFree(src.page, copy.w, copy.h, copy)?.let { (x, y) ->
+            val placed = copy.copy(x = x, y = y)
+            commit(layout.copy(widgets = layout.widgets + placed))
+            if (editingWidget == id) editingWidget = placed.id
+            return placed
+        }
+        for (p in 0 until layout.pages) {
+            val spot = layout.firstFree(p, copy.w, copy.h, copy) ?: continue
+            val placed = copy.copy(page = p, x = spot.first, y = spot.second)
+            commit(layout.copy(widgets = layout.widgets + placed))
+            deckPage = p
+            if (editingWidget == id) editingWidget = placed.id
+            return placed
+        }
+        pushUndo()
+        addPage(record = false)
+        val newPage = layout.pages - 1
+        val placed = copy.copy(page = newPage, x = 0, y = 0)
+        commit(layout.copy(widgets = layout.widgets + placed), record = false)
+        deckPage = newPage
+        if (editingWidget == id) editingWidget = placed.id
+        return placed
+    }
+
     /** Home on or off. Off: Deck mode is the only screen, so it goes there. */
     fun setUseHome(on: Boolean) {
         updateSettings(settings.copy(useHome = on, startScreen = if (on) settings.startScreen else dev.ryly.deck.data.StartScreen.DECK))
@@ -1082,6 +1110,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 updateWidget(old.copy(label = n.label.take(if (old.type.kind == Kind.LABEL) 40 else 24), color = n.color, shape = n.shape, showLabel = n.showLabel, opts = n.opts))
             }
             is EditOp.Remove -> removeWidget(op.id)
+            is EditOp.Duplicate -> duplicateWidget(op.id)
             is EditOp.AddPage -> addPageAt((op.after + 1).coerceIn(0, layout.pages))
             is EditOp.RemovePage -> removePage(op.page)
             is EditOp.MovePage -> movePage(op.page, op.dir)

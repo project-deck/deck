@@ -483,24 +483,7 @@ fun BigSlider(
             }
             // While dragging, the number follows the finger like the fill does.
             val v = dragValue ?: value
-            val text = buildAnnotatedString {
-                if (format != null) {
-                    // A trailing unit ("-6.2 dB") is drawn small, like the percent sign.
-                    val f = format(v)
-                    val unit = f.lastIndexOf(' ')
-                    if (unit > 0) {
-                        append(f.substring(0, unit))
-                        withStyle(SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Em))) { append(f.substring(unit + 1)) }
-                    } else {
-                        append(f)
-                    }
-                } else if (absolute != null) {
-                    append("${absolute(v)}")
-                } else {
-                    append("${(v * 100).roundToInt()}")
-                    withStyle(SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Em))) { append("%") }
-                }
-            }
+            val text = formatSliderValue(v, format, absolute)
             val fillPx = with(d) { fillExtent.toPx() }
             // Drawn twice: in the track's content color, then in the fill's, clipped to the filled
             // part, so the number inverts exactly where the fill crosses it.
@@ -531,6 +514,446 @@ fun BigSlider(
 
 private const val MIN_FILL = 0.3f
 private const val VALUE_LINGER_MS = 1800L
+
+private fun formatSliderValue(v: Float, format: ((Float) -> String)?, absolute: ((Float) -> Int)?) = buildAnnotatedString {
+    if (format != null) {
+        // A trailing unit ("-6.2 dB") is drawn small, like the percent sign.
+        val f = format(v)
+        val unit = f.lastIndexOf(' ')
+        if (unit > 0) {
+            append(f.substring(0, unit))
+            withStyle(SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Em))) { append(f.substring(unit + 1)) }
+        } else {
+            append(f)
+        }
+    } else if (absolute != null) {
+        append("${absolute(v)}")
+    } else {
+        append("${(v * 100).roundToInt()}")
+        withStyle(SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Em))) { append("%") }
+    }
+}
+
+/**
+ * Frameless Material 3 Expressive track slider (horizontal or vertical): rounded track, split
+ * pill thumb handle, tappable icon, optional label and value. No outer card background.
+ */
+@Composable
+fun TrackSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    icon: Glyph,
+    colors: AccentColors,
+    modifier: Modifier = Modifier,
+    vertical: Boolean = true,
+    enabled: Boolean = true,
+    showIcon: Boolean = true,
+    alwaysShowValue: Boolean = false,
+    absolute: ((Float) -> Int)? = null,
+    format: ((Float) -> String)? = null,
+    commitOnRelease: Boolean = false,
+    onIconTap: (() -> Unit)? = null,
+    meter: (() -> List<Float>?)? = null,
+    label: String? = null,
+) {
+    val c = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    var touching by remember { mutableStateOf(false) }
+    var poke by remember { mutableIntStateOf(0) }
+    var lingering by remember { mutableStateOf(false) }
+    LaunchedEffect(poke, touching) {
+        if (touching) { lingering = true; return@LaunchedEffect }
+        if (poke == 0) return@LaunchedEffect
+        lingering = true
+        delay(VALUE_LINGER_MS)
+        lingering = false
+    }
+    val valueAlpha by animateFloatAsState(
+        if (alwaysShowValue || touching || lingering) 1f else 0f,
+        MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "trackVal",
+    )
+    val thumbThick by animateFloatAsState(
+        if (touching) 7.5f else 5.5f,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "thumb",
+    )
+    val current by rememberUpdatedState(value)
+    val onChange by rememberUpdatedState(onValueChange)
+    val shown by animateFloatAsState(
+        dragValue ?: value,
+        if (dragging) snap() else tween(180),
+        label = "trackSlider",
+    )
+    val slop = LocalViewConfiguration.current.touchSlop
+    val activeTrack = colors.fill
+    val inactiveTrack = c.surfaceContainerHighest
+    val displayVal = formatSliderValue(dragValue ?: value, format, absolute)
+
+    val trackGesture = Modifier.pointerInput(enabled, vertical, commitOnRelease) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val pad = 12.dp.toPx()
+            val along = ((if (vertical) size.height else size.width) - pad * 2).coerceAtLeast(1f)
+            var v = current
+            var travel = 0f
+            var dragged = false
+            touching = true
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) {
+                        if (!ch.isConsumed) {
+                            if (!dragged) {
+                                val pos = if (vertical) size.height - pad - ch.position.y else ch.position.x - pad
+                                onChange((pos / along).coerceIn(0f, 1f))
+                            } else if (commitOnRelease) {
+                                onChange(v)
+                            }
+                        }
+                        break
+                    }
+                    if (ch.isConsumed) break
+                    val d = ch.positionChange()
+                    val delta = if (vertical) -d.y else d.x
+                    travel += delta
+                    if (!dragged && abs(travel) > slop) { dragged = true; dragging = true }
+                    if (dragged) {
+                        v = (v + delta / along).coerceIn(0f, 1f)
+                        dragValue = v
+                        if (!commitOnRelease) onChange(v)
+                        ch.consume()
+                    }
+                }
+            } finally {
+                dragValue = null
+                dragging = false
+                touching = false
+                poke++
+            }
+        }
+    }
+
+    val keyModifier = Modifier
+        .focusRing(focused, RoundedCornerShape(24.dp))
+        .focusable(enabled, interaction)
+        .onKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+            val step = when (e.key) {
+                if (vertical) Key.DirectionUp else Key.DirectionRight -> 0.05f
+                if (vertical) Key.DirectionDown else Key.DirectionLeft -> -0.05f
+                else -> return@onKeyEvent false
+            }
+            onChange((current + step).coerceIn(0f, 1f))
+            poke++
+            true
+        }
+
+    BoxWithConstraints(modifier.then(keyModifier)) {
+        val w = maxWidth
+        val h = maxHeight
+        if (!vertical) {
+            val showHeader = label != null || alwaysShowValue || valueAlpha > 0.01f
+            val compact = h < 92.dp
+            val iconBoxSize = (h * 0.44f).coerceIn(32.dp, 46.dp)
+            val iconSize = (iconBoxSize * 0.6f).coerceIn(20.dp, 28.dp)
+            androidx.compose.foundation.layout.Column(
+                Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            ) {
+                if (label != null || alwaysShowValue) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth().padding(start = if (showIcon) iconBoxSize + 10.dp else 4.dp, end = 4.dp, bottom = if (compact) 2.dp else 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (label != null) {
+                            androidx.compose.material3.Text(
+                                label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        }
+                        if (valueAlpha > 0.01f) {
+                            androidx.compose.material3.Text(
+                                displayVal,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.graphicsLayer { alpha = valueAlpha }.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().weight(1f, fill = false), contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showIcon) {
+                            val iconTapMod = if (enabled && onIconTap != null) {
+                                Modifier.clip(CircleShape).then(
+                                    Modifier.pointerInput(onIconTap) {
+                                        awaitEachGesture {
+                                            val d = awaitFirstDown()
+                                            while (true) {
+                                                val ev = awaitPointerEvent()
+                                                val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                                                if (!ch.pressed) {
+                                                    if (!ch.isConsumed) onIconTap()
+                                                    break
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            } else Modifier
+                            Box(
+                                Modifier.size(iconBoxSize).then(iconTapMod),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Ico(icon, tint = activeTrack, size = iconSize)
+                            }
+                            androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
+                        }
+                        Box(Modifier.weight(1f).height((h * 0.48f).coerceIn(34.dp, 50.dp)).then(trackGesture)) {
+                            Canvas(Modifier.fillMaxWidth().fillMaxHeight()) {
+                                drawHorizontalExpressiveTrack(
+                                    shown = shown,
+                                    active = activeTrack,
+                                    inactive = inactiveTrack,
+                                    thumbThickPx = thumbThick.dp.toPx(),
+                                    meter = meter?.invoke(),
+                                    onTrack = c.onSurface,
+                                    clipColor = c.error,
+                                )
+                            }
+                        }
+                    }
+                    // When no permanent header row is shown, float value cleanly at top-end while touching.
+                    if (label == null && !alwaysShowValue && showHeader && valueAlpha > 0.01f) {
+                        androidx.compose.material3.Text(
+                            displayVal,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = c.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = valueAlpha }.padding(end = 6.dp),
+                        )
+                    }
+                }
+            }
+        } else {
+            // Vertical frameless track slider: value + label at top (compacted on short tiles), track in middle, icon at bottom.
+            val tight = h < 165.dp
+            val iconBoxSize = (w * 0.44f).coerceIn(32.dp, 44.dp)
+            val iconSize = (iconBoxSize * 0.62f).coerceIn(20.dp, 28.dp)
+            androidx.compose.foundation.layout.Column(
+                Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 6.dp, vertical = if (tight) 6.dp else 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (alwaysShowValue || valueAlpha > 0.01f || (label != null && !tight)) {
+                    androidx.compose.foundation.layout.Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(bottom = if (tight) 4.dp else 6.dp),
+                    ) {
+                        if (alwaysShowValue || valueAlpha > 0.01f) {
+                            androidx.compose.material3.Text(
+                                displayVal,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.graphicsLayer { alpha = valueAlpha },
+                            )
+                        }
+                        if (label != null && !tight) {
+                            androidx.compose.material3.Text(
+                                label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().then(trackGesture)) {
+                    Canvas(Modifier.fillMaxWidth().fillMaxHeight()) {
+                        drawVerticalExpressiveTrack(
+                            shown = shown,
+                            active = activeTrack,
+                            inactive = inactiveTrack,
+                            thumbThickPx = thumbThick.dp.toPx(),
+                            meter = meter?.invoke(),
+                            onTrack = c.onSurface,
+                            clipColor = c.error,
+                        )
+                    }
+                }
+                if (showIcon) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(if (tight) 4.dp else 8.dp))
+                    val iconTapMod = if (enabled && onIconTap != null) {
+                        Modifier.clip(CircleShape).then(
+                            Modifier.pointerInput(onIconTap) {
+                                awaitEachGesture {
+                                    val d = awaitFirstDown()
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == d.id } ?: break
+                                        if (!ch.pressed) {
+                                            if (!ch.isConsumed) onIconTap()
+                                            break
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    } else Modifier
+                    Box(
+                        Modifier.size(iconBoxSize).then(iconTapMod),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Ico(icon, tint = activeTrack, size = iconSize)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHorizontalExpressiveTrack(
+    shown: Float,
+    active: Color,
+    inactive: Color,
+    thumbThickPx: Float,
+    meter: List<Float>?,
+    onTrack: Color,
+    clipColor: Color,
+) {
+    val cy = if (meter != null) size.height * 0.44f else size.height / 2f
+    val trackH = (size.height * 0.42f).coerceIn(12.dp.toPx(), 18.dp.toPx())
+    val thumbH = (trackH + 16.dp.toPx()).coerceAtMost(size.height - 2.dp.toPx())
+    val gap = 6.dp.toPx()
+    val endPad = thumbThickPx / 2f + 2.dp.toPx()
+    val usable = (size.width - endPad * 2).coerceAtLeast(1f)
+    val thumbX = endPad + usable * shown.coerceIn(0f, 1f)
+    val outerR = trackH / 2f
+    val innerR = 3.dp.toPx()
+    val top = cy - trackH / 2f
+
+    // Active left segment.
+    val activeEnd = (thumbX - thumbThickPx / 2f - gap).coerceAtLeast(0f)
+    if (activeEnd > 2.dp.toPx()) {
+        drawRoundRect(active, Offset(0f, top), Size(activeEnd, trackH), CornerRadius(min(outerR, activeEnd / 2f)))
+        if (activeEnd > outerR) {
+            // Square off inner edge slightly to an expressive 3dp corner next to thumb.
+            val inset = (outerR - innerR).coerceAtLeast(0f)
+            if (inset > 0f) {
+                drawRoundRect(active, Offset(activeEnd - outerR, top), Size(outerR, trackH), CornerRadius(innerR))
+            }
+        }
+    }
+    // Inactive right segment.
+    val inactiveStart = (thumbX + thumbThickPx / 2f + gap).coerceAtMost(size.width)
+    val inactiveW = (size.width - inactiveStart).coerceAtLeast(0f)
+    if (inactiveW > 2.dp.toPx()) {
+        drawRoundRect(inactive, Offset(inactiveStart, top), Size(inactiveW, trackH), CornerRadius(min(outerR, inactiveW / 2f)))
+        if (inactiveW > outerR) {
+            drawRoundRect(inactive, Offset(inactiveStart, top), Size(outerR, trackH), CornerRadius(innerR))
+        }
+    }
+    // Split pill thumb.
+    drawRoundRect(
+        active,
+        Offset(thumbX - thumbThickPx / 2f, cy - thumbH / 2f),
+        Size(thumbThickPx, thumbH),
+        CornerRadius(thumbThickPx / 2f),
+    )
+    // Optional sleek audio meter below the track.
+    if (meter != null) {
+        val mH = 3.dp.toPx()
+        val mY = size.height - mH - 1.dp.toPx()
+        val level = meter.getOrNull(0)?.coerceIn(0f, 1f) ?: 0f
+        val peak = (meter.getOrNull(1) ?: level).coerceIn(level, 1f)
+        val hold = (meter.getOrNull(2) ?: peak).coerceIn(0f, 1f)
+        drawRoundRect(inactive, Offset(0f, mY), Size(size.width, mH), CornerRadius(mH / 2f))
+        if (level > 0.005f) drawRoundRect(active, Offset(0f, mY), Size(size.width * level, mH), CornerRadius(mH / 2f))
+        if (peak > level) drawRoundRect(onTrack.copy(alpha = 0.35f), Offset(size.width * level, mY), Size(size.width * (peak - level), mH), CornerRadius(mH / 2f))
+        if (hold > 0.005f) {
+            val tick = 2.dp.toPx()
+            drawRoundRect(if (hold >= 0.999f) clipColor else onTrack, Offset((size.width * hold - tick).coerceAtLeast(0f), mY), Size(tick, mH), CornerRadius(mH / 2f))
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVerticalExpressiveTrack(
+    shown: Float,
+    active: Color,
+    inactive: Color,
+    thumbThickPx: Float,
+    meter: List<Float>?,
+    onTrack: Color,
+    clipColor: Color,
+) {
+    val cx = if (meter != null) size.width * 0.44f else size.width / 2f
+    val trackW = (size.width * 0.26f).coerceIn(14.dp.toPx(), 20.dp.toPx())
+    val thumbW = (trackW + 18.dp.toPx()).coerceAtMost(size.width - 8.dp.toPx())
+    val gap = 6.dp.toPx()
+    val endPad = thumbThickPx / 2f + 2.dp.toPx()
+    val usable = (size.height - endPad * 2).coerceAtLeast(1f)
+    val thumbY = size.height - endPad - usable * shown.coerceIn(0f, 1f)
+    val outerR = trackW / 2f
+    val innerR = 3.dp.toPx()
+    val left = cx - trackW / 2f
+
+    // Inactive top segment.
+    val inactiveEnd = (thumbY - thumbThickPx / 2f - gap).coerceAtLeast(0f)
+    if (inactiveEnd > 2.dp.toPx()) {
+        drawRoundRect(inactive, Offset(left, 0f), Size(trackW, inactiveEnd), CornerRadius(min(outerR, inactiveEnd / 2f)))
+        if (inactiveEnd > outerR) {
+            drawRoundRect(inactive, Offset(left, inactiveEnd - outerR), Size(trackW, outerR), CornerRadius(innerR))
+        }
+    }
+    // Active bottom segment.
+    val activeStart = (thumbY + thumbThickPx / 2f + gap).coerceAtMost(size.height)
+    val activeH = (size.height - activeStart).coerceAtLeast(0f)
+    if (activeH > 2.dp.toPx()) {
+        drawRoundRect(active, Offset(left, activeStart), Size(trackW, activeH), CornerRadius(min(outerR, activeH / 2f)))
+        if (activeH > outerR) {
+            drawRoundRect(active, Offset(left, activeStart), Size(trackW, outerR), CornerRadius(innerR))
+        }
+    }
+    // Horizontal pill thumb.
+    drawRoundRect(
+        active,
+        Offset(cx - thumbW / 2f, thumbY - thumbThickPx / 2f),
+        Size(thumbW, thumbThickPx),
+        CornerRadius(thumbThickPx / 2f),
+    )
+    // Optional sleek vertical meter beside the track.
+    if (meter != null) {
+        val mW = 3.dp.toPx()
+        val mX = (cx + thumbW / 2f + 5.dp.toPx()).coerceAtMost(size.width - mW - 2.dp.toPx())
+        val level = meter.getOrNull(0)?.coerceIn(0f, 1f) ?: 0f
+        val peak = (meter.getOrNull(1) ?: level).coerceIn(level, 1f)
+        val hold = (meter.getOrNull(2) ?: peak).coerceIn(0f, 1f)
+        drawRoundRect(inactive, Offset(mX, 0f), Size(mW, size.height), CornerRadius(mW / 2f))
+        if (level > 0.005f) drawRoundRect(active, Offset(mX, size.height * (1f - level)), Size(mW, size.height * level), CornerRadius(mW / 2f))
+        if (peak > level) drawRoundRect(onTrack.copy(alpha = 0.35f), Offset(mX, size.height * (1f - peak)), Size(mW, size.height * (peak - level)), CornerRadius(mW / 2f))
+        if (hold > 0.005f) {
+            val tick = 2.dp.toPx()
+            drawRoundRect(if (hold >= 0.999f) clipColor else onTrack, Offset(mX, (size.height * (1f - hold)).coerceAtMost(size.height - tick)), Size(mW, tick), CornerRadius(mW / 2f))
+        }
+    }
+}
 
 
 /** Small battery icon (status bar style), with a bolt while [plugged]. */

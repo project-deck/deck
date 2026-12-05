@@ -98,8 +98,9 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         }
         WidgetType.VOLUME -> {
             val v by vm.device.volume.collectAsState()
+            val m by vm.device.muted.collectAsState()
             val max = vm.device.maxVolume
-            WidgetLive(level = v, absolute = { x -> (x * max).roundToInt() })
+            WidgetLive(level = v, muted = m, absolute = { x -> (x * max).roundToInt() })
         }
         WidgetType.WIFI -> WidgetLive(on = vm.device.wifiOn.collectAsState().value)
         WidgetType.BLUETOOTH -> WidgetLive(on = vm.device.btOn.collectAsState().value)
@@ -117,7 +118,7 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
         }
         WidgetType.BATTERY -> {
             val b by vm.device.battery.collectAsState()
-            WidgetLive(battery = b.level, plugged = b.plugged)
+            WidgetLive(level = b.level / 100f, battery = b.level, plugged = b.plugged)
         }
         WidgetType.CLOCK -> {
             val (time, ampm) = clockText(vm.settings.clock)
@@ -197,7 +198,15 @@ private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: Co
 
     private fun deviceAct(w: Widget, a: WidgetAction) {
         when (a) {
-            WidgetAction.Edit, WidgetAction.ClearFailed, WidgetAction.IconTap, is WidgetAction.Touch -> {}
+            WidgetAction.Edit, WidgetAction.ClearFailed, is WidgetAction.Touch -> {}
+            WidgetAction.IconTap -> when (w.type) {
+                WidgetType.VOLUME -> vm.device.toggleMute()
+                WidgetType.PC_VOLUME -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "sink"))
+                WidgetType.PC_MIC -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "source"))
+                WidgetType.MEDIA_SCRUBBER -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                WidgetType.PC_SCRUBBER -> vm.link.invoke(w.src, w.id, Actions.MEDIA_PLAY_PAUSE)
+                else -> {}
+            }
             is WidgetAction.Level -> when (w.type) {
                 WidgetType.BRIGHTNESS -> vm.setDeckBrightness(a.value)
                 WidgetType.VOLUME -> vm.device.setVolume(a.value)

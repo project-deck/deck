@@ -1,6 +1,12 @@
 package dev.ryly.deck.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,15 +75,18 @@ import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Kind
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.PALETTE_STYLES
+import dev.ryly.deck.data.ProgressLook
 import dev.ryly.deck.data.ROLE_COLORS
 import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
 import dev.ryly.deck.data.SHAPE_COUNT
+import dev.ryly.deck.data.SliderLook
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.ui.common.Field
 import dev.ryly.deck.ui.common.FieldNote
+import dev.ryly.deck.web.configuredAction
 import dev.ryly.deck.web.withPlugin
 import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.data.src
@@ -163,156 +172,438 @@ fun PagePanel(info: DeckInfo, layout: DeckLayout, home: LookDto, st: EditorState
 
 // --- Widget inspector ----------------------------------------------------------------------------
 
-/** The deck's widget sidebar, for the desktop. */
+private enum class InspectorPage(val title: String) {
+    ROOT(""),
+    CONTENT("Content"),
+    APPEARANCE("Appearance"),
+    BEHAVIOR("Behavior"),
+}
+
+/** The deck's widget inspector, for the desktop. Visual settings drill down in-place; actions live in ⋮. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Inspector(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
     val t = w.type
     val c = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     fun set(n: Widget) = op(EditOp.Update(n.toDto()))
+    var page by remember(w.id) { mutableStateOf(InspectorPage.ROOT) }
+    var menuOpen by remember(w.id) { mutableStateOf(false) }
     var picking by remember(w.id) { mutableStateOf(false) }
     var pickingBadge by remember(w.id) { mutableStateOf(false) }
     val ai by hub.ai.state.collectAsState()
+    val view = deck.web.states[w.id].takeIf { t.web }
+    val canReload = (t.web && !t.ha && w.opt("url") != null) ||
+        (t == WidgetType.PICTURE && w.opt("src")?.startsWith("http", true) == true)
 
-    PanelColumn(t.title, onClose = { st.selected = null }) {
-        // Won't work until something is set up here (keyboard access, media-control).
-        if (w.src == hub.config.pcId) hub.setupNeeds.forType(t.name)?.let { n ->
-            SetupNotice(n, "this desktop") { hub.openSetup(n.id) }
+    Column(Modifier.fillMaxSize()) {
+        // Header
+        Row(
+            Modifier.fillMaxWidth().padding(start = if (page == InspectorPage.ROOT) 24.dp else 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (page == InspectorPage.ROOT) {
+                Text(t.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box {
+                    IconAction(Res.drawable.ic_more_vert, "More") { menuOpen = true }
+                    androidx.compose.material3.DropdownMenu(menuOpen, { menuOpen = false }, shape = RoundedCornerShape(20.dp)) {
+                        DropdownMenuItem(
+                            text = { Text("Duplicate") },
+                            leadingIcon = { Ico(Res.drawable.ic_g_content_copy) },
+                            onClick = { menuOpen = false; op(EditOp.Duplicate(w.id)) },
+                        )
+                        if (canReload) {
+                            DropdownMenuItem(
+                                text = { Text("Reload") },
+                                leadingIcon = { Ico(Res.drawable.ic_g_refresh) },
+                                onClick = { menuOpen = false; hub.send(deck, dev.ryly.deck.protocol.PcMsg.RefreshWidget(w.id)) },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Reset") },
+                            leadingIcon = { Ico(Res.drawable.ic_restart_alt) },
+                            onClick = { menuOpen = false; set(w.resetAppearance()) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Remove", color = c.error) },
+                            leadingIcon = { Ico(Res.drawable.ic_delete, tint = c.error) },
+                            onClick = { menuOpen = false; op(EditOp.Remove(w.id)); st.selected = null },
+                        )
+                    }
+                }
+            } else {
+                IconAction(Res.drawable.ic_arrow_back, "Back") { page = InspectorPage.ROOT }
+                Spacer(Modifier.width(4.dp))
+                Text(page.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconAction(Res.drawable.ic_close, "Close") { st.selected = null }
         }
-        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
-            LocalText("Text", w.id, w.label, 40, default = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
-        }
-        // What it acts on: this desktop, an endpoint, Home Assistant.
-        when (t) {
-            WidgetType.PC_COMMAND -> CommandField(hub, deck, w, ::set)
-            WidgetType.PC_KEYS -> KeysFields(w, ::set)
-            WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
-            else -> if (t.obs) ObsFields(hub, deck, w, ::set) else if (t.ai) AiFields(hub, deck, w, ::set) else if (t.ha) HaFields(hub, deck, w, st, ::set) else if (t.web) WebFields(hub, deck, w, ::set)
-        }
-        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE) {
-            Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
-            Field("Align") { Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") { set(w.withOpt("align", if (it) "center" else null)) } }
-        }
-        if (t.hasIcon) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (t != WidgetType.ICON) SwitchLine("Icon", w.showIcon) { set(w.withShowIcon(it)) }
-                if (w.showIcon || t == WidgetType.ICON) {
-                    val glyph = w.opt("glyph")?.takeIf { it in GLYPHS }
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { picking = true }.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Ico(w.iconOr(defaultGlyph(w.withPlugin(deck.plugins))), tint = c.onSurface)
-                        Spacer(Modifier.width(12.dp))
-                        Text(glyph?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
-                        if (glyph != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("glyph", null)) }
+
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = {
+                val forward = targetState != InspectorPage.ROOT
+                val slideIn = slideInHorizontally(motion.defaultEffectsSpec()) { if (forward) it / 3 else -it / 3 }
+                val slideOut = slideOutHorizontally(motion.fastEffectsSpec()) { if (forward) -it / 3 else it / 3 }
+                (slideIn + fadeIn(motion.defaultEffectsSpec())) togetherWith (slideOut + fadeOut(motion.fastEffectsSpec()))
+            },
+            label = "desktopInspectorPage",
+        ) { currentPage ->
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                when (currentPage) {
+                    InspectorPage.ROOT -> {
+                        if (w.src == hub.config.pcId) hub.setupNeeds.forType(t.name)?.let { n ->
+                            SetupNotice(n, "this desktop") { hub.openSetup(n.id) }
+                        }
+                        when (t) {
+                            WidgetType.PC_COMMAND -> CommandField(hub, deck, w, ::set)
+                            WidgetType.PC_KEYS -> KeysFields(w, ::set)
+                            WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
+                            WidgetType.POWER -> Field("Action") {
+                                Choice(listOf("off" to "Power off", "restart" to "Restart", "sleep" to "Sleep"), w.opt("action") ?: "off") { set(w.withOpt("action", it)) }
+                            }
+                            WidgetType.APP -> Field("App") { Text(w.opt("app")?.substringBefore('/') ?: "Pick on the deck", color = c.onSurfaceVariant) }
+                            else -> when {
+                                t.obs -> ObsFields(hub, deck, w, ::set)
+                                t.ai -> AiFields(hub, deck, w, ::set)
+                                t.ha -> HaFields(hub, deck, w, st, ::set)
+                                t.web -> WebFields(hub, deck, w, ::set)
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (desktopHasContent(w)) {
+                                InspectorNavRow("Content", desktopContentSummary(w)) { page = InspectorPage.CONTENT }
+                            }
+                            if (desktopHasAppearance(w)) {
+                                InspectorNavRow("Appearance", desktopAppearanceSummary(w, view)) { page = InspectorPage.APPEARANCE }
+                            }
+                            if (desktopHasBehavior(w, view)) {
+                                InspectorNavRow("Behavior", desktopBehaviorSummary(deck, w, view)) { page = InspectorPage.BEHAVIOR }
+                            }
+                        }
+                    }
+
+                    InspectorPage.CONTENT -> {
+                        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
+                            LocalText("Text", w.id, w.label, 40, default = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
+                        }
+                        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE) {
+                            Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
+                            Field("Align") { Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") { set(w.withOpt("align", if (it) "center" else null)) } }
+                        }
+                        if (t.hasLabel) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
+                                if (w.showLabel) {
+                                    val fallback = when {
+                                        t == WidgetType.PC_COMMAND -> hub.config.commands.find { it.id == w.opt("cmd") }?.name
+                                        t.ai -> ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
+                                            ?: w.opt("title")
+                                            ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
+                                        else -> null
+                                    }
+                                    LocalText(null, w.id, w.label, 24, default = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
+                                }
+                            }
+                        }
+                        if (t.hasIcon) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (t != WidgetType.ICON) SwitchLine("Icon", w.showIcon) { set(w.withShowIcon(it)) }
+                                if (w.showIcon || t == WidgetType.ICON) {
+                                    val glyph = w.opt("glyph")?.takeIf { it in GLYPHS }
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { picking = true }.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Ico(w.iconOr(defaultGlyph(w.withPlugin(deck.plugins))), tint = c.onSurface)
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(glyph?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
+                                        if (glyph != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("glyph", null)) }
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SwitchLine("Badge", w.showBadge) { set(w.withShowBadge(it)) }
+                                if (w.showBadge) {
+                                    val badge = w.opt("badgeGlyph")?.takeIf { it in GLYPHS }
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { pickingBadge = true }.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Ico(w.badgeGlyph ?: defaultBadgeGlyph(w), tint = c.onSurface)
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(badge?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
+                                        if (badge != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("badgeGlyph", null)) }
+                                    }
+                                }
+                            }
+                        }
+                        if (t.isSlider) {
+                            SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
+                            if (t.hasAbsoluteFormat) Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) { set(w.withOpt("fmt", if (it) "abs" else null)) } }
+                            if (t == WidgetType.OBS_VOLUME) {
+                                SwitchLine("Levels", w.opt("meter") == "1") { set(w.withOpt("meter", if (it) "1" else null)) }
+                            }
+                        }
+                        if (t.ai) {
+                            SwitchLine("Pace", w.opt("pace") == "1") { set(w.withOpt("pace", if (it) "1" else null)) }
+                        }
+                        if (t == WidgetType.CLOCK) {
+                            SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
+                            SwitchLine("AM/PM", w.opt("ampm") != "0") { set(w.withOpt("ampm", if (it) null else "0")) }
+                        }
+                        if (t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS || t == WidgetType.HA_METER) {
+                            fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
+                            val fields = if (t == WidgetType.HA_METER) {
+                                listOf(Triple("min", "Min", null), Triple("max", "Max", null), Triple("unit", "Unit", null))
+                            } else {
+                                listOf(Triple("min", "Min", "0"), Triple("max", "Max", "100"), Triple("step", "Step", null), Triple("unit", "Unit", null))
+                            }
+                            Field("Range") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for ((key, title, def) in fields) {
+                                        Column(Modifier.weight(1f)) { LocalText(title, w.id, w.opt(key).orEmpty(), 8, default = def, small = true) { opt(key, it) } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    InspectorPage.APPEARANCE -> {
+                        val viewLook = view?.look
+                        if (t.isSlider) {
+                            Field("Style") {
+                                Choice(SliderLook.entries.map { it to it.title }, w.sliderLook) {
+                                    set(w.withOpt("look", it.key))
+                                }
+                            }
+                        }
+                        if (t.kind == Kind.PROGRESS) {
+                            val currentLook = w.progressLook(viewLook)
+                            val styles = ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }
+                            Field("Style") {
+                                DesktopStyleChips(styles.map { it to it.title }, currentLook) { picked ->
+                                    val stored = if (picked == ProgressLook.FILL && !t.web) null else picked.key
+                                    set(w.withOpt("look", stored))
+                                }
+                            }
+                            if (currentLook == ProgressLook.FILL) {
+                                val defDir = t.defaultFillDir
+                                Field("Fill direction") {
+                                    Choice(listOf("up" to "Up", "down" to "Down", "right" to "Right", "left" to "Left"), w.opt("dir") ?: defDir) {
+                                        set(w.withOpt("dir", if (it == defDir && !t.web) null else it))
+                                    }
+                                }
+                                Field("Fill edge") {
+                                    Choice(listOf(false to "Flat", true to "Wave"), w.opt("wave") == "1") {
+                                        set(w.withOpt("wave", if (it) "1" else null))
+                                    }
+                                }
+                            }
+                        }
+                        if (t.hasColor) {
+                            Field("Color") {
+                                Column {
+                                    if (t.web) {
+                                        Choice(listOf(true to if (t.ha) "Auto" else "Endpoint", false to "Own"), w.color == AUTO_COLOR) {
+                                            set(w.copy(color = if (it) AUTO_COLOR else "primary"))
+                                        }
+                                        Spacer(Modifier.height(14.dp))
+                                    }
+                                    if (w.color != AUTO_COLOR || !t.web) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val toned = w.supportsTone(viewLook)
+                                        (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
+                                            val ac = widgetColors(key)
+                                            val dim = toned && w.tone == Tone.DIM
+                                            Swatch(if (dim) ac.container else ac.fill, key == w.color, if (dim) ac.onContainer else ac.onFill, dot = dim) { set(w.copy(color = key)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (w.supportsTone(viewLook)) {
+                            Field("Tone") {
+                                if (t.web) {
+                                    Choice(listOf(null to if (t.ha) "Auto" else "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) {
+                                        set(w.withOpt("tone", it))
+                                    }
+                                } else {
+                                    Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) {
+                                        set(w.withTone(it))
+                                    }
+                                }
+                            }
+                        }
+                        if (t.hasShape) {
+                            val toggle = t.kind == Kind.TOGGLE
+                            Field("Shape") { ShapePicker(SHAPE_COUNT, w.shape, widgetColors(w.color).container) { set(w.copy(shape = it)) } }
+                            if (toggle) {
+                                val different = w.opt("shapeOn") != null && w.shapeOn != w.shape
+                                SwitchLine("Different shape when on", different) { on ->
+                                    set(w.withOpt("shapeOn", if (on) "${(w.shape + 1) % SHAPE_COUNT}" else null))
+                                }
+                                if (different) {
+                                    Field("Shape when on") {
+                                        ShapePicker(SHAPE_COUNT, w.shapeOn, widgetColors(w.color).fill) {
+                                            set(w.withOpt("shapeOn", if (it == w.shape) null else "$it"))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    InspectorPage.BEHAVIOR -> {
+                        val supportsIconTap = t.hasDefaultIconTap ||
+                            ((t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS) && (view?.onIconPress != null || w.configuredAction("icon") != null))
+                        if (supportsIconTap) {
+                            SwitchLine("Tap icon", w.iconTapEnabled, description = t.iconTapDescription) { set(w.withIconTap(it)) }
+                        }
+                        if (t.canConfirm) {
+                            val resolved = w.withPlugin(deck.plugins)
+                            val source = resolved.copy(opts = resolved.opts - "confirm").confirms(view)
+                            SwitchLine("Confirm taps", resolved.confirms(view)) { set(w.withOpt("confirm", if (it == source) null else if (it) "1" else "0")) }
+                        }
+                        if (t == WidgetType.PC_KEYS && w.opt("mode") != "text") {
+                            SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
+                        }
+                        if (t.ha) {
+                            HaAdvancedRow(w, ::set)
+                        }
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SwitchLine("Badge", w.showBadge) { set(w.withShowBadge(it)) }
-                if (w.showBadge) {
-                    val badge = w.opt("badgeGlyph")?.takeIf { it in GLYPHS }
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { pickingBadge = true }.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Ico(w.badgeGlyph ?: defaultBadgeGlyph(w), tint = c.onSurface)
-                        Spacer(Modifier.width(12.dp))
-                        Text(badge?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
-                        if (badge != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("badgeGlyph", null)) }
-                    }
-                }
-            }
         }
-        if (t.isSlider) {
-            SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
-            if (t.hasAbsoluteFormat) Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) { set(w.withOpt("fmt", if (it) "abs" else null)) } }
-        }
-        if (t.hasLabel) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
-                if (w.showLabel) {
-                    val fallback = when {
-                        t == WidgetType.PC_COMMAND -> hub.config.commands.find { it.id == w.opt("cmd") }?.name
-                        t.ai -> ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
-                            ?: w.opt("title")
-                            ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
-                        else -> null
-                    }
-                    LocalText(null, w.id, w.label, 24, default = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
-                }
-            }
-        }
-        if (t.ai) Field("Shows") {
-            Choice(listOf(true to "Left", false to "Used"), w.opt("show") != "used") { set(w.withOpt("show", if (it) null else "used")) }
-        }
-        if (t.hasGraph) Field("Look") {
-            // A web widget's endpoint can ask for a graph; picking either look here wins over it.
-            val graph = (w.opt("look") ?: deck.web.states[w.id]?.look.takeIf { t.web }) == "graph"
-            Choice(listOf(false to "Bar", true to "Graph"), graph) { set(w.withOpt("look", if (it) "graph" else if (t.web) "bar" else null)) }
-        }
-        if (t.ai) {
-            SwitchLine("Pace", w.opt("pace") == "1") { set(w.withOpt("pace", if (it) "1" else null)) }
-        }
-        if (t.canConfirm) {
-            // Stored only when it differs from what the source (or plugin) asks for.
-            val resolved = w.withPlugin(deck.plugins)
-            val view = deck.web.states[w.id].takeIf { t.web }
-            val source = resolved.copy(opts = resolved.opts - "confirm").confirms(view)
-            SwitchLine("Confirm taps", resolved.confirms(view)) { set(w.withOpt("confirm", if (it == source) null else if (it) "1" else "0")) }
-        }
-        if (t.hasColor) Field("Color") {
-            Column {
-                // Web widgets can leave their colors to the endpoint.
-                if (t.web) {
-                    Choice(listOf(true to if (t.ha) "Auto" else "Endpoint", false to "Own"), w.color == AUTO_COLOR) { set(w.copy(color = if (it) AUTO_COLOR else "primary")) }
-                    Spacer(Modifier.height(14.dp))
-                }
-                if (t.toned && t.web) {
-                    Choice(listOf(null to if (t.ha) "Auto" else "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) { set(w.withOpt("tone", it)) }
-                    Spacer(Modifier.height(14.dp))
-                } else if (t.toned) {
-                    Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) { set(w.withTone(it)) }
-                    Spacer(Modifier.height(14.dp))
-                }
-                if (w.color != AUTO_COLOR || !t.web) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
-                        val ac = widgetColors(key)
-                        val dim = t.toned && w.tone == Tone.DIM
-                        Swatch(if (dim) ac.container else ac.fill, key == w.color, if (dim) ac.onContainer else ac.onFill, dot = dim) { set(w.copy(color = key)) }
-                    }
-                }
-            }
-        }
-        if (t.hasShape) {
-            val toggle = t.kind == Kind.TOGGLE
-            Field(if (toggle) "Shape when off" else "Shape") { ShapePicker(SHAPE_COUNT, w.shape, widgetColors(w.color).container) { set(w.copy(shape = it)) } }
-            if (toggle) Field("Shape when on") {
-                ShapePicker(SHAPE_COUNT, w.shapeOn, widgetColors(w.color).fill) { set(w.withOpt("shapeOn", if (it == w.shape) null else "$it")) }
-            }
-        }
-        when (t) {
-            WidgetType.POWER -> Field("Action") { Choice(listOf("off" to "Power off", "restart" to "Restart", "sleep" to "Sleep"), w.opt("action") ?: "off") { set(w.withOpt("action", it)) } }
-            WidgetType.CLOCK -> {
-                SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
-                SwitchLine("AM/PM", w.opt("ampm") != "0") { set(w.withOpt("ampm", if (it) null else "0")) }
-            }
-            WidgetType.BATTERY -> {
-                Field("Fill direction") { Choice(listOf("up" to "Up", "down" to "Down", "right" to "Right", "left" to "Left"), w.opt("dir") ?: "up") { set(w.withOpt("dir", if (it == "up") null else it)) } }
-                Field("Fill edge") { Choice(listOf(false to "Flat", true to "Wave"), w.opt("wave") == "1") { set(w.withOpt("wave", if (it) "1" else null)) } }
-            }
-            WidgetType.APP -> Field("App") { Text(w.opt("app")?.substringBefore('/') ?: "Pick on the deck", color = c.onSurfaceVariant) }
-            else -> {}
-        }
-        FilledTonalButton(
-            { op(EditOp.Remove(w.id)); st.selected = null },
-            shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.errorContainer, contentColor = c.onErrorContainer),
-        ) { Ico(Res.drawable.ic_delete, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Remove") }
     }
     if (picking) GlyphPicker(w.opt("glyph"), onDismiss = { picking = false }) { set(w.withOpt("glyph", it)); picking = false }
     if (pickingBadge) GlyphPicker(w.opt("badgeGlyph"), onDismiss = { pickingBadge = false }) { set(w.withOpt("badgeGlyph", it)); pickingBadge = false }
+}
+
+private fun desktopHasContent(w: Widget): Boolean {
+    val t = w.type
+    return t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE ||
+        t.hasLabel || t.hasIcon || t.isSlider || t == WidgetType.CLOCK || t.ai || t == WidgetType.HA_METER || t == WidgetType.WEB_PROGRESS
+}
+
+private fun desktopHasAppearance(w: Widget): Boolean {
+    val t = w.type
+    return t.hasColor || t.hasShape || t.isSlider || t.kind == Kind.PROGRESS
+}
+
+private fun desktopHasBehavior(w: Widget, view: dev.ryly.deck.web.ViewState?): Boolean {
+    val t = w.type
+    val iconTap = t.hasDefaultIconTap ||
+        ((t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS) && (view?.onIconPress != null || w.configuredAction("icon") != null))
+    return iconTap || t.canConfirm || (t == WidgetType.PC_KEYS && w.opt("mode") != "text") || t.ha
+}
+
+private fun desktopContentSummary(w: Widget): String {
+    val t = w.type
+    val parts = mutableListOf<String>()
+    if (t == WidgetType.CLOCK) {
+        if (w.opt("date") != "0") parts += "Date"
+        if (w.opt("ampm") != "0") parts += "AM/PM"
+        return parts.ifEmpty { listOf("Time only") }.joinToString(" · ")
+    }
+    if (t.hasLabel && w.showLabel) parts += "Label"
+    if (t.hasIcon && w.showIcon) parts += "Icon"
+    if (t.hasIcon && w.showBadge) parts += "Badge"
+    if (t.isSlider && w.alwaysShowValue) parts += "Value"
+    if (t == WidgetType.OBS_VOLUME && w.opt("meter") == "1") parts += "Levels"
+    if (t.ai && w.opt("pace") == "1") parts += "Pace"
+    return parts.ifEmpty { listOf("Minimal") }.joinToString(" · ")
+}
+
+private fun desktopAppearanceSummary(w: Widget, view: dev.ryly.deck.web.ViewState?): String {
+    val t = w.type
+    val parts = mutableListOf<String>()
+    if (t.isSlider) parts += w.sliderLook.title
+    if (t.kind == Kind.PROGRESS) parts += w.progressLook(view?.look).title
+    if (w.supportsTone(view?.look)) {
+        val toneLabel = if (t.web && w.opt("tone") == null) (if (t.ha) "Auto" else "Endpoint") else w.tone.name.lowercase().replaceFirstChar { it.uppercase() }
+        parts += toneLabel
+    }
+    if (t.hasColor) {
+        parts += when {
+            t.web && w.color == AUTO_COLOR -> if (t.ha) "Auto" else "Endpoint"
+            w.color.startsWith("#") -> "Custom"
+            else -> w.color.replaceFirstChar { it.uppercase() }
+        }
+    }
+    return parts.joinToString(" · ")
+}
+
+private fun desktopBehaviorSummary(deck: DeckConn, w: Widget, view: dev.ryly.deck.web.ViewState?): String {
+    val t = w.type
+    val parts = mutableListOf<String>()
+    val supportsIconTap = t.hasDefaultIconTap ||
+        ((t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS) && (view?.onIconPress != null || w.configuredAction("icon") != null))
+    if (supportsIconTap && w.iconTapEnabled) parts += "Tap icon"
+    if (t.canConfirm && w.withPlugin(deck.plugins).confirms(view)) parts += "Confirm taps"
+    if (t == WidgetType.PC_KEYS && w.opt("mode") != "text" && w.opt("hold") == "1") parts += "Hold"
+    if (t.ha && (w.opt("service") != null || w.opt("template") != null)) parts += "Advanced"
+    return parts.ifEmpty { listOf("Default") }.joinToString(" · ")
+}
+
+/** A clean navigation or summary row inside the desktop inspector (no leading icon). */
+@Composable
+internal fun InspectorNavRow(title: String, summary: String, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (summary.isNotEmpty()) {
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant, size = 20.dp)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> DesktopStyleChips(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (value, label) ->
+            val sel = value == selected
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
+                    .clickable { onPick(value) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (sel) c.onSecondaryContainer else c.onSurface,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -375,7 +666,6 @@ private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit
             Field("Input") {
                 PickMenu(Res.drawable.ic_g_graphic_eq, w.opt("input"), obs.inputs.map { it.name }) { set(w.withOpt("input", it)) }
             }
-            SwitchLine("Levels", w.opt("meter") == "1") { set(w.withOpt("meter", if (it) "1" else null)) }
         }
         WidgetType.OBS_TIMER -> Field("Shows") {
             Choice(dev.ryly.deck.protocol.ObsTimer.entries.map { it to it.title }, dev.ryly.deck.protocol.ObsTimer.of(w.opt("of"))) { set(w.withOpt("of", it.key)) }
@@ -413,6 +703,9 @@ private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit)
             Text(current ?: "Choose", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant)
         }
+    }
+    Field("Shows") {
+        Choice(listOf(true to "Left", false to "Used"), w.opt("show") != "used") { set(w.withOpt("show", if (it) null else "used")) }
     }
     val problem = when {
         !hub.config.ai.enabled -> "AI usage is off in Integrations"
@@ -623,7 +916,6 @@ private fun KeysFields(w: Widget, set: (Widget) -> Unit) {
         LocalText("Text", w.id, w.opt("text").orEmpty(), 2000, singleLine = false) { set(w.withOpt("text", it.ifEmpty { null })) }
     } else {
         Field("Shortcut") { KeyRecorder(w.opt("keys")) { set(w.withOpt("keys", it)) } }
-        SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
     }
 }
 

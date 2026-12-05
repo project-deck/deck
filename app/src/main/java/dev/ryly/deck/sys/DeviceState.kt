@@ -60,6 +60,10 @@ class DeviceState(private val context: Context) {
     private val _volume = MutableStateFlow(readVolume())
     val volume: StateFlow<Float> = _volume
 
+    private val _muted = MutableStateFlow(readMuted())
+    val muted: StateFlow<Boolean> = _muted
+    private var preMuteStep: Int? = null
+
     private val _battery = MutableStateFlow(Battery())
     val battery: StateFlow<Battery> = _battery
 
@@ -144,7 +148,10 @@ class DeviceState(private val context: Context) {
                         plugged = docked || i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
                     )
                 }
-                VOLUME_CHANGED -> _volume.value = readVolume()
+                VOLUME_CHANGED -> {
+                    _volume.value = readVolume()
+                    _muted.value = readMuted()
+                }
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> _ringer.value = audio.ringerMode
                 WifiManager.WIFI_STATE_CHANGED_ACTION -> _wifiOn.value = wifi.isWifiEnabled
                 BluetoothAdapter.ACTION_STATE_CHANGED -> { _btOn.value = bt?.isEnabled == true; refreshBt() }
@@ -314,12 +321,35 @@ class DeviceState(private val context: Context) {
         return audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
     }
 
+    private fun readMuted(): Boolean =
+        audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+
     fun setVolume(value: Float) {
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val step = (value.coerceIn(0f, 1f) * max).roundToInt()
         _volume.value = value.coerceIn(0f, 1f)
+        _muted.value = step == 0
+        if (step > 0) preMuteStep = step
         if (step != audio.getStreamVolume(AudioManager.STREAM_MUSIC)) {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0)
+        }
+    }
+
+    /** Mutes media volume (remembering the current step) or restores it when muted. */
+    fun toggleMute() {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (_muted.value || cur == 0) {
+            val restore = (preMuteStep ?: (max / 2)).coerceIn(1, max)
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, restore, 0)
+            _volume.value = restore / max.toFloat()
+            _muted.value = false
+        } else {
+            preMuteStep = cur
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            _volume.value = 0f
+            _muted.value = true
         }
     }
 
