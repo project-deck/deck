@@ -150,6 +150,8 @@ class Resize(val widget: Widget) {
 class EditorState {
     var page by mutableIntStateOf(0)
     var selected by mutableStateOf<Long?>(null)
+    /** Active inspector submenu; persists while switching between widgets and resets on close. */
+    var inspectorPage by mutableStateOf(InspectorPage.ROOT)
     /** Empty cell clicked last; Add widget puts new widgets there. */
     var cell by mutableStateOf<Pair<Int, Int>?>(null)
     /** Inside the Add widget shelf: showing every recently removed widget. */
@@ -260,6 +262,9 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
         layout.widgets.firstOrNull { it.id !in before && it.type.ha }?.let { st.awaitHa = false; st.selected = it.id; st.pickEntity = it.id }
     }
     val selected = layout.widgets.find { it.id == st.selected }
+    LaunchedEffect(selected == null) {
+        if (selected == null) st.inspectorPage = InspectorPage.ROOT
+    }
     val dryRun = LocalDryRun.current
     fun op(o: EditOp) = if (dryRun) println("dry run, not sent: $o") else hub.edit(deck, o)
     val focus = remember { FocusRequester() }

@@ -25,8 +25,6 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -52,6 +50,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,11 +99,11 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import kotlin.math.roundToInt
 
-private enum class SidebarPage(val title: String) {
+internal enum class SidebarPage(val title: String, val sticky: Boolean = false) {
     ROOT(""),
-    CONTENT("Content"),
-    APPEARANCE("Appearance"),
-    BEHAVIOR("Behavior"),
+    CONTENT("Content", sticky = true),
+    APPEARANCE("Appearance", sticky = true),
+    BEHAVIOR("Behavior", sticky = true),
     COMMAND("Command"),
     OBS_SCENE("Scene"),
     OBS_SOURCE("Source"),
@@ -115,30 +114,46 @@ private enum class SidebarPage(val title: String) {
  * Side panel (Inspector) for customizing one widget; edits apply live to the widget on the grid.
  * Visual settings drill down in-place so the widget stays visible. Swipe toward the screen edge to close.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
+internal fun WidgetSidebar(
+    vm: MainViewModel,
+    initial: Widget,
+    left: Boolean,
+    page: SidebarPage,
+    pageOwner: Long?,
+    onPageChange: (SidebarPage) -> Unit,
+) {
     val w = vm.layout.widgets.find { it.id == initial.id } ?: initial
     val c = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     fun set(n: Widget) = vm.updateWidget(n)
 
-    var page by remember(w.id) { mutableStateOf(SidebarPage.ROOT) }
     var menuOpen by remember(w.id) { mutableStateOf(false) }
 
-    BackHandler(enabled = page != SidebarPage.ROOT) { page = SidebarPage.ROOT }
+    val view = vm.web.views[w.id].takeIf { w.type.web }
+    val selected = vm.editingWidget == w.id
+    val requestedPage = when (page) {
+        SidebarPage.CONTENT -> if (hasContentSection(w)) SidebarPage.CONTENT else SidebarPage.ROOT
+        SidebarPage.APPEARANCE -> if (hasAppearanceSection(w)) SidebarPage.APPEARANCE else SidebarPage.ROOT
+        SidebarPage.BEHAVIOR -> if (hasBehaviorSection(w, view)) SidebarPage.BEHAVIOR else SidebarPage.ROOT
+        SidebarPage.ROOT -> SidebarPage.ROOT
+        else -> if (pageOwner == w.id) page else SidebarPage.ROOT
+    }
+    var frozenPage by remember { mutableStateOf(requestedPage) }
+    val shownPage = if (selected) requestedPage else frozenPage
+    if (selected) SideEffect { frozenPage = requestedPage }
+
+    BackHandler(enabled = selected && shownPage != SidebarPage.ROOT) { onPageChange(SidebarPage.ROOT) }
 
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val dismissPx = with(density) { 110.dp.toPx() }
     val drag = remember(w.id) { Animatable(0f) }
-    val selected = vm.editingWidget == w.id
     LaunchedEffect(selected) { if (selected && drag.value != 0f) drag.animateTo(0f, spring(dampingRatio = 1f, stiffness = 720f, visibilityThreshold = 0.5f)) }
     fun clamp(x: Float) = if (left) x.coerceAtMost(0f) else x.coerceAtLeast(0f)
     val outward = if (left) -1f else 1f
     val shape = RoundedCornerShape(32.dp)
 
-    val view = vm.web.views[w.id].takeIf { w.type.web }
     val canReload = (w.type.web && !w.type.ha && w.opt("url") != null) ||
         (w.type == WidgetType.PICTURE && w.opt("src")?.startsWith("http", true) == true)
 
@@ -169,7 +184,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (page == SidebarPage.ROOT) {
+                    if (shownPage == SidebarPage.ROOT) {
                         Box(
                             Modifier.size(40.dp).clip(CircleShape).background(c.secondaryContainer),
                             contentAlignment = Alignment.Center,
@@ -218,12 +233,12 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                             }
                         }
                     } else {
-                        IconButton({ page = SidebarPage.ROOT }, IconButtonDefaults.shapes(), modifier = Modifier.noFocus()) {
+                        IconButton({ onPageChange(SidebarPage.ROOT) }, IconButtonDefaults.shapes(), modifier = Modifier.noFocus()) {
                             Ico(Res.drawable.ic_arrow_back)
                         }
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            page.title,
+                            shownPage.title,
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -237,7 +252,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
 
                 // Body with smooth horizontal slide between root and sub-pages.
                 AnimatedContent(
-                    targetState = page,
+                    targetState = shownPage,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     transitionSpec = {
                         val forward = targetState != SidebarPage.ROOT
@@ -255,11 +270,11 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
                         when (currentPage) {
-                            SidebarPage.ROOT -> RootPage(vm, w, view, { set(it) }, { page = it })
+                            SidebarPage.ROOT -> RootPage(vm, w, view, { set(it) }, onPageChange)
                             SidebarPage.CONTENT -> ContentPage(vm, w) { set(it) }
                             SidebarPage.APPEARANCE -> AppearancePage(vm, w, view) { set(it) }
                             SidebarPage.BEHAVIOR -> BehaviorPage(vm, w, view) { set(it) }
-                            SidebarPage.COMMAND -> CommandPickerPage(vm, w, { set(it); page = SidebarPage.ROOT })
+                            SidebarPage.COMMAND -> CommandPickerPage(vm, w, { set(it); onPageChange(SidebarPage.ROOT) })
                             SidebarPage.OBS_SCENE -> ObsPickerPage(
                                 title = "Scene",
                                 icon = Res.drawable.ic_g_slideshow,
@@ -272,7 +287,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                                     w.withOpt("scene", n).withOpt("source", w.opt("source")?.takeIf { obs?.source(n, it) != null })
                                 } else w.withOpt("scene", n)
                                 set(updated)
-                                page = SidebarPage.ROOT
+                                onPageChange(SidebarPage.ROOT)
                             }
                             SidebarPage.OBS_SOURCE -> {
                                 val obs = vm.link.pc(w.src)?.obs
@@ -283,7 +298,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                                     options = sources,
                                     current = w.opt("source"),
                                     connected = obs?.connected == true,
-                                ) { set(w.withOpt("source", it)); page = SidebarPage.ROOT }
+                                ) { set(w.withOpt("source", it)); onPageChange(SidebarPage.ROOT) }
                             }
                             SidebarPage.OBS_INPUT -> {
                                 val obs = vm.link.pc(w.src)?.obs
@@ -293,7 +308,7 @@ fun WidgetSidebar(vm: MainViewModel, initial: Widget, left: Boolean) {
                                     options = obs?.inputs?.map { it.name }.orEmpty(),
                                     current = w.opt("input"),
                                     connected = obs?.connected == true,
-                                ) { set(w.withOpt("input", it)); page = SidebarPage.ROOT }
+                                ) { set(w.withOpt("input", it)); onPageChange(SidebarPage.ROOT) }
                             }
                         }
                     }
@@ -495,7 +510,6 @@ private fun ContentPage(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppearancePage(vm: MainViewModel, w: Widget, view: dev.ryly.deck.web.ViewState?, set: (Widget) -> Unit) {
     val t = w.type
@@ -510,7 +524,7 @@ private fun AppearancePage(vm: MainViewModel, w: Widget, view: dev.ryly.deck.web
     }
     if (compatible.size > 1) {
         Field("Display as") {
-            StyleChips(compatible.map { it to it.viewTitle() }, t) { picked ->
+            OptionChips(compatible.map { it to it.viewTitle() }, t) { picked ->
                 if (picked != t) vm.switchWidgetView(w, picked)
             }
         }
@@ -518,7 +532,7 @@ private fun AppearancePage(vm: MainViewModel, w: Widget, view: dev.ryly.deck.web
 
     if (t.isSlider) {
         Field("Style") {
-            Choice(
+            OptionChips(
                 SliderLook.entries.map { it to it.title },
                 w.sliderLook,
             ) { set(w.withOpt("look", it.key)) }
@@ -533,7 +547,7 @@ private fun AppearancePage(vm: MainViewModel, w: Widget, view: dev.ryly.deck.web
             ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }.map { it to it.title }
         }
         Field("Style") {
-            StyleChips(styles, currentLook) { picked ->
+            OptionChips(styles, currentLook) { picked ->
                 val stored = when {
                     t.isMultiProgress -> if (picked == ProgressLook.BAR) null else picked.key
                     picked == ProgressLook.FILL && !t.web -> null
@@ -567,15 +581,14 @@ private fun AppearancePage(vm: MainViewModel, w: Widget, view: dev.ryly.deck.web
                 Spacer(Modifier.height(14.dp))
             }
             if (w.color != AUTO_COLOR || !t.web) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val toned = w.supportsTone(viewLook)
-                    (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
-                        val ac = widgetColors(key)
-                        val dim = toned && w.tone == Tone.DIM
-                        val bg = if (dim) ac.container else ac.fill
-                        val fg = if (dim) ac.onContainer else ac.onFill
-                        Swatch(bg, key == w.color, fg, size = 40.dp, dot = dim) { set(w.copy(color = key)) }
-                    }
+                val toned = w.supportsTone(viewLook)
+                val colors = remember { ROLE_COLORS + COLOR_PRESETS.map { hex(it) } }
+                BalancedSwatchGrid(colors, preferredSize = 40.dp, minSize = 36.dp, gap = 9.dp) { key, swatchSize ->
+                    val ac = widgetColors(key)
+                    val dim = toned && w.tone == Tone.DIM
+                    val bg = if (dim) ac.container else ac.fill
+                    val fg = if (dim) ac.onContainer else ac.onFill
+                    Swatch(bg, key == w.color, fg, size = swatchSize, dot = dim) { set(w.copy(color = key)) }
                 }
             }
         }
@@ -893,42 +906,16 @@ private fun NavRow(title: String, summary: String, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> StyleChips(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
-    val c = MaterialTheme.colorScheme
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            val sel = value == selected
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(if (sel) c.primary else c.surfaceContainerHigh)
-                    .clickable { onPick(value) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (sel) c.onPrimary else c.onSurface,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun ShapePicker(selected: Int, fill: Color, onPick: (Int) -> Unit) {
     val c = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         repeat(SHAPE_COUNT) { i ->
             val sel = i == selected
             val shape = widgetShape(i, preview = true)
             Box(
                 Modifier
-                    .size(46.dp)
+                    .size(44.dp)
                     .ring(if (sel) 1f else 0f, focusBrush(), shape, gap = 3.dp)
                     .clip(shape)
                     .background(if (sel) fill else c.surfaceContainerHighest)

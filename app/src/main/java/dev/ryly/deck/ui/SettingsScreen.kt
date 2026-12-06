@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -282,12 +283,13 @@ fun <T> Choice(
                 enabled = enabled,
                 modifier = (if (compact) Modifier.widthIn(min = 76.dp) else Modifier.weight(1f))
                     .focusRing(highlightSelected && checked, activeShape, gap = 3.dp, width = 3.dp),
+                contentPadding = if (!compact && options.size >= 4) PaddingValues(horizontal = 8.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding,
                 colors = ToggleButtonDefaults.colors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 shapes = shapes,
-            ) { Text(label, maxLines = 1) }
+            ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

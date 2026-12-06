@@ -658,43 +658,43 @@ fun TrackSlider(
         val w = maxWidth
         val h = maxHeight
         if (!vertical) {
-            val showHeader = label != null || alwaysShowValue || valueAlpha > 0.01f
             val compact = h < 92.dp
             val iconBoxSize = (h * 0.44f).coerceIn(32.dp, 46.dp)
             val iconSize = (iconBoxSize * 0.6f).coerceIn(20.dp, 28.dp)
-            androidx.compose.foundation.layout.Column(
-                Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-            ) {
-                if (label != null || alwaysShowValue) {
-                    androidx.compose.foundation.layout.Row(
-                        Modifier.fillMaxWidth().padding(start = if (showIcon) iconBoxSize + 10.dp else 4.dp, end = 4.dp, bottom = if (compact) 2.dp else 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (label != null) {
-                            androidx.compose.material3.Text(
-                                label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = c.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        } else {
-                            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                        }
-                        if (valueAlpha > 0.01f) {
+            val hasHeaderRow = label != null || alwaysShowValue
+            Box(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp)) {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.fillMaxWidth().fillMaxHeight(),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    if (hasHeaderRow) {
+                        androidx.compose.foundation.layout.Row(
+                            Modifier.fillMaxWidth().padding(start = if (showIcon) iconBoxSize + 10.dp else 4.dp, end = 4.dp, bottom = if (compact) 2.dp else 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (label != null) {
+                                androidx.compose.material3.Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = c.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                            }
+                            // Always composed so fading the value in/out never shifts the header or track.
                             androidx.compose.material3.Text(
                                 displayVal,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = c.onSurface,
                                 maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.graphicsLayer { alpha = valueAlpha }.padding(start = 8.dp),
                             )
                         }
                     }
-                }
-                Box(Modifier.fillMaxWidth().weight(1f, fill = false), contentAlignment = Alignment.Center) {
                     androidx.compose.foundation.layout.Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -739,20 +739,21 @@ fun TrackSlider(
                             }
                         }
                     }
-                    // When no permanent header row is shown, float value cleanly at top-end while touching.
-                    if (label == null && !alwaysShowValue && showHeader && valueAlpha > 0.01f) {
-                        androidx.compose.material3.Text(
-                            displayVal,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = c.onSurface,
-                            maxLines = 1,
-                            modifier = Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = valueAlpha }.padding(end = 6.dp),
-                        )
-                    }
+                }
+                // When no permanent header row is shown, float value at top-end without resizing or shifting the track.
+                if (!hasHeaderRow && !compact) {
+                    androidx.compose.material3.Text(
+                        displayVal,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = valueAlpha }.padding(end = 6.dp),
+                    )
                 }
             }
         } else {
-            // Vertical frameless track slider: value + label at top (compacted on short tiles), track in middle, icon at bottom.
+            // Vertical frameless track slider: fixed top slot (so value fade never resizes the track), track in middle, icon at bottom.
             val tight = h < 165.dp
             val iconBoxSize = (w * 0.44f).coerceIn(32.dp, 44.dp)
             val iconSize = (iconBoxSize * 0.62f).coerceIn(20.dp, 28.dp)
@@ -760,29 +761,38 @@ fun TrackSlider(
                 Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 6.dp, vertical = if (tight) 6.dp else 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (alwaysShowValue || valueAlpha > 0.01f || (label != null && !tight)) {
-                    androidx.compose.foundation.layout.Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(bottom = if (tight) 4.dp else 6.dp),
-                    ) {
-                        if (alwaysShowValue || valueAlpha > 0.01f) {
-                            androidx.compose.material3.Text(
-                                displayVal,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = c.onSurface,
-                                maxLines = 1,
-                                modifier = Modifier.graphicsLayer { alpha = valueAlpha },
-                            )
-                        }
-                        if (label != null && !tight) {
+                androidx.compose.foundation.layout.Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(bottom = if (tight) 4.dp else 6.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (!alwaysShowValue && label != null && !tight) {
                             androidx.compose.material3.Text(
                                 label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = c.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.graphicsLayer { alpha = 1f - valueAlpha },
                             )
                         }
+                        androidx.compose.material3.Text(
+                            displayVal,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = c.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.graphicsLayer { alpha = valueAlpha },
+                        )
+                    }
+                    if (alwaysShowValue && label != null && !tight) {
+                        androidx.compose.material3.Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().then(trackGesture)) {

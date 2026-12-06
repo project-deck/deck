@@ -640,7 +640,16 @@ fun DeckScreen(vm: MainViewModel) {
                 }
 
                 // Each side keeps its own last widget, so a panel sliding out keeps showing its own
-                // widget while the other side opens for a newly selected one.
+                // widget while the other side opens for a newly selected one. The active inspector
+                // submenu persists across widget switches (even across sides) and resets on close.
+                var inspectorPage by remember { mutableStateOf(SidebarPage.ROOT) }
+                var inspectorPageOwner by remember { mutableStateOf<Long?>(null) }
+                LaunchedEffect(editingWidget?.id) {
+                    if (editingWidget == null || (!inspectorPage.sticky && inspectorPageOwner != editingWidget.id)) {
+                        inspectorPage = SidebarPage.ROOT
+                        inspectorPageOwner = null
+                    }
+                }
                 val lastLeft = remember { mutableStateOf<Widget?>(null) }
                 val lastRight = remember { mutableStateOf<Widget?>(null) }
                 if (editingWidget != null) (if (sidebarLeft) lastLeft else lastRight).value = editingWidget
@@ -649,13 +658,27 @@ fun DeckScreen(vm: MainViewModel) {
                     modifier = Modifier.align(Alignment.CenterStart),
                     enter = slideInHorizontally(motion.defaultSpatialSpec()) { -it } + fadeIn(motion.defaultEffectsSpec()),
                     exit = slideOutHorizontally(motion.fastEffectsSpec()) { -it } + fadeOut(motion.fastEffectsSpec()),
-                ) { lastLeft.value?.let { WidgetSidebar(vm, it, left = true) } }
+                ) {
+                    lastLeft.value?.let { w ->
+                        WidgetSidebar(vm, w, left = true, page = inspectorPage, pageOwner = inspectorPageOwner) { p ->
+                            inspectorPage = p
+                            inspectorPageOwner = if (p == SidebarPage.ROOT) null else w.id
+                        }
+                    }
+                }
                 AnimatedVisibility(
                     editingWidget != null && !sidebarLeft,
                     modifier = Modifier.align(Alignment.CenterEnd),
                     enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()),
                     exit = slideOutHorizontally(motion.fastEffectsSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-                ) { lastRight.value?.let { WidgetSidebar(vm, it, left = false) } }
+                ) {
+                    lastRight.value?.let { w ->
+                        WidgetSidebar(vm, w, left = false, page = inspectorPage, pageOwner = inspectorPageOwner) { p ->
+                            inspectorPage = p
+                            inspectorPageOwner = if (p == SidebarPage.ROOT) null else w.id
+                        }
+                    }
+                }
             }
         }
     }

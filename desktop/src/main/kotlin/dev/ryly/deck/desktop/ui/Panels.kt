@@ -16,8 +16,6 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -84,8 +82,10 @@ import dev.ryly.deck.data.SliderLook
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.ui.common.BalancedSwatchGrid
 import dev.ryly.deck.ui.common.Field
 import dev.ryly.deck.ui.common.FieldNote
+import dev.ryly.deck.ui.common.OptionChips
 import dev.ryly.deck.web.configuredAction
 import dev.ryly.deck.web.withPlugin
 import dev.ryly.deck.data.WidgetType
@@ -140,7 +140,6 @@ private fun PanelColumn(title: String, onClose: (() -> Unit)? = null, content: @
 
 // --- Page settings -------------------------------------------------------------------------------
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PagePanel(info: DeckInfo, layout: DeckLayout, home: LookDto, st: EditorState, op: (EditOp) -> Unit) {
     val page = st.page.coerceIn(0, (layout.pages - 1).coerceAtLeast(0))
@@ -155,15 +154,14 @@ fun PagePanel(info: DeckInfo, layout: DeckLayout, home: LookDto, st: EditorState
         if (own != null) {
             fun set(l: Look) = op(EditOp.PageLook(page, l.toDto()))
             Field("Color") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (listOf(SEED_SYSTEM, SEED_WHITE) + COLOR_PRESETS).forEach { seed ->
-                        val color = androidx.compose.ui.graphics.Color(if (seed == SEED_SYSTEM) info.systemSeed else seed)
-                        Swatch(color, own.seed == seed, size = 36.dp) { set(own.copy(seed = seed)) }
-                    }
+                val seeds = remember { listOf(SEED_SYSTEM, SEED_WHITE) + COLOR_PRESETS }
+                BalancedSwatchGrid(seeds, preferredSize = 38.dp, minSize = 36.dp, gap = 8.dp) { seed, swatchSize ->
+                    val color = androidx.compose.ui.graphics.Color(if (seed == SEED_SYSTEM) info.systemSeed else seed)
+                    Swatch(color, own.seed == seed, size = swatchSize) { set(own.copy(seed = seed)) }
                 }
             }
             if (own.seed != SEED_WHITE) {
-                Field("Style") { Choice(PALETTE_STYLES.map { it to it.replace("TonalSpot", "Tonal") }, own.style) { set(own.copy(style = it)) } }
+                Field("Style") { OptionChips(PALETTE_STYLES.map { it to it.replace("TonalSpot", "Tonal") }, own.style) { set(own.copy(style = it)) } }
             }
             Field("Theme") { Choice(listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to "Light", ThemeMode.AUTO to "Auto"), own.theme) { set(own.copy(theme = it)) } }
             SwitchLine("Pure black", own.pureBlack, enabled = own.theme != ThemeMode.LIGHT) { set(own.copy(pureBlack = it)) }
@@ -179,7 +177,7 @@ fun PagePanel(info: DeckInfo, layout: DeckLayout, home: LookDto, st: EditorState
 
 // --- Widget inspector ----------------------------------------------------------------------------
 
-private enum class InspectorPage(val title: String) {
+enum class InspectorPage(val title: String) {
     ROOT(""),
     CONTENT("Content"),
     APPEARANCE("Appearance"),
@@ -187,7 +185,6 @@ private enum class InspectorPage(val title: String) {
 }
 
 /** The deck's widget inspector, for the desktop. Visual settings drill down in-place; actions live in ⋮. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
     val t = w.type
@@ -204,22 +201,27 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
         }
         op(EditOp.Place(switched.toDto()))
     }
-    var page by remember(w.id) { mutableStateOf(InspectorPage.ROOT) }
     var menuOpen by remember(w.id) { mutableStateOf(false) }
     var picking by remember(w.id) { mutableStateOf(false) }
     var pickingBadge by remember(w.id) { mutableStateOf(false) }
     val ai by hub.ai.state.collectAsState()
     val view = deck.web.states[w.id].takeIf { t.web }
+    val shownPage = when (st.inspectorPage) {
+        InspectorPage.CONTENT -> if (desktopHasContent(w)) InspectorPage.CONTENT else InspectorPage.ROOT
+        InspectorPage.APPEARANCE -> if (desktopHasAppearance(w)) InspectorPage.APPEARANCE else InspectorPage.ROOT
+        InspectorPage.BEHAVIOR -> if (desktopHasBehavior(w, view)) InspectorPage.BEHAVIOR else InspectorPage.ROOT
+        InspectorPage.ROOT -> InspectorPage.ROOT
+    }
     val canReload = (t.web && !t.ha && w.opt("url") != null) ||
         (t == WidgetType.PICTURE && w.opt("src")?.startsWith("http", true) == true)
 
     Column(Modifier.fillMaxSize()) {
         // Header
         Row(
-            Modifier.fillMaxWidth().padding(start = if (page == InspectorPage.ROOT) 24.dp else 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(start = if (shownPage == InspectorPage.ROOT) 24.dp else 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (page == InspectorPage.ROOT) {
+            if (shownPage == InspectorPage.ROOT) {
                 Text(t.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box {
                     IconAction(Res.drawable.ic_more_vert, "More") { menuOpen = true }
@@ -255,15 +257,15 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                     }
                 }
             } else {
-                IconAction(Res.drawable.ic_arrow_back, "Back") { page = InspectorPage.ROOT }
+                IconAction(Res.drawable.ic_arrow_back, "Back") { st.inspectorPage = InspectorPage.ROOT }
                 Spacer(Modifier.width(4.dp))
-                Text(page.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(shownPage.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconAction(Res.drawable.ic_close, "Close") { st.selected = null }
         }
 
         AnimatedContent(
-            targetState = page,
+            targetState = shownPage,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = {
                 val forward = targetState != InspectorPage.ROOT
@@ -300,13 +302,13 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
 
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (desktopHasContent(w)) {
-                                InspectorNavRow("Content", desktopContentSummary(w)) { page = InspectorPage.CONTENT }
+                                InspectorNavRow("Content", desktopContentSummary(w)) { st.inspectorPage = InspectorPage.CONTENT }
                             }
                             if (desktopHasAppearance(w)) {
-                                InspectorNavRow("Appearance", desktopAppearanceSummary(w, view)) { page = InspectorPage.APPEARANCE }
+                                InspectorNavRow("Appearance", desktopAppearanceSummary(w, view)) { st.inspectorPage = InspectorPage.APPEARANCE }
                             }
                             if (desktopHasBehavior(w, view)) {
-                                InspectorNavRow("Behavior", desktopBehaviorSummary(deck, w, view)) { page = InspectorPage.BEHAVIOR }
+                                InspectorNavRow("Behavior", desktopBehaviorSummary(deck, w, view)) { st.inspectorPage = InspectorPage.BEHAVIOR }
                             }
                         }
                     }
@@ -409,14 +411,14 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                         }
                         if (compatible.size > 1) {
                             Field("Display as") {
-                                DesktopStyleChips(compatible.map { it to it.viewTitle() }, t) { picked ->
+                                OptionChips(compatible.map { it to it.viewTitle() }, t) { picked ->
                                     switchView(picked)
                                 }
                             }
                         }
                         if (t.isSlider) {
                             Field("Style") {
-                                Choice(SliderLook.entries.map { it to it.title }, w.sliderLook) {
+                                OptionChips(SliderLook.entries.map { it to it.title }, w.sliderLook) {
                                     set(w.withOpt("look", it.key))
                                 }
                             }
@@ -429,7 +431,7 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                 ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }.map { it to it.title }
                             }
                             Field("Style") {
-                                DesktopStyleChips(styles, currentLook) { picked ->
+                                OptionChips(styles, currentLook) { picked ->
                                     val stored = when {
                                         t.isMultiProgress -> if (picked == ProgressLook.BAR) null else picked.key
                                         picked == ProgressLook.FILL && !t.web -> null
@@ -461,12 +463,13 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                         }
                                         Spacer(Modifier.height(14.dp))
                                     }
-                                    if (w.color != AUTO_COLOR || !t.web) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (w.color != AUTO_COLOR || !t.web) {
                                         val toned = w.supportsTone(viewLook)
-                                        (ROLE_COLORS + COLOR_PRESETS.map { hex(it) }).forEach { key ->
+                                        val colors = remember { ROLE_COLORS + COLOR_PRESETS.map { hex(it) } }
+                                        BalancedSwatchGrid(colors, preferredSize = 38.dp, minSize = 36.dp, gap = 8.dp) { key, swatchSize ->
                                             val ac = widgetColors(key)
                                             val dim = toned && w.tone == Tone.DIM
-                                            Swatch(if (dim) ac.container else ac.fill, key == w.color, if (dim) ac.onContainer else ac.onFill, dot = dim) { set(w.copy(color = key)) }
+                                            Swatch(if (dim) ac.container else ac.fill, key == w.color, if (dim) ac.onContainer else ac.onFill, size = swatchSize, dot = dim) { set(w.copy(color = key)) }
                                         }
                                     }
                                 }
@@ -623,32 +626,6 @@ internal fun InspectorNavRow(title: String, summary: String, onClick: () -> Unit
         }
         Spacer(Modifier.width(8.dp))
         Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant, size = 20.dp)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> DesktopStyleChips(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
-    val c = MaterialTheme.colorScheme
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            val sel = value == selected
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(if (sel) c.primary else c.surfaceContainerHigh)
-                    .clickable { onPick(value) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (sel) c.onPrimary else c.onSurface,
-                    maxLines = 1,
-                )
-            }
-        }
     }
 }
 
