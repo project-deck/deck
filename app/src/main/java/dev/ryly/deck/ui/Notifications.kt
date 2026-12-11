@@ -95,6 +95,8 @@ fun NotificationsButton(
     still: Boolean = false,
     onDown: (() -> Unit)? = null,
     onFocusChange: ((Boolean) -> Unit)? = null,
+    /** What Right goes to: Home's update notice, when it shows. */
+    right: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val live by NotificationService.items.collectAsState()
@@ -120,7 +122,7 @@ fun NotificationsButton(
             .background(if (count > 0) c.surfaceContainerHigh else Color.Transparent)
             .focusProperties {
                 left = FocusRequester.Cancel
-                right = FocusRequester.Cancel
+                this.right = right ?: FocusRequester.Cancel
                 up = FocusRequester.Cancel
             }
             .then(

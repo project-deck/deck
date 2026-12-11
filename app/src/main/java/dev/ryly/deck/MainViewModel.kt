@@ -104,6 +104,10 @@ sealed interface Panel {
     data class PageSettings(val page: Int) : Panel
     /** Confirms deleting a page that still has widgets. */
     data class DeletePage(val page: Int) : Panel
+    /** The update's notes and Update (sys/Updates.kt). */
+    data object Update : Panel
+    /** Release notes: once after an update, or this version's from Settings › About. */
+    data class WhatsNew(val releases: List<dev.ryly.deck.update.AppRelease>) : Panel
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -355,6 +359,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (settingsStore.isFresh()) settings = settings.copy(uiScale = dev.ryly.deck.ui.UiScale.suggested(app))
         }
         dev.ryly.deck.sys.Access.init(app)
+        dev.ryly.deck.sys.Updates.init(app)
+        // Once after an update: what changed since the version that ran before.
+        viewModelScope.launch {
+            dev.ryly.deck.sys.Updates.whatsNew.collect {
+                if (it.isNotEmpty() && settings.onboarded && panel == null) {
+                    panel = Panel.WhatsNew(it)
+                    dev.ryly.deck.sys.Updates.whatsNewSeen()
+                }
+            }
+        }
+        // Install when idle: the screen went blank.
+        viewModelScope.launch { snapshotFlow { idle == Idle.OFF }.collect { if (it) installUpdateWhenIdle() } }
         dev.ryly.deck.sys.ShizukuShell.start(app)
         viewModelScope.launch { dev.ryly.deck.sys.Access.state.collect { access = it } }
         viewModelScope.launch {
@@ -1009,6 +1025,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setTapSounds(on: Boolean) = updateSettings(settings.copy(tapSounds = on))
 
     fun setShowResourceUsage(on: Boolean) = updateSettings(settings.copy(showResourceUsage = on))
+
+    /** Settings › About › Install when idle: docked, and the screen blank or locked (MainActivity). */
+    fun installUpdateWhenIdle() {
+        val app = getApplication<Application>()
+        if (settings.updateChecks && settings.updateWhenIdle && DeviceState.isDocked(app)) dev.ryly.deck.sys.Updates.installWhenIdle(app)
+    }
 
     fun setGrid(cols: Int, rows: Int) {
         if (cols == layout.cols && rows == layout.rows) return

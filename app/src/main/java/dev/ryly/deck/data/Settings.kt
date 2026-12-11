@@ -118,6 +118,10 @@ data class Settings(
     /** Deck sounds play on the alarm stream (through DND) rather than the system sound one. */
     val deckSoundsAsAlarm: Boolean = true,
     // About
+    /** Check GitHub for a new Deck on its own (sys/Updates.kt). Off: only Check now in About. */
+    val updateChecks: Boolean = true,
+    /** Install a downloaded update by itself while docked and the screen is blank or locked. */
+    val updateWhenIdle: Boolean = false,
     /** Debug overlay with Deck's own CPU, memory and frame stats. */
     val showResourceUsage: Boolean = false,
     /** Debug: in the background, unload at once instead of after a minute. */
@@ -222,6 +226,8 @@ class SettingsStore(context: Context) {
             deckSounds = o.optBoolean("deckSounds", d.deckSounds),
             deckSoundsAsAlarm = o.optBoolean("deckSoundsAsAlarm", d.deckSoundsAsAlarm),
             deckSoundVolume = o.optDouble("deckSoundVolume", d.deckSoundVolume.toDouble()).toFloat(),
+            updateChecks = o.optBoolean("updateChecks", d.updateChecks),
+            updateWhenIdle = o.optBoolean("updateWhenIdle", d.updateWhenIdle),
             showResourceUsage = o.optBoolean("showResourceUsage", d.showResourceUsage),
             unloadNow = o.optBoolean("unloadNow", d.unloadNow),
             unloadIconsNow = o.optBoolean("unloadIconsNow", d.unloadIconsNow),
@@ -269,6 +275,8 @@ class SettingsStore(context: Context) {
             .put("deckSounds", s.deckSounds)
             .put("deckSoundVolume", s.deckSoundVolume.toDouble())
             .put("deckSoundsAsAlarm", s.deckSoundsAsAlarm)
+            .put("updateChecks", s.updateChecks)
+            .put("updateWhenIdle", s.updateWhenIdle)
             .put("showResourceUsage", s.showResourceUsage)
             .put("unloadNow", s.unloadNow)
             .put("unloadIconsNow", s.unloadIconsNow)

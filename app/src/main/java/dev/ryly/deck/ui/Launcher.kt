@@ -951,14 +951,25 @@ private fun StatusBar(
     val c = MaterialTheme.colorScheme
     val big = 24.sp
     val small = 15.sp
-    Row(modifier.height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+    val updates by dev.ryly.deck.sys.Updates.state.collectAsState()
+    val update = !still && updates.update != null
+    val updateFocus = remember { FocusRequester() }
+    // Up from Home lands on the notifications button, not on whatever is nearest (the update
+    // notice); after that, on the one last focused here.
+    val entry = if (notifFocus != null) Modifier.focusRestorer(notifFocus).focusGroup() else Modifier
+    Row(modifier.height(36.dp).then(entry), verticalAlignment = Alignment.CenterVertically) {
         NotificationsButton(
             vm,
             still,
             onDown = onNotificationsDown,
             onFocusChange = onNotificationsFocus,
+            right = if (update) updateFocus else null,
             modifier = if (notifFocus != null) Modifier.focusRequester(notifFocus) else Modifier,
         )
+        if (update) {
+            Spacer(Modifier.width(12.dp))
+            UpdateButton(vm, left = notifFocus, onDown = onNotificationsDown, modifier = Modifier.focusRequester(updateFocus))
+        }
         Spacer(Modifier.weight(1f))
         Text(
             buildAnnotatedString {

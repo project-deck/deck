@@ -76,3 +76,5 @@ Then pull `deck.xml` again and diff it against the backup.
 
 - `adb shell "su -c '...'"` splits arguments, and the device shell (mksh) has no brace expansion. For anything non-trivial, push a script to `/data/local/tmp/` and run it with `sh`.
 - Never use `pkill -f`: it matches its own shell and kills your command. Find the PID and kill that.
+- **Force-stopping Deck turns its accessibility service off**, like any app's (`am force-stop`, and some scripts do it). To restart Deck, kill its process as root instead (`kill $(pidof dev.ryly.deck)`): Android starts it again as Home and the service stays on.
+- **Uninstalling Deck gives it a new UID on reinstall,** so Magisk forgets its root grant (and Android its special access). Put the grant back with `su -c 'magisk --sqlite "INSERT OR REPLACE INTO policies (uid,policy,until,logging,notification) VALUES(<uid>,2,0,1,1)"'` (the UID is `userId` in `dumpsys package dev.ryly.deck`), then tap Root in Settings › Setup so Deck checks again.

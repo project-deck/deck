@@ -1041,6 +1041,7 @@ private fun AboutSection(vm: MainViewModel) {
     val env = remember(vm.settings.uiScale) { dev.ryly.deck.sys.EnvInfo.read(context, vm.settings.uiScale) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2000); copied = false } }
+    UpdatesGroup(vm)
     Group("Deck") {
         env.deck.forEach { InfoRow(it.label, it.value) }
         SettingRow("Copy for bug report", onClick = {

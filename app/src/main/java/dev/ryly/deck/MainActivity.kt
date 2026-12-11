@@ -139,7 +139,10 @@ class MainActivity : ComponentActivity() {
         vm.device.stop()
         // Another app came to the front: let go of the UI after a while. Not when the screen
         // just turned off, so Deck mode is back at once when it wakes.
-        if (getSystemService(PowerManager::class.java)?.isInteractive != false) {
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive != false
+        // Install when idle: the screen turned off.
+        if (!interactive) vm.installUpdateWhenIdle()
+        if (interactive) {
             // Not Main.immediate: unload() waits until Deck has actually stopped.
             val after = if (vm.settings.unloadNow) 0L else UNLOAD_AFTER_MS
             unloadJob = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Main) { delay(after); unload() }
@@ -190,6 +193,7 @@ class MainActivity : ComponentActivity() {
         vm.idle = Idle.AWAKE
         vm.refreshApps()
         vm.refocusHome()
+        dev.ryly.deck.sys.Updates.checkIfDue(this, vm.settings.updateChecks)
         if (vm.settings.autoHome && vm.screen == Screen.DECK && !DeviceState.isDocked(this)) vm.goHome()
     }
 

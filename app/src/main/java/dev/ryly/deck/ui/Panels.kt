@@ -146,6 +146,8 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.NewCommand -> vm.layout.widgets.find { it.id == p.widget }?.let { NewCommandPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)
             is Panel.DeletePage -> DeletePagePanel(vm, p.page)
+            Panel.Update -> UpdatePanel(vm)
+            is Panel.WhatsNew -> WhatsNewPanel(p.releases)
             null -> {}
         }
     }
