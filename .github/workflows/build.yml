@@ -1,0 +1,29 @@
+# Builds every app on each push to main and each pull request, so a broken build shows up before a
+# release. Dev builds, signed with a throwaway debug key: no secrets here.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # versionCode counts commits
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew :app:assembleDev :keyboard:assembleDev :tv:assembleDev :desktop:createDistributable

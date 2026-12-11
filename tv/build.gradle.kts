@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Version and release key (gradle/release.gradle.kts).
+apply(from = rootProject.file("gradle/release.gradle.kts"))
+val deckVersionCode = extra["deckVersionCode"] as Int
+val deckVersionName = extra["deckVersionName"] as String
+@Suppress("UNCHECKED_CAST")
+val deckKeystore = extra["deckKeystore"] as Map<String, String>?
+
 // DeckTV: a launcher for Google TV, built on Deck's design and shared UI.
 android {
     namespace = "dev.ryly.deck.tv"
@@ -14,8 +21,17 @@ android {
         applicationId = "dev.ryly.deck.tv"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = deckVersionCode
+        versionName = deckVersionName
+    }
+
+    signingConfigs {
+        if (deckKeystore != null) create("release") {
+            storeFile = file(deckKeystore.getValue("storeFile"))
+            storePassword = deckKeystore.getValue("storePassword")
+            keyAlias = deckKeystore.getValue("keyAlias")
+            keyPassword = deckKeystore.getValue("keyPassword")
+        }
     }
 
     buildTypes {
@@ -23,8 +39,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Personal device build: sign with the local debug key.
-            signingConfig = signingConfigs.getByName("debug")
+            // The release key, or the debug key when there's none (dev builds only: a release fails without it).
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         create("dev") {
             initWith(getByName("release"))

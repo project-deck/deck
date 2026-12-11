@@ -5,6 +5,10 @@ plugins {
     id("org.jetbrains.compose")
 }
 
+// Version, the same as Deck's (gradle/release.gradle.kts).
+apply(from = rootProject.file("gradle/release.gradle.kts"))
+val deckVersionNumber = extra["deckVersionNumber"] as String
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
@@ -52,7 +56,7 @@ compose.desktop {
             // Linux: `createDistributable` makes a plain app folder (bin/Deck). How it's
             // distributed comes later. No installer formats on purpose.
             packageName = "Deck"
-            packageVersion = "0.1.0"
+            packageVersion = deckVersionNumber
             // Windows shows Deck.exe's description as its name (Task Manager, Startup apps, the
             // volume mixer), so there it's just the name.
             description = if (System.getProperty("os.name").startsWith("Windows")) "Deck" else "Desktop companion for the Deck macro pad"
@@ -62,7 +66,7 @@ compose.desktop {
                 bundleID = "dev.ryly.deck.desktop"
                 dockName = "Deck"
                 // jpackage rejects a version starting with 0 on macOS.
-                packageVersion = "1.0.0"
+                packageVersion = deckVersionNumber.takeUnless { it.startsWith("0.") } ?: "1.0.0"
                 iconFile.set(project.file("icon.icns"))
             }
             // Windows: `createDistributable` makes a Deck folder with Deck.exe. No installer either.

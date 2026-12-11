@@ -2,7 +2,7 @@
 // (deck.cmd on Windows), which compiles this folder to build/deck-tool when a file changes.
 // Plain Java 17, no dependencies, so it needs only the JDK and Android SDK that building Deck needs.
 // Run ./deck help for the commands. Other files here: DeviceLock (./deck lock), Bench (./deck bench),
-// Glyphs (./deck glyphs), Display (./deck set-aspect, ./deck mirror).
+// Glyphs (./deck glyphs), Display (./deck set-aspect, ./deck mirror), Release (./deck release).
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -54,6 +54,10 @@ public class Deck {
                                       --new-display, opens a virtual display and starts the app on it
                                       (pass extra scrcpy flags after --)
               ./deck glyphs ICONS.JSON    regenerate the widget glyphs from scripts/glyphs.txt
+              ./deck release          what changed since each app's last release
+              ./deck release APP VERSION  tag a release (deck, keyboard or tv; deck includes the
+                                      desktop app) and push the tag. GitHub builds it as a draft
+                                      release, to write notes for and publish
 
             Apps: deck (the default), keyboard, tv (DeckTV), desktop
 
@@ -173,7 +177,7 @@ public class Deck {
         String command = words.isEmpty() ? "help" : words.get(0);
         List<String> after = words.isEmpty() ? List.of() : words.subList(1, words.size());
         String rest = after.isEmpty() ? null : after.get(0);
-        if (after.size() > 1 && !command.equals("bench")) {
+        if (after.size() > 1 && !command.equals("bench") && !command.equals("release")) {
             throw new Fail("too many arguments: " + String.join(" ", after.subList(1, after.size())));
         }
 
@@ -183,6 +187,7 @@ public class Deck {
             case "set-aspect" -> Display.setAspect(rest, o);
             case "mirror" -> Display.mirror(rest, o);
             case "glyphs" -> Glyphs.command(after);
+            case "release" -> Release.command(after, o);
             case "help" -> System.out.println(HELP);
             case "pick", "device" -> pick(rest);
             case "devices" -> {
