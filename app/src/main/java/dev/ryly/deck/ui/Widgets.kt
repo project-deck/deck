@@ -1,5 +1,6 @@
 package dev.ryly.deck.ui
 
+import android.content.ComponentName
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,40 +11,44 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import dev.ryly.deck.Idle
 import dev.ryly.deck.MainViewModel
+import dev.ryly.deck.data.DeckControl
+import dev.ryly.deck.data.DesktopControl
+import dev.ryly.deck.data.LevelCurve
+import dev.ryly.deck.data.LiveState
+import dev.ryly.deck.data.MediaKey
+import dev.ryly.deck.data.ObsControl
 import dev.ryly.deck.data.ScreenOffMethod
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.SourceAction
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.WidgetType
-import dev.ryly.deck.data.src
+import dev.ryly.deck.data.stateKey
+import dev.ryly.deck.data.toLiveState
 import dev.ryly.deck.link.LinkStatus
 import dev.ryly.deck.protocol.Actions
 import dev.ryly.deck.protocol.Event
 import dev.ryly.deck.protocol.StateKeys
-import dev.ryly.deck.sys.DeckSounds
 import dev.ryly.deck.sys.Access
+import dev.ryly.deck.sys.DeckSounds
 import dev.ryly.deck.sys.SystemActions
-import dev.ryly.deck.ui.common.MediaKey
-import dev.ryly.deck.ui.common.WidgetAction
 import dev.ryly.deck.ui.common.WidgetEnv
-import dev.ryly.deck.ui.common.WidgetLive
-import dev.ryly.deck.ui.common.viewLive
+import dev.ryly.deck.ui.common.aiLiveFor
+import dev.ryly.deck.ui.common.obsLiveFor
 import dev.ryly.deck.web.withPlugin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
-// Widget drawing is shared with the desktop editor (shared/ui, ui/common/Widgets.kt). This file
-// plugs the deck's live state and actions into it.
+// Plugs the deck's live state and actions into shared/ui's v2 WidgetContent.
 
 @Composable
 fun WidgetContent(vm: MainViewModel, w: Widget, enabled: Boolean) =
     dev.ryly.deck.ui.common.WidgetContent(rememberDeckEnv(vm), w, enabled)
 
-/** The deck's live state and actions, for the shared widget drawing. */
 @Composable
 fun rememberDeckEnv(vm: MainViewModel): WidgetEnv {
     val scope = rememberCoroutineScope()
@@ -51,271 +56,367 @@ fun rememberDeckEnv(vm: MainViewModel): WidgetEnv {
     return remember(vm, scope, context) { DeckWidgetEnv(vm, scope, context) }
 }
 
-private class DeckWidgetEnv(private val vm: MainViewModel, private val scope: CoroutineScope, private val context: android.content.Context) : WidgetEnv {
+private class DeckWidgetEnv(
+    private val vm: MainViewModel,
+    private val scope: CoroutineScope,
+    private val context: android.content.Context,
+) : WidgetEnv {
     override val editing get() = vm.editing
 
-    override val clock24 get() = when (vm.settings.clock) {
-        dev.ryly.deck.data.ClockFormat.AUTO -> android.text.format.DateFormat.is24HourFormat(context)
-        dev.ryly.deck.data.ClockFormat.H12 -> false
-        dev.ryly.deck.data.ClockFormat.H24 -> true
-    }
+    override val clock24
+        get() = when (vm.settings.clock) {
+            dev.ryly.deck.data.ClockFormat.AUTO -> android.text.format.DateFormat.is24HourFormat(context)
+            dev.ryly.deck.data.ClockFormat.H12 -> false
+            dev.ryly.deck.data.ClockFormat.H24 -> true
+        }
 
     override fun resolve(w: Widget): Widget = w.withPlugin(vm.plugins.all)
 
-    @Composable
-    override fun live(w: Widget): WidgetLive = liveOf(w).also { shownOn[w.id] = it.on; shownMuted[w.id] = it.muted }
+    private val shownOn = mutableMapOf<String, Boolean>()
+    private val shownMuted = mutableMapOf<String, Boolean>()
 
     @Composable
-    private fun liveOf(w: Widget): WidgetLive = when {
-        w.type.web -> viewLive(
-            w, vm.web.views[w.id], online = vm.web.offline[w.id] != true, failedAt = vm.web.failed[w.id],
-            problem = !vm.web.problems[w.id].isNullOrEmpty(),
+    override fun clockLive(): LiveState {
+        val (time, ampm) = clockText(vm.settings.clock)
+        val now by produceState(System.currentTimeMillis(), time) { value = System.currentTimeMillis() }
+        return LiveState(
+            time = time,
+            ampm = ampm,
+            date = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now)),
         )
-        w.type == WidgetType.PICTURE -> WidgetLive(image = vm.web.pictures[w.id], problem = !vm.web.problems[w.id].isNullOrEmpty())
-        w.type.obs -> {
-            val conn = vm.link.pc(w.src)
-            dev.ryly.deck.ui.common.obsLive(
-                w, conn?.obs, { name -> conn?.obsLevels?.get(name) },
-                online = conn?.status == LinkStatus.ONLINE, failedAt = vm.link.failed[w.id],
-            )
-        }
-        w.type.ai -> {
-            val conn = vm.link.pc(w.src)
-            if (w.type == WidgetType.AI_MULTI) {
-                dev.ryly.deck.ui.common.aiMultiLive(w, conn?.ai, online = conn?.status == LinkStatus.ONLINE)
-            } else {
-                dev.ryly.deck.ui.common.aiLive(w, conn?.ai, online = conn?.status == LinkStatus.ONLINE)
-            }
-        }
-        else -> deviceLive(w)
     }
 
     @Composable
-    private fun deviceLive(w: Widget): WidgetLive = when (w.type) {
-        WidgetType.BRIGHTNESS -> {
-            val system by vm.device.brightness.collectAsState()
-            WidgetLive(
-                level = if (vm.settings.deckBrightnessOn) vm.settings.deckBrightness else system,
-                // Backlight level 1..255, the same curve DeviceState writes.
-                absolute = { x -> (x * x * 255).roundToInt().coerceIn(1, 255) },
-            )
+    override fun live(source: Source): LiveState = liveOf(source).also {
+        val k = source.stateKey()
+        shownOn[k] = it.on
+        shownMuted[k] = it.muted
+    }
+
+    @Composable
+    private fun liveOf(source: Source): LiveState = when (source) {
+        is Source.Deck -> when (source.what) {
+            DeckControl.BRIGHTNESS -> {
+                val sys by vm.device.brightness.collectAsState()
+                val lv = if (vm.settings.deckBrightnessOn) vm.settings.deckBrightness else sys
+                LiveState(level = lv, levelCurve = LevelCurve.BACKLIGHT_255)
+            }
+            DeckControl.VOLUME -> {
+                val v by vm.device.volume.collectAsState()
+                val m by vm.device.muted.collectAsState()
+                LiveState(level = v, muted = m, on = !m, levelCurve = LevelCurve.VOLUME_STEPS, curveScale = vm.device.maxVolume.toLong())
+            }
+            DeckControl.WIFI -> LiveState(on = vm.device.wifiOn.collectAsState().value)
+            DeckControl.BLUETOOTH -> LiveState(on = vm.device.btOn.collectAsState().value)
+            DeckControl.DND -> LiveState(on = vm.device.dnd.collectAsState().value)
+            DeckControl.TAP_SOUND -> LiveState(on = vm.settings.tapSounds)
+            DeckControl.MEDIA -> {
+                val playing by vm.device.playing.collectAsState()
+                val prog by vm.device.mediaProgress.collectAsState()
+                LiveState(
+                    level = prog.fraction,
+                    on = playing,
+                    levelCurve = LevelCurve.DURATION_MS,
+                    curveScale = prog.durationMs,
+                )
+            }
+            DeckControl.BATTERY -> {
+                val b by vm.device.battery.collectAsState()
+                LiveState(level = b.level / 100f, value = b.level.toDouble(), battery = b.level, plugged = b.plugged, unit = "%")
+            }
+            DeckControl.LAUNCHER -> LiveState(disabled = !vm.settings.useHome)
+            else -> LiveState()
         }
-        WidgetType.VOLUME -> {
-            val v by vm.device.volume.collectAsState()
-            val m by vm.device.muted.collectAsState()
-            val max = vm.device.maxVolume
-            WidgetLive(level = v, muted = m, absolute = { x -> (x * max).roundToInt() })
-        }
-        WidgetType.WIFI -> WidgetLive(on = vm.device.wifiOn.collectAsState().value)
-        WidgetType.BLUETOOTH -> WidgetLive(on = vm.device.btOn.collectAsState().value)
-        WidgetType.DND -> WidgetLive(on = vm.device.dnd.collectAsState().value)
-        WidgetType.TAP_SOUND -> WidgetLive(on = vm.settings.tapSounds)
-        WidgetType.MEDIA, WidgetType.PLAY_PAUSE -> WidgetLive(on = vm.device.playing.collectAsState().value)
-        WidgetType.MEDIA_SCRUBBER -> {
-            val playing by vm.device.playing.collectAsState()
-            val prog by vm.device.mediaProgress.collectAsState()
-            WidgetLive(
-                level = prog.fraction,
-                on = playing,
-                format = if (prog.durationMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * prog.durationMs).toLong()) } else null,
-            )
-        }
-        WidgetType.BATTERY -> {
-            val b by vm.device.battery.collectAsState()
-            WidgetLive(level = b.level / 100f, battery = b.level, plugged = b.plugged)
-        }
-        WidgetType.CLOCK -> {
-            val (time, ampm) = clockText(vm.settings.clock)
-            val now by produceState(System.currentTimeMillis(), time) { value = System.currentTimeMillis() }
-            WidgetLive(time = time, ampm = ampm, date = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now)))
-        }
-        WidgetType.LAUNCHER -> WidgetLive(disabled = !vm.settings.useHome)
-        WidgetType.APP -> WidgetLive(label = app(w)?.label)
-        WidgetType.PC_VOLUME, WidgetType.PC_MIC, WidgetType.PC_MUTE, WidgetType.PC_MIC_MUTE, WidgetType.PC_COMMAND, WidgetType.PC_KEYS,
-        WidgetType.PC_MEDIA, WidgetType.PC_PLAY_PAUSE, WidgetType.PC_NEXT, WidgetType.PC_PREV, WidgetType.PC_SCRUBBER -> {
-            val conn = vm.link.pc(w.src)
-            val isMedia = w.type == WidgetType.PC_MEDIA || w.type == WidgetType.PC_PLAY_PAUSE || w.type == WidgetType.PC_NEXT || w.type == WidgetType.PC_PREV || w.type == WidgetType.PC_SCRUBBER
-            val mic = w.type == WidgetType.PC_MIC || w.type == WidgetType.PC_MIC_MUTE
+
+        is Source.App -> LiveState(label = findApp(source)?.label)
+
+        is Source.Desktop -> {
+            val conn = vm.link.pc(source.desk)
+            val isMedia = source.what == DesktopControl.MEDIA || source.what == DesktopControl.MEDIA_NEXT || source.what == DesktopControl.MEDIA_PREV
+            val isMic = source.what == DesktopControl.MIC
             val key = when {
                 isMedia -> StateKeys.MEDIA
-                mic -> StateKeys.SOURCE
+                isMic -> StateKeys.SOURCE
                 else -> StateKeys.SINK
             }
             val st = conn?.values?.get(key)
-            val durMs = if (w.type == WidgetType.PC_SCRUBBER) conn?.extras?.get(StateKeys.MEDIA) ?: 0L else 0L
-            WidgetLive(
+            val durMs = if (source.what == DesktopControl.MEDIA) conn?.extras?.get(StateKeys.MEDIA) ?: 0L else 0L
+            LiveState(
                 level = st?.first ?: 0f,
-                on = if (w.type == WidgetType.PC_MIC_MUTE) st?.second == false else st?.second == true, // mic mute: on = mic live
+                on = when (source.what) {
+                    DesktopControl.MIC -> st?.second == false // mic live = on
+                    else -> st?.second == true
+                },
                 muted = !isMedia && st?.second == true,
-                format = if (durMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * durMs).toLong()) } else null,
-                label = if (w.type == WidgetType.PC_COMMAND) conn?.commands?.find { it.id == w.opt("cmd") }?.name else null,
+                levelCurve = if (durMs > 0L) LevelCurve.DURATION_MS else LevelCurve.LINEAR,
+                curveScale = durMs,
+                label = if (source.what == DesktopControl.COMMAND) conn?.commands?.find { it.id == source.arg }?.name else null,
                 online = conn?.status == LinkStatus.ONLINE,
-                failedAt = vm.link.failed[w.id],
             )
         }
-        else -> WidgetLive()
+
+        is Source.Obs -> {
+            val conn = vm.link.pc(source.desk)
+            obsLiveFor(source, conn?.obs, online = conn?.status == LinkStatus.ONLINE)
+        }
+
+        is Source.Ai -> {
+            val conn = vm.link.pc(source.desk)
+            aiLiveFor(source, conn?.ai, online = conn?.status == LinkStatus.ONLINE)
+        }
+
+        is Source.Ha -> {
+            val key = source.stateKey()
+            val v = vm.web.views[key]
+            v.toLiveState(
+                source = source,
+                online = vm.web.offline[key] != true,
+                problem = !vm.web.problems[key].isNullOrEmpty(),
+            ).copy(caps = vm.web.ha.capsOf(source))
+        }
+
+        is Source.Web -> {
+            val key = source.stateKey()
+            val v = vm.web.views[key]
+            v.toLiveState(
+                source = source,
+                online = vm.web.offline[key] != true,
+                problem = !vm.web.problems[key].isNullOrEmpty(),
+            )
+        }
+
+        is Source.Picture -> {
+            val key = source.stateKey()
+            LiveState(problem = !vm.web.problems[key].isNullOrEmpty())
+        }
+    }
+
+    override fun meter(source: Source): (() -> List<Float>?)? = when (source) {
+        is Source.Obs -> if (source.what == ObsControl.INPUT && !source.name.isNullOrBlank()) {
+            val conn = vm.link.pc(source.desk)
+            val name = source.name
+            { conn?.obsLevels?.get(name) }
+        } else null
+        is Source.Web -> {
+            val key = source.stateKey()
+            val m = vm.web.views[key]?.meter?.takeIf { it.isNotEmpty() }?.map { it.toFloat() }
+            if (m != null) { { m } } else null
+        }
+        else -> null
     }
 
     @Composable
-    override fun appIcon(w: Widget): (@Composable (Modifier) -> Unit)? {
-        val app = app(w) ?: return null
+    override fun image(source: Source.Picture): ImageBitmap? = vm.web.pictures[source.stateKey()]
+
+    @Composable
+    override fun appIcon(source: Source.App): (@Composable (Modifier) -> Unit)? {
+        val app = findApp(source) ?: return null
         return { m -> Box(m) { AppIcon(app.icon, Modifier.fillMaxSize()) } }
     }
 
-    private fun app(w: Widget) = widgetApp(vm, w)
+    @Composable
+    override fun failedAt(widgetId: Long): Long? = vm.link.failed[widgetId] ?: vm.web.failed[widgetId]
 
-    /** Each toggle's last drawn state, so a tap knows which way it turns. */
-    private val shownOn = mutableMapOf<Long, Boolean>()
-    private val shownMuted = mutableMapOf<Long, Boolean>()
+    private fun findApp(source: Source.App) = source.component.takeIf { it.isNotBlank() }
+        ?.let(ComponentName::unflattenFromString)
+        ?.let { cn -> vm.appList.find { it.component == cn && !it.isShortcut } }
 
-    private fun sound(w: Widget, a: WidgetAction) {
+    private fun sound(source: Source?, a: SourceAction) {
         val s = vm.settings
         if (!s.tapSounds || !s.deckSounds || vm.editing) return
+        val k = source?.stateKey()
         val kind = when (a) {
-            WidgetAction.Toggle -> if (shownOn[w.id] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
-            // The slider's mute tap: muting turns it on.
-            WidgetAction.IconTap -> if (shownMuted[w.id] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
-            WidgetAction.Press, is WidgetAction.Media, is WidgetAction.Chip -> DeckSounds.Kind.PRESS
-            is WidgetAction.Touch -> if (a.phase == WidgetAction.Touch.Phase.UP) return else DeckSounds.Kind.PRESS
+            SourceAction.Toggle -> if (shownOn[k] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
+            is SourceAction.SetOn -> if (a.on) DeckSounds.Kind.ON else DeckSounds.Kind.OFF
+            SourceAction.IconTap -> if (shownMuted[k] == true) DeckSounds.Kind.OFF else DeckSounds.Kind.ON
+            SourceAction.Press, is SourceAction.Media, is SourceAction.SetPreset, is SourceAction.WebChip -> DeckSounds.Kind.PRESS
+            is SourceAction.Touch -> if (a.phase == SourceAction.Touch.Phase.UP) return else DeckSounds.Kind.PRESS
             else -> return
         }
         vm.sounds.play(kind, s.deckSoundVolume, s.deckSoundsAsAlarm)
     }
 
-    override fun act(w: Widget, a: WidgetAction) {
-        if (w.type == WidgetType.LAUNCHER && !vm.settings.useHome && a == WidgetAction.Press) {
+    override fun act(widgetId: Long, source: Source?, action: SourceAction) {
+        if (source is Source.Deck && source.what == DeckControl.LAUNCHER && !vm.settings.useHome && action == SourceAction.Press) {
             vm.notifyHomeDisabled()
             return
         }
-        sound(w, a)
-        if (vm.settings.haptics && !vm.editing && (a == WidgetAction.Press || a == WidgetAction.Toggle || a == WidgetAction.IconTap || a is WidgetAction.Media || a is WidgetAction.Chip ||
-                (a is WidgetAction.Touch && a.phase != WidgetAction.Touch.Phase.UP))) {
+        sound(source, action)
+        if (vm.settings.haptics && !vm.editing && (
+                action == SourceAction.Press || action == SourceAction.Toggle || action == SourceAction.IconTap ||
+                    action is SourceAction.SetOn || action is SourceAction.Media || action is SourceAction.SetPreset ||
+                    action is SourceAction.WebChip || (action is SourceAction.Touch && action.phase != SourceAction.Touch.Phase.UP)
+                )
+        ) {
             vm.haptic()
         }
-        when (a) {
-            WidgetAction.Edit -> vm.requestEdit()
-            WidgetAction.ClearFailed -> { vm.link.failed.remove(w.id); vm.web.failed.remove(w.id) }
-            // A tap on a widget with nothing to do yet (no endpoint or entity) opens its settings.
-            else -> if (w.type.obs) obsAct(w, a) else if (w.type.web) { if (!vm.web.act(w, a) && (a == WidgetAction.Press || (a == WidgetAction.Toggle && w.type.ha))) editWidget(w) } else deviceAct(w, a)
+        when (action) {
+            SourceAction.Edit -> vm.requestEdit()
+            SourceAction.ClearFailed -> { vm.link.failed.remove(widgetId); vm.web.failed.remove(widgetId) }
+            else -> {
+                val src = source ?: return
+                when (src) {
+                    is Source.Deck -> actDeck(src, action)
+                    is Source.App -> if (action == SourceAction.Press) findApp(src)?.let { vm.launch(it.component) } ?: editWidget(widgetId)
+                    is Source.Desktop -> actDesktop(widgetId, src, action)
+                    is Source.Obs -> actObs(widgetId, src, action)
+                    is Source.Ha, is Source.Web -> {
+                        if (!vm.web.act(widgetId, src, action) && (action == SourceAction.Press || (action == SourceAction.Toggle && src is Source.Ha))) {
+                            editWidget(widgetId)
+                        }
+                    }
+                    is Source.Ai, is Source.Picture -> {}
+                }
+            }
         }
     }
 
-    private fun deviceAct(w: Widget, a: WidgetAction) {
-        when (a) {
-            WidgetAction.Edit, WidgetAction.ClearFailed, is WidgetAction.Touch, is WidgetAction.Chip -> {}
-            WidgetAction.IconTap -> when (w.type) {
-                WidgetType.VOLUME -> vm.device.toggleMute()
-                WidgetType.PC_VOLUME -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "sink"))
-                WidgetType.PC_MIC -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "source"))
-                WidgetType.MEDIA_SCRUBBER -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                WidgetType.PC_SCRUBBER -> vm.link.invoke(w.src, w.id, Actions.MEDIA_PLAY_PAUSE)
+    private fun actDeck(src: Source.Deck, a: SourceAction) {
+        when (src.what) {
+            DeckControl.BRIGHTNESS -> when (a) {
+                is SourceAction.SetLevel -> vm.setDeckBrightness(a.fraction)
+                is SourceAction.SetPreset -> a.preset.level?.let { vm.setDeckBrightness(it) }
                 else -> {}
             }
-            is WidgetAction.Level -> when (w.type) {
-                WidgetType.BRIGHTNESS -> vm.setDeckBrightness(a.value)
-                WidgetType.VOLUME -> vm.device.setVolume(a.value)
-                WidgetType.MEDIA_SCRUBBER -> vm.device.seekMedia(a.value)
-                WidgetType.PC_VOLUME -> vm.link.value(w.src, w.id, Actions.VOLUME, "sink", a.value, StateKeys.SINK)
-                WidgetType.PC_MIC -> vm.link.value(w.src, w.id, Actions.VOLUME, "source", a.value, StateKeys.SOURCE)
-                WidgetType.PC_SCRUBBER -> vm.link.value(w.src, w.id, Actions.MEDIA_SEEK, "", a.value, StateKeys.MEDIA)
+            DeckControl.VOLUME -> when (a) {
+                is SourceAction.SetLevel -> vm.device.setVolume(a.fraction)
+                SourceAction.IconTap, SourceAction.Toggle -> vm.device.toggleMute()
+                is SourceAction.SetPreset -> if (a.preset.off) vm.device.toggleMute() else a.preset.level?.let { vm.device.setVolume(it) }
                 else -> {}
             }
-            WidgetAction.Toggle -> when (w.type) {
-                WidgetType.WIFI -> scope.launch { vm.device.setWifi(!vm.device.wifiOn.value) }
-                WidgetType.BLUETOOTH -> scope.launch { vm.device.setBluetooth(!vm.device.btOn.value) }
-                WidgetType.DND -> scope.launch { vm.device.setDnd(!vm.device.dnd.value) }
-                WidgetType.TAP_SOUND -> vm.setTapSounds(!vm.settings.tapSounds)
-                WidgetType.PLAY_PAUSE -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                WidgetType.PC_MUTE -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "sink"))
-                WidgetType.PC_MIC_MUTE -> vm.link.invoke(w.src, w.id, Actions.MUTE, mapOf("dev" to "source"))
-                WidgetType.PC_PLAY_PAUSE -> vm.link.invoke(w.src, w.id, Actions.MEDIA_PLAY_PAUSE)
+            DeckControl.WIFI -> when (a) {
+                SourceAction.Toggle, SourceAction.Press -> scope.launch { vm.device.setWifi(!vm.device.wifiOn.value) }
+                is SourceAction.SetOn -> scope.launch { vm.device.setWifi(a.on) }
                 else -> {}
             }
-            is WidgetAction.Media -> if (w.type == WidgetType.PC_MEDIA) {
-                vm.link.invoke(
-                    w.src, w.id,
-                    when (a.key) {
-                        MediaKey.PREVIOUS -> Actions.MEDIA_PREVIOUS
-                        MediaKey.PLAY_PAUSE -> Actions.MEDIA_PLAY_PAUSE
-                        MediaKey.NEXT -> Actions.MEDIA_NEXT
-                    },
-                )
-            } else {
-                vm.device.mediaKey(
+            DeckControl.BLUETOOTH -> when (a) {
+                SourceAction.Toggle, SourceAction.Press -> scope.launch { vm.device.setBluetooth(!vm.device.btOn.value) }
+                is SourceAction.SetOn -> scope.launch { vm.device.setBluetooth(a.on) }
+                else -> {}
+            }
+            DeckControl.DND -> when (a) {
+                SourceAction.Toggle, SourceAction.Press -> scope.launch { vm.device.setDnd(!vm.device.dnd.value) }
+                is SourceAction.SetOn -> scope.launch { vm.device.setDnd(a.on) }
+                else -> {}
+            }
+            DeckControl.TAP_SOUND -> when (a) {
+                SourceAction.Toggle, SourceAction.Press -> vm.setTapSounds(!vm.settings.tapSounds)
+                is SourceAction.SetOn -> vm.setTapSounds(a.on)
+                else -> {}
+            }
+            DeckControl.SCREEN_OFF -> if (a == SourceAction.Press) {
+                if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK && Access.now.canLock) {
+                    scope.launch { if (!SystemActions.lock()) vm.idle = Idle.OFF }
+                } else vm.idle = Idle.OFF
+            }
+            DeckControl.LAUNCHER -> if (a == SourceAction.Press) {
+                if (vm.settings.useHome) vm.goHome() else vm.notifyHomeDisabled()
+            }
+            DeckControl.POWER -> if (a == SourceAction.Press) {
+                scope.launch {
+                    when (src.arg) {
+                        "sleep" -> if (!SystemActions.lock()) vm.idle = Idle.OFF
+                        "restart" -> if (!SystemActions.reboot()) vm.openSettings(dev.ryly.deck.SettingsSection.SETUP)
+                        else -> if (!SystemActions.shutdown()) vm.openSettings(dev.ryly.deck.SettingsSection.SETUP)
+                    }
+                }
+            }
+            DeckControl.MEDIA -> when (a) {
+                SourceAction.Toggle, SourceAction.IconTap, SourceAction.Press -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                is SourceAction.SetLevel -> vm.device.seekMedia(a.fraction)
+                is SourceAction.Media -> vm.device.mediaKey(
                     when (a.key) {
                         MediaKey.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
                         MediaKey.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                         MediaKey.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
                     },
                 )
+                else -> {}
             }
-            is WidgetAction.Hold -> w.opt("keys")?.let { keys ->
-                vm.link.invoke(w.src, w.id, Actions.KEYS, mapOf("keys" to keys, "hold" to "1"), if (a.down) Event.PRESS else Event.RELEASE)
-            }
-            WidgetAction.Press -> press(w)
+            DeckControl.MEDIA_NEXT -> if (a == SourceAction.Press) vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            DeckControl.MEDIA_PREV -> if (a == SourceAction.Press) vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            DeckControl.BATTERY -> {}
         }
     }
 
-    private fun press(w: Widget) {
-        when (w.type) {
-            WidgetType.SCREEN_OFF ->
-                if (vm.settings.screenOffMethod == ScreenOffMethod.LOCK && Access.now.canLock) scope.launch { if (!SystemActions.lock()) vm.idle = Idle.OFF }
-                else vm.idle = Idle.OFF
-            WidgetType.LAUNCHER -> if (vm.settings.useHome) vm.goHome() else vm.notifyHomeDisabled()
-            WidgetType.POWER -> scope.launch {
-                when (w.opt("action")) {
-                    "sleep" -> if (!SystemActions.lock()) vm.idle = Idle.OFF
-                    // Nothing can restart or power off this device yet: Setup says what would.
-                    "restart" -> if (!SystemActions.reboot()) vm.openSettings(dev.ryly.deck.SettingsSection.SETUP)
-                    else -> if (!SystemActions.shutdown()) vm.openSettings(dev.ryly.deck.SettingsSection.SETUP)
+    private fun actDesktop(widgetId: Long, src: Source.Desktop, a: SourceAction) {
+        when (src.what) {
+            DesktopControl.VOLUME -> when (a) {
+                is SourceAction.SetLevel -> vm.link.value(src.desk, widgetId, Actions.VOLUME, "sink", a.fraction, StateKeys.SINK)
+                SourceAction.IconTap, SourceAction.Toggle, SourceAction.Press -> vm.link.invoke(src.desk, widgetId, Actions.MUTE, mapOf("dev" to "sink"))
+                is SourceAction.SetPreset -> if (a.preset.off) vm.link.invoke(src.desk, widgetId, Actions.MUTE, mapOf("dev" to "sink"))
+                    else a.preset.level?.let { vm.link.value(src.desk, widgetId, Actions.VOLUME, "sink", it, StateKeys.SINK) }
+                else -> {}
+            }
+            DesktopControl.MIC -> when (a) {
+                is SourceAction.SetLevel -> vm.link.value(src.desk, widgetId, Actions.VOLUME, "source", a.fraction, StateKeys.SOURCE)
+                SourceAction.IconTap, SourceAction.Toggle, SourceAction.Press -> vm.link.invoke(src.desk, widgetId, Actions.MUTE, mapOf("dev" to "source"))
+                is SourceAction.SetPreset -> if (a.preset.off) vm.link.invoke(src.desk, widgetId, Actions.MUTE, mapOf("dev" to "source"))
+                    else a.preset.level?.let { vm.link.value(src.desk, widgetId, Actions.VOLUME, "source", it, StateKeys.SOURCE) }
+                else -> {}
+            }
+            DesktopControl.MEDIA -> when (a) {
+                SourceAction.Toggle, SourceAction.IconTap, SourceAction.Press -> vm.link.invoke(src.desk, widgetId, Actions.MEDIA_PLAY_PAUSE)
+                is SourceAction.SetLevel -> vm.link.value(src.desk, widgetId, Actions.MEDIA_SEEK, "", a.fraction, StateKeys.MEDIA)
+                is SourceAction.Media -> vm.link.invoke(
+                    src.desk, widgetId,
+                    when (a.key) {
+                        MediaKey.PREVIOUS -> Actions.MEDIA_PREVIOUS
+                        MediaKey.PLAY_PAUSE -> Actions.MEDIA_PLAY_PAUSE
+                        MediaKey.NEXT -> Actions.MEDIA_NEXT
+                    },
+                )
+                else -> {}
+            }
+            DesktopControl.MEDIA_NEXT -> if (a == SourceAction.Press) vm.link.invoke(src.desk, widgetId, Actions.MEDIA_NEXT)
+            DesktopControl.MEDIA_PREV -> if (a == SourceAction.Press) vm.link.invoke(src.desk, widgetId, Actions.MEDIA_PREVIOUS)
+            DesktopControl.COMMAND -> if (a == SourceAction.Press) {
+                val cmd = vm.link.pc(src.desk)?.commands?.find { it.id == src.arg }
+                if (cmd != null) vm.link.invoke(src.desk, widgetId, Actions.COMMAND, mapOf("id" to cmd.id)) else editWidget(widgetId)
+            }
+            DesktopControl.KEYS -> when (a) {
+                is SourceAction.Hold -> src.arg?.takeIf { it.isNotBlank() }?.let { keys ->
+                    vm.link.invoke(src.desk, widgetId, Actions.KEYS, mapOf("keys" to keys, "hold" to "1"), if (a.down) Event.PRESS else Event.RELEASE)
                 }
-            }
-            WidgetType.APP -> app(w)?.let { vm.launch(it.component) } ?: editWidget(w)
-            WidgetType.MEDIA_NEXT -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-            WidgetType.MEDIA_PREV -> vm.device.mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-            WidgetType.PC_NEXT -> vm.link.invoke(w.src, w.id, Actions.MEDIA_NEXT)
-            WidgetType.PC_PREV -> vm.link.invoke(w.src, w.id, Actions.MEDIA_PREVIOUS)
-            WidgetType.PC_COMMAND -> {
-                val cmd = vm.link.pc(w.src)?.commands?.find { it.id == w.opt("cmd") }
-                if (cmd != null) vm.link.invoke(w.src, w.id, Actions.COMMAND, mapOf("id" to cmd.id)) else editWidget(w)
-            }
-            WidgetType.PC_KEYS -> {
-                val keys = w.opt("keys")
-                when {
-                    w.opt("mode") == "text" -> w.opt("text")?.let { vm.link.invoke(w.src, w.id, Actions.TEXT, mapOf("text" to it)) } ?: editWidget(w)
-                    keys != null -> vm.link.invoke(w.src, w.id, Actions.KEYS, mapOf("keys" to keys))
-                    else -> editWidget(w)
+                SourceAction.Press -> {
+                    val arg = src.arg?.takeIf { it.isNotBlank() }
+                    when {
+                        src.mode == "text" -> arg?.let { vm.link.invoke(src.desk, widgetId, Actions.TEXT, mapOf("text" to it)) } ?: editWidget(widgetId)
+                        arg != null -> vm.link.invoke(src.desk, widgetId, Actions.KEYS, mapOf("keys" to arg))
+                        else -> editWidget(widgetId)
+                    }
                 }
+                else -> {}
             }
-            else -> {}
         }
     }
 
-    private fun obsAct(w: Widget, a: WidgetAction) {
+    private fun actObs(widgetId: Long, src: Source.Obs, a: SourceAction) {
         fun inv(action: String, vararg params: Pair<String, String?>) {
-            if (params.any { it.second == null }) return editWidget(w) // not set up yet
-            vm.link.invoke(w.src, w.id, action, params.associate { it.first to it.second!! })
+            if (params.any { it.second.isNullOrBlank() }) return editWidget(widgetId)
+            vm.link.invoke(src.desk, widgetId, action, params.associate { it.first to it.second!! })
         }
-        when (w.type) {
-            WidgetType.OBS_SCENE -> if (a == WidgetAction.Toggle) inv(Actions.OBS_SCENE, "scene" to w.opt("scene"))
-            WidgetType.OBS_SOURCE -> if (a == WidgetAction.Toggle) inv(Actions.OBS_SOURCE, "scene" to w.opt("scene"), "source" to w.opt("source"))
-            WidgetType.OBS_STREAM -> if (a == WidgetAction.Toggle) inv(Actions.OBS_STREAM)
-            WidgetType.OBS_RECORD -> if (a == WidgetAction.Toggle) inv(Actions.OBS_RECORD)
-            WidgetType.OBS_VCAM -> if (a == WidgetAction.Toggle) inv(Actions.OBS_VCAM)
-            WidgetType.OBS_VOLUME -> {
-                val input = w.opt("input") ?: return editWidget(w)
+        when (src.what) {
+            ObsControl.SCENE -> if (a == SourceAction.Toggle || a == SourceAction.Press) inv(Actions.OBS_SCENE, "scene" to src.scene)
+            ObsControl.SOURCE -> if (a == SourceAction.Toggle || a == SourceAction.Press) inv(Actions.OBS_SOURCE, "scene" to src.scene, "source" to src.name)
+            ObsControl.STREAM -> if (a == SourceAction.Toggle || a == SourceAction.Press) inv(Actions.OBS_STREAM)
+            ObsControl.RECORD -> if (a == SourceAction.Toggle || a == SourceAction.Press) inv(Actions.OBS_RECORD)
+            ObsControl.VCAM -> if (a == SourceAction.Toggle || a == SourceAction.Press) inv(Actions.OBS_VCAM)
+            ObsControl.INPUT -> {
+                val input = src.name?.takeIf { it.isNotBlank() } ?: return editWidget(widgetId)
                 when (a) {
-                    is WidgetAction.Level -> vm.link.obsVolume(w.src, w.id, input, a.value)
-                    WidgetAction.IconTap -> inv(Actions.OBS_MUTE, "input" to input)
+                    is SourceAction.SetLevel -> vm.link.obsVolume(src.desk, widgetId, input, a.fraction)
+                    SourceAction.IconTap, SourceAction.Toggle, SourceAction.Press -> inv(Actions.OBS_MUTE, "input" to input)
+                    is SourceAction.SetPreset -> if (a.preset.off) inv(Actions.OBS_MUTE, "input" to input)
+                        else a.preset.level?.let { vm.link.obsVolume(src.desk, widgetId, input, it) }
                     else -> {}
                 }
             }
-            else -> {}
+            ObsControl.TIMER -> {}
         }
     }
 
-    /** Not set up yet (no app, no command): open its editor instead. */
-    private fun editWidget(w: Widget) {
-        if (vm.requestEdit()) vm.editingWidget = w.id
+    private fun editWidget(widgetId: Long) {
+        if (vm.requestEdit()) vm.editingWidget = widgetId
     }
 }

@@ -53,6 +53,16 @@ class MainActivity : ComponentActivity() {
                 .collect { state.applyRecs() }
         }
 
+        // Once after an update: what changed since the version that ran before.
+        lifecycleScope.launch {
+            val updater = TvUpdates.get(this@MainActivity)
+            updater.whatsNew.collect {
+                if (it.isEmpty()) return@collect
+                state.whatsNew = it
+                updater.whatsNewSeen()
+            }
+        }
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 coroutineScope {
@@ -69,6 +79,7 @@ class MainActivity : ComponentActivity() {
         state.usage.refresh()
         state.recs.refresh()
         state.backHome()
+        TvUpdates.get(this).checkIfDue(state.settings.updateChecks)
     }
 
     override fun onStop() {

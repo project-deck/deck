@@ -7,6 +7,7 @@ plugins {
 apply(from = rootProject.file("gradle/release.gradle.kts"))
 val deckVersionCode = extra["deckVersionCode"] as Int
 val deckVersionName = extra["deckVersionName"] as String
+val deckRelease = extra["deckRelease"] as Boolean
 @Suppress("UNCHECKED_CAST")
 val deckKeystore = extra["deckKeystore"] as Map<String, String>?
 
@@ -23,6 +24,8 @@ android {
         targetSdk = 36
         versionCode = deckVersionCode
         versionName = deckVersionName
+        // Only builds made for a release check for updates (TvUpdates.kt).
+        buildConfigField("boolean", "UPDATES", deckRelease.toString())
     }
 
     signingConfigs {

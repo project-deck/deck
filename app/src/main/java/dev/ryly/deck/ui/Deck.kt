@@ -112,6 +112,8 @@ import kotlin.math.floor
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.minH
+import dev.ryly.deck.data.minW
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -563,7 +565,7 @@ fun DeckScreen(vm: MainViewModel) {
                 // "This page is full" above everything while the viewed page has no room for the pending widget.
                 val pending = vm.pending
                 val full = pending != null && layout.pages > 0 && pager.targetPage < layout.pages &&
-                    layout.firstFree(pager.targetPage, pending.type.minW, pending.type.minH, pending) == null
+                    layout.firstFree(pager.targetPage, pending.visual.minW, pending.visual.minH, pending) == null
                 AnimatedVisibility(
                     full,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp).zIndex(10f),
@@ -1035,10 +1037,10 @@ private fun BoxScope.WidgetHost(
 
     /** Grid geometry the current resize would drop at. */
     fun resized(src: Widget, size: Offset): Widget {
-        val t = src.type
+        val v = src.visual
         val l = layout
-        val tw = size.x.roundToInt().coerceIn(t.minW, l.maxW(t))
-        val th = size.y.roundToInt().coerceIn(t.minH, l.maxH(t))
+        val tw = size.x.roundToInt().coerceIn(v.minW, l.maxW(v))
+        val th = size.y.roundToInt().coerceIn(v.minH, l.maxH(v))
         val tx = pos.value.x.roundToInt().coerceIn(0, (l.cols - tw).coerceAtLeast(0))
         val ty = pos.value.y.roundToInt().coerceIn(0, (l.rows - th).coerceAtLeast(0))
         return src.copy(x = tx, y = ty, w = tw, h = th)
@@ -1063,8 +1065,8 @@ private fun BoxScope.WidgetHost(
     val insetLag = { with(d) { (editInset - insetAnim.value).toPx() } }
     val liftScale by animateFloatAsState(if (active) 1.03f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "lift")
     val fade by animateFloatAsState(if (faded) 0.3f else 1f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "fade")
-    val minWpx = pitch * w.type.minW - gapPx
-    val minHpx = pitch * w.type.minH - gapPx
+    val minWpx = pitch * w.visual.minW - gapPx
+    val minHpx = pitch * w.visual.minH - gapPx
     val marginPx = with(d) { HANDLE_MARGIN.toPx() }
     var gripPressed by remember { mutableStateOf(false) }
     // Outer box = widget plus a see-through margin, so the resize handle's touch area can sit
@@ -1142,8 +1144,8 @@ private fun BoxScope.WidgetHost(
             }
         }
 
-        val t = w.type
-        if (vm.editing && (t.minW != vm.layout.maxW(t) || t.minH != vm.layout.maxH(t))) {
+        val v = w.visual
+        if (vm.editing && (v.minW != vm.layout.maxW(v) || v.minH != vm.layout.maxH(v))) {
             ResizeHandle(
                 lit = active || gripPressed,
                 modifier = Modifier

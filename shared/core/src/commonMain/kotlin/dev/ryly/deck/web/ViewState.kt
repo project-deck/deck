@@ -124,6 +124,12 @@ data class ViewState(
     val series: List<ViewSeries>? = null,
     /** Control cards: quick action chips below the primary control. */
     val chips: List<ViewChip>? = null,
+    /** Lights: live color temperature in Kelvin (for preset matching & "Use current"). */
+    val kelvin: Int? = null,
+    /** Lights: live RGB color hex "#RRGGBB". */
+    val rgb: String? = null,
+    /** Climate / domain mode (e.g. "heat", "cool", "heat_cool", "off"). */
+    val mode: String? = null,
 )
 
 /** Lenient: quoted numbers, unknown keys and odd values don't reject a whole state. */

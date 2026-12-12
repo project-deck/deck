@@ -69,45 +69,69 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.AUTO_COLOR
 import dev.ryly.deck.data.COLOR_PRESETS
+import dev.ryly.deck.data.Caps
+import dev.ryly.deck.data.DeckControl
 import dev.ryly.deck.data.DeckLayout
-import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.DesktopControl
+import dev.ryly.deck.data.FillDir
+import dev.ryly.deck.data.IconTapMode
+import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.Look
+import dev.ryly.deck.data.MetersStyle
+import dev.ryly.deck.data.ObsControl
 import dev.ryly.deck.data.PALETTE_STYLES
+import dev.ryly.deck.data.PanelArrange
 import dev.ryly.deck.data.ProgressLook
 import dev.ryly.deck.data.ROLE_COLORS
 import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
 import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.SliderLook
+import dev.ryly.deck.data.SlotOp
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.TextAlignMode
+import dev.ryly.deck.data.TextSize
 import dev.ryly.deck.data.ThemeMode
 import dev.ryly.deck.data.Tone
+import dev.ryly.deck.data.Visual
+import dev.ryly.deck.data.VisualKind
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.canConfirm
+import dev.ryly.deck.data.defaultTitle
+import dev.ryly.deck.data.effectiveFillDir
+import dev.ryly.deck.data.effectiveStyle
+import dev.ryly.deck.data.hasColor
+import dev.ryly.deck.data.hasIcon
+import dev.ryly.deck.data.hasLabel
+import dev.ryly.deck.data.hasShape
+import dev.ryly.deck.data.isWebLike
+import dev.ryly.deck.data.kelvinToHex
+import dev.ryly.deck.data.kind
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.setupNeedKey
+import dev.ryly.deck.data.stateKey
+import dev.ryly.deck.data.staticCaps
+import dev.ryly.deck.data.supportsTone
+import dev.ryly.deck.data.toLiveState
+import dev.ryly.deck.data.viewSwitchTitle
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.ui.common.BalancedSwatchGrid
 import dev.ryly.deck.ui.common.Field
 import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.OptionChips
-import dev.ryly.deck.web.configuredAction
+import dev.ryly.deck.ui.common.panelVisibleItemCount
+import dev.ryly.deck.web.haEntityCaps
+import dev.ryly.deck.web.suggestItems
 import dev.ryly.deck.web.withPlugin
-import dev.ryly.deck.data.WidgetType
-import dev.ryly.deck.data.src
-import dev.ryly.deck.ui.common.obsName
-import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
-import dev.ryly.deck.protocol.AiLimitRef
 import dev.ryly.deck.protocol.CommandDto
 import dev.ryly.deck.protocol.DeckInfo
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.KeyNames
 import dev.ryly.deck.protocol.LookDto
-import dev.ryly.deck.protocol.encodeAiLimits
-import dev.ryly.deck.protocol.parseAiLimits
 import dev.ryly.deck.protocol.toDto
 import dev.ryly.deck.protocol.toLook
-import dev.ryly.deck.web.haEntity
-import dev.ryly.deck.web.haIcon
-import dev.ryly.deck.web.haInstance
-import dev.ryly.deck.web.haView
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.GLYPHS
 import dev.ryly.deck.ui.common.Ico
@@ -117,12 +141,12 @@ import dev.ryly.deck.ui.common.aiProviderIcon
 import dev.ryly.deck.ui.common.badgeGlyph
 import dev.ryly.deck.ui.common.defaultBadgeGlyph
 import dev.ryly.deck.ui.common.defaultGlyph
-import dev.ryly.deck.ui.common.canConfirm
-import dev.ryly.deck.ui.common.confirms
 import dev.ryly.deck.ui.common.glyphName
 import dev.ryly.deck.ui.common.hex
 import dev.ryly.deck.ui.common.iconOr
+import dev.ryly.deck.ui.common.parseHex
 import dev.ryly.deck.ui.common.widgetColors
+import org.jetbrains.compose.resources.DrawableResource
 import kotlin.math.roundToInt
 import java.awt.event.KeyEvent
 import java.util.UUID
@@ -187,33 +211,38 @@ enum class InspectorPage(val title: String) {
 /** The deck's widget inspector, for the desktop. Visual settings drill down in-place; actions live in ⋮. */
 @Composable
 fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: EditorState, op: (EditOp) -> Unit) {
-    val t = w.type
     val c = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    fun set(n: Widget) = op(EditOp.Update(n.toDto()))
-    fun switchView(target: WidgetType) {
-        if (target == t) return
-        var switched = w.switchView(target, layout.cols, layout.rows)
-        val haView = target.haView
-        val entity = switched.opt("entity")
-        if (haView != null && !entity.isNullOrBlank()) {
-            switched = switched.withOpt("defIcon", haIcon(entity, haView))
-        }
-        op(EditOp.Place(switched.toDto()))
+    val primary = w.visual.primarySource
+    fun set(n: Widget) = op(EditOp.Update(n))
+    fun place(n: Widget) = op(EditOp.Place(n))
+    fun switchView(target: VisualKind) {
+        if (target == w.visual.kind) return
+        val switched = w.switchVisual(target, layout.cols, layout.rows)
+        place(switched)
     }
+
     var menuOpen by remember(w.id) { mutableStateOf(false) }
     var picking by remember(w.id) { mutableStateOf(false) }
     var pickingBadge by remember(w.id) { mutableStateOf(false) }
+    var editingPreset by remember(w.id) { mutableStateOf<Item.Preset?>(null) }
+    var addingItem by remember(w.id) { mutableStateOf(false) }
+
     val ai by hub.ai.state.collectAsState()
-    val view = deck.web.states[w.id].takeIf { t.web }
+    val view = primary?.let { deck.web.states[it.stateKey()] }
+    val haCaps: Caps? = (primary as? Source.Ha)?.let { ha ->
+        val inst = deck.ha.instance(ha.instance)
+        val known = deck.haEntitiesFor(inst?.id).entities.find { it.id == ha.entity }
+        if (known != null) haEntityCaps(known) else null
+    }
     val shownPage = when (st.inspectorPage) {
         InspectorPage.CONTENT -> if (desktopHasContent(w)) InspectorPage.CONTENT else InspectorPage.ROOT
-        InspectorPage.APPEARANCE -> if (desktopHasAppearance(w)) InspectorPage.APPEARANCE else InspectorPage.ROOT
-        InspectorPage.BEHAVIOR -> if (desktopHasBehavior(w, view)) InspectorPage.BEHAVIOR else InspectorPage.ROOT
+        InspectorPage.APPEARANCE -> if (desktopHasAppearance(w, haCaps)) InspectorPage.APPEARANCE else InspectorPage.ROOT
+        InspectorPage.BEHAVIOR -> if (desktopHasBehavior(w, view, haCaps)) InspectorPage.BEHAVIOR else InspectorPage.ROOT
         InspectorPage.ROOT -> InspectorPage.ROOT
     }
-    val canReload = (t.web && !t.ha && w.opt("url") != null) ||
-        (t == WidgetType.PICTURE && w.opt("src")?.startsWith("http", true) == true)
+    val canReload = (primary is Source.Web && primary.url.isNotBlank()) ||
+        (w.visual is Visual.Picture && (w.visual as Visual.Picture).source.src.startsWith("http", true))
 
     Column(Modifier.fillMaxSize()) {
         // Header
@@ -222,7 +251,7 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (shownPage == InspectorPage.ROOT) {
-                Text(t.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(w.visual.defaultTitle(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box {
                     IconAction(Res.drawable.ic_more_vert, "More") { menuOpen = true }
                     androidx.compose.material3.DropdownMenu(
@@ -281,22 +310,106 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
             ) {
                 when (currentPage) {
                     InspectorPage.ROOT -> {
-                        if (w.src == hub.config.pcId) hub.setupNeeds.forType(t.name)?.let { n ->
-                            SetupNotice(n, "this desktop") { hub.openSetup(n.id) }
-                        }
-                        when (t) {
-                            WidgetType.PC_COMMAND -> CommandField(hub, deck, w, ::set)
-                            WidgetType.PC_KEYS -> KeysFields(w, ::set)
-                            WidgetType.PICTURE -> PictureFields(hub, deck, w, ::set)
-                            WidgetType.POWER -> Field("Action") {
-                                Choice(listOf("off" to "Power off", "restart" to "Restart", "sleep" to "Sleep"), w.opt("action") ?: "off") { set(w.withOpt("action", it)) }
+                        if (w.desktopId == hub.config.pcId) {
+                            primary?.setupNeedKey()?.let { key ->
+                                hub.setupNeeds.forType(key)?.let { n -> SetupNotice(n, "this desktop") { hub.openSetup(n.id) } }
                             }
-                            WidgetType.APP -> Field("App") { Text(w.opt("app")?.substringBefore('/') ?: "Pick on the deck", color = c.onSurfaceVariant) }
-                            else -> when {
-                                t.obs -> ObsFields(hub, deck, w, ::set)
-                                t.ai -> AiFields(hub, deck, w, ::set)
-                                t.ha -> HaFields(hub, deck, w, st, ::set)
-                                t.web -> WebFields(hub, deck, w, ::set)
+                        }
+                        when {
+                            w.visual is Visual.Picture -> PictureFields(hub, deck, w, ::set)
+                            primary is Source.Desktop && primary.what == DesktopControl.COMMAND -> CommandField(hub, deck, w, primary, ::set)
+                            primary is Source.Desktop && primary.what == DesktopControl.KEYS -> KeysFields(w, primary, ::set)
+                            primary is Source.Deck && primary.what == DeckControl.POWER -> Field("Action") {
+                                Choice(listOf("shutdown" to "Power off", "restart" to "Restart", "sleep" to "Sleep"), primary.arg ?: "shutdown") {
+                                    set(w.copy(visual = w.visual.withPrimarySource(primary.copy(arg = it))))
+                                }
+                            }
+                            primary is Source.App -> Field("App") { Text(primary.component.substringBefore('/').ifBlank { "Pick on the deck" }, color = c.onSurfaceVariant) }
+                            primary is Source.Obs -> ObsFields(hub, deck, w, primary, ::set)
+                            primary is Source.Ai && w.visual !is Visual.Meters -> AiFields(hub, deck, w, primary, ::set)
+                            primary is Source.Ha -> HaFields(hub, deck, layout, w, st, ::set, ::place)
+                            primary is Source.Web -> WebFields(hub, deck, w, ::set)
+                        }
+
+                        // Composite Panel items editor
+                        if (w.visual is Visual.Panel) {
+                            val panel = w.visual as Visual.Panel
+                            val shownCount = panelVisibleItemCount(w.w, w.h, panel.items, panel.main != null, panel.arrange)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Items (${panel.items.size})", style = MaterialTheme.typography.titleSmall, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                    panel.main?.let { main ->
+                                        val catalog = if (main is Source.Ha) deck.haEntitiesFor(deck.ha.instance(main.instance)?.id).entities else emptyList()
+                                        val suggested = suggestItems(main, panel.items, catalog, null)
+                                        if (suggested.isNotEmpty()) {
+                                            TextButton({ set(w.copy(visual = panel.copy(items = panel.items + suggested))) }) { Text("Suggest") }
+                                        }
+                                    }
+                                }
+                                if (shownCount < panel.items.size) {
+                                    Text(
+                                        "Shows $shownCount of ${panel.items.size} at this size (rest open from +${panel.items.size - shownCount}).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = c.onSurfaceVariant,
+                                    )
+                                }
+                                panel.items.forEachIndexed { idx, item ->
+                                    DesktopCompositeItemRow(
+                                        item = item,
+                                        canMoveUp = idx > 0,
+                                        canMoveDown = idx < panel.items.lastIndex,
+                                        onEdit = {
+                                            when (item) {
+                                                is Item.Preset -> editingPreset = item
+                                                is Item.Slot -> {
+                                                    val ops = SlotOp.entries
+                                                    val nextOp = ops[(ops.indexOf(item.op) + 1) % ops.size]
+                                                    set(w.copy(visual = panel.copy(items = panel.items.map { if (it.id == item.id) item.copy(op = nextOp) else it })))
+                                                }
+                                            }
+                                        },
+                                        onMove = { delta ->
+                                            val list = panel.items.toMutableList()
+                                            val moved = list.removeAt(idx)
+                                            list.add((idx + delta).coerceIn(0, list.size), moved)
+                                            set(w.copy(visual = panel.copy(items = list)))
+                                        },
+                                        onDelete = {
+                                            set(w.copy(visual = panel.copy(items = panel.items.filterNot { it.id == item.id })))
+                                        },
+                                    )
+                                }
+                                FilledTonalButton({ addingItem = true }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+                                    Ico(Res.drawable.ic_add, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Add item")
+                                }
+                            }
+                        }
+
+                        // Composite Meters items editor
+                        if (w.visual is Visual.Meters) {
+                            val meters = w.visual as Visual.Meters
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Meters (${meters.items.size})", style = MaterialTheme.typography.titleSmall, color = c.onSurfaceVariant)
+                                meters.items.forEachIndexed { idx, slot ->
+                                    DesktopCompositeItemRow(
+                                        item = slot,
+                                        canMoveUp = idx > 0,
+                                        canMoveDown = idx < meters.items.lastIndex,
+                                        onEdit = {},
+                                        onMove = { delta ->
+                                            val list = meters.items.toMutableList()
+                                            val moved = list.removeAt(idx)
+                                            list.add((idx + delta).coerceIn(0, list.size), moved)
+                                            set(w.copy(visual = meters.copy(items = list)))
+                                        },
+                                        onDelete = {
+                                            set(w.copy(visual = meters.copy(items = meters.items.filterNot { it.id == slot.id })))
+                                        },
+                                    )
+                                }
+                                FilledTonalButton({ addingItem = true }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+                                    Ico(Res.drawable.ic_add, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Add meter")
+                                }
                             }
                         }
 
@@ -304,43 +417,63 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                             if (desktopHasContent(w)) {
                                 InspectorNavRow("Content", desktopContentSummary(w)) { st.inspectorPage = InspectorPage.CONTENT }
                             }
-                            if (desktopHasAppearance(w)) {
+                            if (desktopHasAppearance(w, haCaps)) {
                                 InspectorNavRow("Appearance", desktopAppearanceSummary(w, view)) { st.inspectorPage = InspectorPage.APPEARANCE }
                             }
-                            if (desktopHasBehavior(w, view)) {
-                                InspectorNavRow("Behavior", desktopBehaviorSummary(deck, w, view)) { st.inspectorPage = InspectorPage.BEHAVIOR }
+                            if (desktopHasBehavior(w, view, haCaps)) {
+                                InspectorNavRow("Behavior", desktopBehaviorSummary(deck, w, view, haCaps)) { st.inspectorPage = InspectorPage.BEHAVIOR }
                             }
                         }
                     }
 
                     InspectorPage.CONTENT -> {
-                        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT) {
-                            LocalText("Text", w.id, w.label, 40, default = if (t.web) "From the endpoint" else null) { set(w.copy(label = it)) }
+                        when (val v = w.visual) {
+                            is Visual.Text -> {
+                                LocalText("Text", w.id, v.text, 40) { set(w.copy(visual = v.copy(text = it))) }
+                                Field("Size") { Choice(TextSize.entries.map { it to it.title }, v.size) { set(w.copy(visual = v.copy(size = it))) } }
+                                Field("Align") { Choice(TextAlignMode.entries.map { it to it.title }, v.align) { set(w.copy(visual = v.copy(align = it))) } }
+                            }
+                            is Visual.Value -> {
+                                if (v.source is Source.Web) {
+                                    LocalText("Text", w.id, w.look.label, 40, default = "From the endpoint") { set(w.copy(look = w.look.copy(label = it))) }
+                                }
+                                Field("Size") { Choice(TextSize.entries.map { it to it.title }, v.size) { set(w.copy(visual = v.copy(size = it))) } }
+                                Field("Align") { Choice(TextAlignMode.entries.map { it to it.title }, v.align) { set(w.copy(visual = v.copy(align = it))) } }
+                            }
+                            is Visual.Clock -> {
+                                SwitchLine("Date", v.showDate) { set(w.copy(visual = v.copy(showDate = it))) }
+                                SwitchLine("AM/PM", v.showAmPm) { set(w.copy(visual = v.copy(showAmPm = it))) }
+                            }
+                            else -> {}
                         }
-                        if (t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE) {
-                            Field("Size") { Choice(listOf("s" to "Small", "m" to "Medium", "l" to "Large"), w.opt("size") ?: "m") { set(w.withOpt("size", if (it == "m") null else it)) } }
-                            Field("Align") { Choice(listOf(false to "Start", true to "Center"), w.opt("align") == "center") { set(w.withOpt("align", if (it) "center" else null)) } }
-                        }
-                        if (t.hasLabel) {
+
+                        if (w.visual.hasLabel) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SwitchLine("Label", w.showLabel) { set(w.copy(showLabel = it)) }
-                                if (w.showLabel) {
-                                    val fallback = when {
-                                        t == WidgetType.PC_COMMAND -> hub.config.commands.find { it.id == w.opt("cmd") }?.name
-                                        t.ai -> ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
-                                            ?: w.opt("title")
-                                            ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
+                                SwitchLine("Label", w.look.showLabel) { set(w.copy(look = w.look.copy(showLabel = it))) }
+                                if (w.look.showLabel) {
+                                    val fallback = when (primary) {
+                                        is Source.Desktop -> if (primary.what == DesktopControl.COMMAND) hub.config.commands.find { it.id == primary.arg }?.name else null
+                                        is Source.Ai -> ai.find(primary.provider, primary.window, primary.account)?.second?.title
+                                            ?: primary.fallbackTitle
+                                            ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(primary.provider, primary.window)
+                                        is Source.Obs -> primary.name ?: primary.scene
+                                        is Source.Ha -> "From Home Assistant"
+                                        is Source.Web -> "From the endpoint"
                                         else -> null
                                     }
-                                    LocalText(null, w.id, w.label, 24, default = fallback ?: obsName(w) ?: if (t.ha) "From Home Assistant" else if (t.web) "From the endpoint" else t.title) { set(w.copy(label = it)) }
+                                    LocalText(null, w.id, w.look.label, 24, default = fallback ?: w.visual.defaultTitle()) {
+                                        set(w.copy(look = w.look.copy(label = it)))
+                                    }
                                 }
                             }
                         }
-                        if (t.hasIcon) {
+
+                        if (w.visual.hasIcon) {
+                            val isIconOnly = w.visual is Visual.Icon
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (t != WidgetType.ICON) SwitchLine("Icon", w.showIcon) { set(w.withShowIcon(it)) }
-                                if (w.showIcon || t == WidgetType.ICON) {
-                                    val glyph = w.opt("glyph")?.takeIf { it in GLYPHS }
+                                if (!isIconOnly) SwitchLine("Icon", w.look.showIcon) { set(w.copy(look = w.look.copy(showIcon = it))) }
+                                if (w.look.showIcon || isIconOnly) {
+                                    val glyph = w.look.glyph?.takeIf { it in GLYPHS }
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { picking = true }.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -348,14 +481,14 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                         Ico(w.iconOr(defaultGlyph(w.withPlugin(deck.plugins))), tint = c.onSurface)
                                         Spacer(Modifier.width(12.dp))
                                         Text(glyph?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
-                                        if (glyph != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("glyph", null)) }
+                                        if (glyph != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.copy(look = w.look.copy(glyph = null))) }
                                     }
                                 }
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SwitchLine("Badge", w.showBadge) { set(w.withShowBadge(it)) }
-                                if (w.showBadge) {
-                                    val badge = w.opt("badgeGlyph")?.takeIf { it in GLYPHS }
+                                SwitchLine("Badge", w.look.showBadge) { set(w.copy(look = w.look.copy(showBadge = it))) }
+                                if (w.look.showBadge) {
+                                    val badge = w.look.badgeGlyph?.takeIf { it in GLYPHS }
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { pickingBadge = true }.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -363,36 +496,84 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                         Ico(w.badgeGlyph ?: defaultBadgeGlyph(w), tint = c.onSurface)
                                         Spacer(Modifier.width(12.dp))
                                         Text(badge?.let { glyphName(it) } ?: "Default", modifier = Modifier.weight(1f))
-                                        if (badge != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.withOpt("badgeGlyph", null)) }
+                                        if (badge != null) IconAction(Res.drawable.ic_close, "Reset") { set(w.copy(look = w.look.copy(badgeGlyph = null))) }
                                     }
                                 }
                             }
                         }
-                        if (t.isSlider) {
-                            SwitchLine("Always show value", w.alwaysShowValue) { set(w.withOpt("value", if (it) "1" else null)) }
-                            if (t.hasAbsoluteFormat) Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), w.absoluteValue) { set(w.withOpt("fmt", if (it) "abs" else null)) } }
-                            if (t == WidgetType.OBS_VOLUME) {
-                                SwitchLine("Levels", w.opt("meter") == "1") { set(w.withOpt("meter", if (it) "1" else null)) }
+
+                        when (val v = w.visual) {
+                            is Visual.Slider -> {
+                                val src = v.source
+                                SwitchLine("Always show value", v.alwaysShowValue) { set(w.copy(visual = v.copy(alwaysShowValue = it))) }
+                                if (src is Source.Deck && (src.what == DeckControl.BRIGHTNESS || src.what == DeckControl.VOLUME)) {
+                                    Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), v.absoluteValue) { set(w.copy(visual = v.copy(absoluteValue = it))) } }
+                                }
+                                if (src is Source.Obs && src.what == ObsControl.INPUT) {
+                                    SwitchLine("Levels", v.showMeter) { set(w.copy(visual = v.copy(showMeter = it))) }
+                                }
                             }
-                        }
-                        if (t.ai) {
-                            SwitchLine("Pace", w.opt("pace") == "1") { set(w.withOpt("pace", if (it) "1" else null)) }
-                        }
-                        if (t == WidgetType.CLOCK) {
-                            SwitchLine("Date", w.opt("date") != "0") { set(w.withOpt("date", if (it) null else "0")) }
-                            SwitchLine("AM/PM", w.opt("ampm") != "0") { set(w.withOpt("ampm", if (it) null else "0")) }
-                        }
-                        if (t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS || t == WidgetType.HA_METER) {
-                            fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
-                            val fields = if (t == WidgetType.HA_METER) {
-                                listOf(Triple("min", "Min", null), Triple("max", "Max", null), Triple("unit", "Unit", null))
-                            } else {
-                                listOf(Triple("min", "Min", "0"), Triple("max", "Max", "100"), Triple("step", "Step", null), Triple("unit", "Unit", null))
+                            is Visual.Panel -> {
+                                if (v.main != null) {
+                                    SwitchLine("Always show value", v.alwaysShowValue) { set(w.copy(visual = v.copy(alwaysShowValue = it))) }
+                                }
                             }
+                            is Visual.Meter -> {
+                                if (v.source is Source.Ai) {
+                                    SwitchLine("Pace", v.showPace) { set(w.copy(visual = v.copy(showPace = it))) }
+                                }
+                            }
+                            is Visual.Meters -> {
+                                if (v.items.any { it.source is Source.Ai }) {
+                                    SwitchLine("Pace", v.showPace) { set(w.copy(visual = v.copy(showPace = it))) }
+                                }
+                            }
+                            else -> {}
+                        }
+
+                        // Range fields for Web Slider/Meter and HA Meter
+                        if ((w.visual is Visual.Slider || w.visual is Visual.Meter) && primary is Source.Web) {
                             Field("Range") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    for ((key, title, def) in fields) {
-                                        Column(Modifier.weight(1f)) { LocalText(title, w.id, w.opt(key).orEmpty(), 8, default = def, small = true) { opt(key, it) } }
+                                    Column(Modifier.weight(1f)) {
+                                        LocalText("Min", w.id, primary.min?.toString().orEmpty(), 8, default = "0", small = true) {
+                                            set(w.copy(visual = w.visual.withPrimarySource(primary.copy(min = it.toDoubleOrNull()))))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        LocalText("Max", w.id, primary.max?.toString().orEmpty(), 8, default = "100", small = true) {
+                                            set(w.copy(visual = w.visual.withPrimarySource(primary.copy(max = it.toDoubleOrNull()))))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        LocalText("Step", w.id, primary.step?.toString().orEmpty(), 8, small = true) {
+                                            set(w.copy(visual = w.visual.withPrimarySource(primary.copy(step = it.toDoubleOrNull()))))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        LocalText("Unit", w.id, primary.unit.orEmpty(), 8, small = true) {
+                                            set(w.copy(visual = w.visual.withPrimarySource(primary.copy(unit = it.takeIf { s -> s.isNotBlank() }))))
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (w.visual is Visual.Meter && primary is Source.Ha) {
+                            Field("Range") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        LocalText("Min", w.id, primary.min?.toString().orEmpty(), 8, small = true) {
+                                            set(w.copy(visual = w.visual.withPrimarySource(primary.copy(min = it.toDoubleOrNull()))))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        LocalText("Max", w.id, primary.max?.toString().orEmpty(), 8, small = true) {
+                                            set(w.copy(visual = w.visual.withPrimarySource(primary.copy(max = it.toDoubleOrNull()))))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        LocalText("Unit", w.id, primary.unit.orEmpty(), 8, small = true) {
+                                            set(w.copy(visual = w.visual.withPrimarySource(primary.copy(unit = it.takeIf { s -> s.isNotBlank() }))))
+                                        }
                                     }
                                 }
                             }
@@ -400,106 +581,120 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                     }
 
                     InspectorPage.APPEARANCE -> {
-                        val viewLook = view?.look
-                        val compatible = remember(t, w.haEntity, w.haInstance, deck.ha) {
-                            val base = t.compatibleViews()
-                            if (t.ha && w.haEntity != null) {
-                                val inst = deck.ha.instance(w.haInstance)
-                                val known = deck.haEntitiesFor(inst?.id).entities.find { it.id == w.haEntity }
-                                if (known != null) base.filter { it == t || (it.haView?.key in known.views) } else base
-                            } else base
-                        }
+                        val viewLook = view?.look?.let { ProgressLook.of(it) }
+                        val compatible = w.compatibleVisuals(haCaps)
                         if (compatible.size > 1) {
                             Field("Display as") {
-                                OptionChips(compatible.map { it to it.viewTitle() }, t) { picked ->
+                                OptionChips(compatible.map { it to viewSwitchTitle(primary, it) }, w.visual.kind) { picked ->
                                     switchView(picked)
                                 }
                             }
                         }
-                        if (t.isSlider) {
-                            Field("Style") {
-                                OptionChips(SliderLook.entries.map { it to it.title }, w.sliderLook) {
-                                    set(w.withOpt("look", it.key))
+                        when (val v = w.visual) {
+                            is Visual.Slider -> {
+                                Field("Style") {
+                                    OptionChips(SliderLook.entries.map { it to it.title }, v.style) {
+                                        set(w.copy(visual = v.copy(style = it)))
+                                    }
                                 }
                             }
+                            is Visual.Panel -> {
+                                if (v.main != null) {
+                                    Field("Slider style") {
+                                        OptionChips(SliderLook.entries.map { it to it.title }, v.mainStyle) {
+                                            set(w.copy(visual = v.copy(mainStyle = it)))
+                                        }
+                                    }
+                                    Field("Layout") {
+                                        Choice(PanelArrange.entries.map { it to it.title }, v.arrange) {
+                                            set(w.copy(visual = v.copy(arrange = it)))
+                                        }
+                                    }
+                                }
+                            }
+                            is Visual.Meter -> {
+                                val currentLook = v.effectiveStyle(viewLook)
+                                val hasGraph = v.source.staticCaps().history
+                                val styles = ProgressLook.entries.filter { it != ProgressLook.GRAPH || hasGraph }.map { it to it.title }
+                                Field("Style") {
+                                    OptionChips(styles, currentLook) { picked ->
+                                        set(w.copy(visual = v.copy(style = picked)))
+                                    }
+                                }
+                                if (currentLook == ProgressLook.FILL) {
+                                    Field("Fill direction") {
+                                        Choice(listOf(FillDir.UP to "Up", FillDir.DOWN to "Down", FillDir.RIGHT to "Right", FillDir.LEFT to "Left"), v.effectiveFillDir()) {
+                                            set(w.copy(visual = v.copy(fillDir = it)))
+                                        }
+                                    }
+                                    Field("Fill edge") {
+                                        Choice(listOf(false to "Flat", true to "Wave"), v.wave) {
+                                            set(w.copy(visual = v.copy(wave = it)))
+                                        }
+                                    }
+                                }
+                            }
+                            is Visual.Meters -> {
+                                Field("Style") {
+                                    OptionChips(MetersStyle.entries.map { it to it.title }, v.style) {
+                                        set(w.copy(visual = v.copy(style = it)))
+                                    }
+                                }
+                            }
+                            else -> {}
                         }
-                        if (t.kind == Kind.PROGRESS) {
-                            val currentLook = w.progressLook(viewLook)
-                            val styles = if (t.isMultiProgress) {
-                                listOf(ProgressLook.BAR to "Bars", ProgressLook.GRAPH to "Graph")
-                            } else {
-                                ProgressLook.entries.filter { it != ProgressLook.GRAPH || t.hasGraph }.map { it to it.title }
-                            }
-                            Field("Style") {
-                                OptionChips(styles, currentLook) { picked ->
-                                    val stored = when {
-                                        t.isMultiProgress -> if (picked == ProgressLook.BAR) null else picked.key
-                                        picked == ProgressLook.FILL && !t.web -> null
-                                        else -> picked.key
-                                    }
-                                    set(w.withOpt("look", stored))
-                                }
-                            }
-                            if (currentLook == ProgressLook.FILL && !t.isMultiProgress) {
-                                val defDir = t.defaultFillDir
-                                Field("Fill direction") {
-                                    Choice(listOf("up" to "Up", "down" to "Down", "right" to "Right", "left" to "Left"), w.opt("dir") ?: defDir) {
-                                        set(w.withOpt("dir", if (it == defDir && !t.web) null else it))
-                                    }
-                                }
-                                Field("Fill edge") {
-                                    Choice(listOf(false to "Flat", true to "Wave"), w.opt("wave") == "1") {
-                                        set(w.withOpt("wave", if (it) "1" else null))
-                                    }
-                                }
-                            }
-                        }
-                        if (t.hasColor) {
+                        if (w.visual.hasColor) {
+                            val isWebLike = primary?.isWebLike == true
+                            val isHa = primary is Source.Ha
                             Field("Color") {
                                 Column {
-                                    if (t.web) {
-                                        Choice(listOf(true to if (t.ha) "Auto" else "Endpoint", false to "Own"), w.color == AUTO_COLOR) {
-                                            set(w.copy(color = if (it) AUTO_COLOR else "primary"))
+                                    if (isWebLike) {
+                                        Choice(listOf(true to if (isHa) "Auto" else "Endpoint", false to "Own"), w.look.color == AUTO_COLOR) {
+                                            set(w.copy(look = w.look.copy(color = if (it) AUTO_COLOR else "primary")))
                                         }
                                         Spacer(Modifier.height(14.dp))
                                     }
-                                    if (w.color != AUTO_COLOR || !t.web) {
-                                        val toned = w.supportsTone(viewLook)
+                                    if (w.look.color != AUTO_COLOR || !isWebLike) {
+                                        val toned = w.visual.supportsTone(viewLook)
                                         val colors = remember { ROLE_COLORS + COLOR_PRESETS.map { hex(it) } }
                                         BalancedSwatchGrid(colors, preferredSize = 38.dp, minSize = 36.dp, gap = 8.dp) { key, swatchSize ->
                                             val ac = widgetColors(key)
                                             val dim = toned && w.tone == Tone.DIM
-                                            Swatch(if (dim) ac.container else ac.fill, key == w.color, if (dim) ac.onContainer else ac.onFill, size = swatchSize, dot = dim) { set(w.copy(color = key)) }
+                                            Swatch(if (dim) ac.container else ac.fill, key == w.look.color, if (dim) ac.onContainer else ac.onFill, size = swatchSize, dot = dim) {
+                                                set(w.copy(look = w.look.copy(color = key)))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                        if (w.supportsTone(viewLook)) {
+                        if (w.visual.supportsTone(viewLook)) {
+                            val isWebLike = primary?.isWebLike == true
+                            val isHa = primary is Source.Ha
                             Field("Tone") {
-                                if (t.web) {
-                                    Choice(listOf(null to if (t.ha) "Auto" else "Endpoint", "bright" to "Bright", "dim" to "Dim", "flat" to "Flat"), w.opt("tone")) {
-                                        set(w.withOpt("tone", it))
+                                if (isWebLike) {
+                                    Choice(listOf(null to if (isHa) "Auto" else "Endpoint", Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.look.tone) {
+                                        set(w.copy(look = w.look.copy(tone = it)))
                                     }
                                 } else {
                                     Choice(listOf(Tone.BRIGHT to "Bright", Tone.DIM to "Dim", Tone.FLAT to "Flat"), w.tone) {
-                                        set(w.withTone(it))
+                                        set(w.copy(look = w.look.copy(tone = it)))
                                     }
                                 }
                             }
                         }
-                        if (t.hasShape) {
-                            val toggle = t.kind == Kind.TOGGLE
-                            Field("Shape") { ShapePicker(SHAPE_COUNT, w.shape, widgetColors(w.color).container) { set(w.copy(shape = it)) } }
-                            if (toggle) {
-                                val different = w.opt("shapeOn") != null && w.shapeOn != w.shape
+                        if (w.visual.hasShape) {
+                            val toggle = w.visual as? Visual.Toggle
+                            Field("Shape") { ShapePicker(SHAPE_COUNT, w.look.shape, widgetColors(w.look.color).container) { set(w.copy(look = w.look.copy(shape = it))) } }
+                            if (toggle != null) {
+                                val different = toggle.shapeOn != null && toggle.shapeOn != w.look.shape
                                 SwitchLine("Different shape when on", different) { on ->
-                                    set(w.withOpt("shapeOn", if (on) "${(w.shape + 1) % SHAPE_COUNT}" else null))
+                                    set(w.copy(visual = toggle.copy(shapeOn = if (on) (w.look.shape + 1) % SHAPE_COUNT else null)))
                                 }
                                 if (different) {
                                     Field("Shape when on") {
-                                        ShapePicker(SHAPE_COUNT, w.shapeOn, widgetColors(w.color).fill) {
-                                            set(w.withOpt("shapeOn", if (it == w.shape) null else "$it"))
+                                        ShapePicker(SHAPE_COUNT, toggle.shapeOn ?: w.look.shape, widgetColors(w.look.color).fill) {
+                                            set(w.copy(visual = toggle.copy(shapeOn = if (it == w.look.shape) null else it)))
                                         }
                                     }
                                 }
@@ -508,20 +703,34 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                     }
 
                     InspectorPage.BEHAVIOR -> {
-                        val supportsIconTap = t.hasDefaultIconTap ||
-                            ((t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS) && (view?.onIconPress != null || w.configuredAction("icon") != null))
-                        if (supportsIconTap) {
-                            SwitchLine("Tap icon", w.iconTapEnabled, description = t.iconTapDescription) { set(w.withIconTap(it)) }
+                        val slider = w.visual as? Visual.Slider
+                        val caps = haCaps ?: primary?.staticCaps()
+                        val supportsIconTap = slider != null && (caps?.toggle != null || (primary is Source.Web && (primary.onIconPress != null || view?.onIconPress != null)))
+                        if (supportsIconTap && slider != null) {
+                            SwitchLine("Tap icon", slider.iconTap != IconTapMode.OFF) { on ->
+                                set(w.copy(visual = slider.copy(iconTap = if (on) IconTapMode.AUTO else IconTapMode.OFF)))
+                            }
                         }
-                        if (t.canConfirm) {
+                        if (w.visual.canConfirm) {
                             val resolved = w.withPlugin(deck.plugins)
-                            val source = resolved.copy(opts = resolved.opts - "confirm").confirms(view)
-                            SwitchLine("Confirm taps", resolved.confirms(view)) { set(w.withOpt("confirm", if (it == source) null else if (it) "1" else "0")) }
+                            val defConfirm = (resolved.visual.primarySource as? Source.Web)?.defaultConfirm == true || view?.confirm == true
+                            val currentConfirm = w.confirms(defConfirm)
+                            SwitchLine("Confirm taps", currentConfirm) { on ->
+                                val nextVal = if (on == defConfirm) null else on
+                                val nextVisual = when (val v = w.visual) {
+                                    is Visual.Button -> v.copy(confirm = nextVal)
+                                    is Visual.Toggle -> v.copy(confirm = nextVal)
+                                    else -> v
+                                }
+                                set(w.copy(visual = nextVisual))
+                            }
                         }
-                        if (t == WidgetType.PC_KEYS && w.opt("mode") != "text") {
-                            SwitchLine("Hold while pressed", w.opt("hold") == "1") { set(w.withOpt("hold", if (it) "1" else null)) }
+                        if (primary is Source.Desktop && primary.what == DesktopControl.KEYS && primary.mode != "text") {
+                            SwitchLine("Hold while pressed", primary.hold) {
+                                set(w.copy(visual = w.visual.withPrimarySource(primary.copy(hold = it))))
+                            }
                         }
-                        if (t.ha) {
+                        if (primary is Source.Ha) {
                             HaAdvancedRow(w, ::set)
                         }
                     }
@@ -529,73 +738,182 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
             }
         }
     }
-    if (picking) GlyphPicker(w.opt("glyph"), onDismiss = { picking = false }) { set(w.withOpt("glyph", it)); picking = false }
-    if (pickingBadge) GlyphPicker(w.opt("badgeGlyph"), onDismiss = { pickingBadge = false }) { set(w.withOpt("badgeGlyph", it)); pickingBadge = false }
+
+    if (picking) GlyphPicker(w.look.glyph, onDismiss = { picking = false }) { set(w.copy(look = w.look.copy(glyph = it))); picking = false }
+    if (pickingBadge) GlyphPicker(w.look.badgeGlyph, onDismiss = { pickingBadge = false }) { set(w.copy(look = w.look.copy(badgeGlyph = it))); pickingBadge = false }
+
+    editingPreset?.let { preset ->
+        val panel = w.visual as? Visual.Panel
+        if (panel != null) {
+            val target = preset.target ?: panel.main
+            val currentLive = target?.let { t -> deck.web.states[t.stateKey()]?.toLiveState(t, online = true) }
+            PresetEditorDialog(
+                initial = preset,
+                target = target,
+                currentLive = currentLive,
+                onDismiss = { editingPreset = null },
+                onSave = { updated ->
+                    set(w.copy(visual = panel.copy(items = panel.items.map { if (it.id == updated.id) updated else it })))
+                    editingPreset = null
+                },
+                onDelete = {
+                    set(w.copy(visual = panel.copy(items = panel.items.filterNot { it.id == preset.id })))
+                    editingPreset = null
+                },
+            )
+        }
+    }
+
+    if (addingItem) {
+        AddCompositeItemDialog(hub, deck, w, onDismiss = { addingItem = false }) { item ->
+            when (val v = w.visual) {
+                is Visual.Panel -> set(w.copy(visual = v.copy(items = v.items + item)))
+                is Visual.Meters -> if (item is Item.Slot) set(w.copy(visual = v.copy(items = v.items + item)))
+                else -> {}
+            }
+            if (item is Item.Preset) editingPreset = item
+        }
+    }
+}
+
+@Composable
+private fun DesktopCompositeItemRow(
+    item: Item,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onEdit: () -> Unit,
+    onMove: (Int) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val title = when (item) {
+        is Item.Preset -> item.label.ifBlank {
+            listOfNotNull(
+                if (item.off) "Off" else null,
+                item.level?.let { "${(it * 100f).roundToInt()}%" },
+                item.kelvin?.let { "${it}K" },
+                item.rgb,
+            ).joinToString(" · ").ifBlank { "Preset" }
+        }
+        is Item.Slot -> item.label.ifBlank { item.source.defaultTitle() }
+    }
+    val sub = when (item) {
+        is Item.Preset -> listOfNotNull(
+            if (item.off) "Off" else null,
+            item.level?.let { "${(it * 100f).roundToInt()}%" },
+            item.kelvin?.let { "${it}K" },
+            item.rgb,
+        ).joinToString(" · ")
+        is Item.Slot -> if (item.op != SlotOp.DEFAULT) item.op.name.lowercase().replaceFirstChar { it.uppercase() } else ""
+    }
+    val dotColor = (item as? Item.Preset)?.let { p ->
+        val h = p.rgb ?: p.kelvin?.let { kelvinToHex(it) }
+        h?.let { parseHex(it) }?.let { androidx.compose.ui.graphics.Color(it) }
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
+            .clickable(onClick = onEdit).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dotColor != null) {
+            Box(Modifier.size(16.dp).clip(CircleShape).background(dotColor).border(1.dp, c.outlineVariant, CircleShape))
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty() && sub != title) {
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (canMoveUp) IconAction(Res.drawable.ic_g_arrow_upward, "Move up") { onMove(-1) }
+        if (canMoveDown) IconAction(Res.drawable.ic_g_arrow_downward, "Move down") { onMove(1) }
+        IconAction(Res.drawable.ic_delete, "Remove", onClick = onDelete)
+    }
 }
 
 private fun desktopHasContent(w: Widget): Boolean {
-    val t = w.type
-    return t == WidgetType.TEXT || t == WidgetType.WEB_TEXT || t == WidgetType.HA_VALUE ||
-        t.hasLabel || t.hasIcon || t.isSlider || t == WidgetType.CLOCK || t.ai || t == WidgetType.HA_METER || t == WidgetType.WEB_PROGRESS
+    val v = w.visual
+    val primary = v.primarySource
+    return v is Visual.Text || v is Visual.Value || v is Visual.Clock ||
+        v.hasLabel || v.hasIcon || v is Visual.Slider || v is Visual.Meter || v is Visual.Meters ||
+        (v is Visual.Panel && v.main != null) ||
+        primary is Source.Ai
 }
 
-private fun desktopHasAppearance(w: Widget): Boolean {
-    val t = w.type
-    return t.hasColor || t.hasShape || t.isSlider || t.kind == Kind.PROGRESS || t.compatibleViews().size > 1
+private fun desktopHasAppearance(w: Widget, haCaps: Caps?): Boolean {
+    val v = w.visual
+    return v.hasColor || v.hasShape || v is Visual.Slider || v is Visual.Meter || v is Visual.Meters ||
+        (v is Visual.Panel && v.main != null) || w.compatibleVisuals(haCaps).size > 1
 }
 
-private fun desktopHasBehavior(w: Widget, view: dev.ryly.deck.web.ViewState?): Boolean {
-    val t = w.type
-    val iconTap = t.hasDefaultIconTap ||
-        ((t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS) && (view?.onIconPress != null || w.configuredAction("icon") != null))
-    return iconTap || t.canConfirm || (t == WidgetType.PC_KEYS && w.opt("mode") != "text") || t.ha
+private fun desktopHasBehavior(w: Widget, view: dev.ryly.deck.web.ViewState?, haCaps: Caps?): Boolean {
+    val primary = w.visual.primarySource
+    val caps = haCaps ?: primary?.staticCaps()
+    val iconTap = w.visual is Visual.Slider && (caps?.toggle != null || (primary is Source.Web && (primary.onIconPress != null || view?.onIconPress != null)))
+    val keysHold = primary is Source.Desktop && primary.what == DesktopControl.KEYS && primary.mode != "text"
+    return iconTap || w.visual.canConfirm || keysHold || primary is Source.Ha
 }
 
 private fun desktopContentSummary(w: Widget): String {
-    val t = w.type
+    val v = w.visual
     val parts = mutableListOf<String>()
-    if (t == WidgetType.CLOCK) {
-        if (w.opt("date") != "0") parts += "Date"
-        if (w.opt("ampm") != "0") parts += "AM/PM"
+    if (v is Visual.Clock) {
+        if (v.showDate) parts += "Date"
+        if (v.showAmPm) parts += "AM/PM"
         return parts.ifEmpty { listOf("Time only") }.joinToString(" · ")
     }
-    if (t.hasLabel && w.showLabel) parts += "Label"
-    if (t.hasIcon && w.showIcon) parts += "Icon"
-    if (t.hasIcon && w.showBadge) parts += "Badge"
-    if (t.isSlider && w.alwaysShowValue) parts += "Value"
-    if (t == WidgetType.OBS_VOLUME && w.opt("meter") == "1") parts += "Levels"
-    if (t.ai && w.opt("pace") == "1") parts += "Pace"
+    if (v.hasLabel && w.look.showLabel) parts += "Label"
+    if (v.hasIcon && w.look.showIcon) parts += "Icon"
+    if (v.hasIcon && w.look.showBadge) parts += "Badge"
+    if (v is Visual.Slider && v.alwaysShowValue) parts += "Value"
+    if (v is Visual.Slider && v.source is Source.Obs && v.showMeter) parts += "Levels"
+    if (v is Visual.Meter && v.source is Source.Ai && v.showPace) parts += "Pace"
+    if (v is Visual.Meters && v.items.any { it.source is Source.Ai } && v.showPace) parts += "Pace"
     return parts.ifEmpty { listOf("Minimal") }.joinToString(" · ")
 }
 
 private fun desktopAppearanceSummary(w: Widget, view: dev.ryly.deck.web.ViewState?): String {
-    val t = w.type
+    val v = w.visual
+    val viewLook = view?.look?.let { ProgressLook.of(it) }
     val parts = mutableListOf<String>()
-    if (t.isSlider) parts += w.sliderLook.title
-    if (t.kind == Kind.PROGRESS) parts += w.progressLook(view?.look).title
-    if (w.supportsTone(view?.look)) {
-        val toneLabel = if (t.web && w.opt("tone") == null) (if (t.ha) "Auto" else "Endpoint") else w.tone.name.lowercase().replaceFirstChar { it.uppercase() }
+    when (v) {
+        is Visual.Slider -> parts += v.style.title
+        is Visual.Meter -> parts += v.effectiveStyle(viewLook).title
+        is Visual.Meters -> parts += v.style.title
+        is Visual.Panel -> parts += v.arrange.title
+        else -> {}
+    }
+    val primary = v.primarySource
+    val isWebLike = primary?.isWebLike == true
+    val isHa = primary is Source.Ha
+    if (v.supportsTone(viewLook)) {
+        val toneLabel = if (isWebLike && w.look.tone == null) (if (isHa) "Auto" else "Endpoint") else w.tone.title
         parts += toneLabel
     }
-    if (t.hasColor) {
+    if (v.hasColor) {
         parts += when {
-            t.web && w.color == AUTO_COLOR -> if (t.ha) "Auto" else "Endpoint"
-            w.color.startsWith("#") -> "Custom"
-            else -> w.color.replaceFirstChar { it.uppercase() }
+            isWebLike && w.look.color == AUTO_COLOR -> if (isHa) "Auto" else "Endpoint"
+            w.look.color.startsWith("#") -> "Custom"
+            else -> w.look.color.replaceFirstChar { it.uppercase() }
         }
     }
     return parts.joinToString(" · ")
 }
 
-private fun desktopBehaviorSummary(deck: DeckConn, w: Widget, view: dev.ryly.deck.web.ViewState?): String {
-    val t = w.type
+private fun desktopBehaviorSummary(deck: DeckConn, w: Widget, view: dev.ryly.deck.web.ViewState?, haCaps: Caps?): String {
+    val primary = w.visual.primarySource
+    val caps = haCaps ?: primary?.staticCaps()
     val parts = mutableListOf<String>()
-    val supportsIconTap = t.hasDefaultIconTap ||
-        ((t == WidgetType.WEB_SLIDER || t == WidgetType.WEB_PROGRESS) && (view?.onIconPress != null || w.configuredAction("icon") != null))
-    if (supportsIconTap && w.iconTapEnabled) parts += "Tap icon"
-    if (t.canConfirm && w.withPlugin(deck.plugins).confirms(view)) parts += "Confirm taps"
-    if (t == WidgetType.PC_KEYS && w.opt("mode") != "text" && w.opt("hold") == "1") parts += "Hold"
-    if (t.ha && (w.opt("service") != null || w.opt("template") != null)) parts += "Advanced"
+    val slider = w.visual as? Visual.Slider
+    val supportsIconTap = slider != null && (caps?.toggle != null || (primary is Source.Web && (primary.onIconPress != null || view?.onIconPress != null)))
+    if (supportsIconTap && slider?.iconTap != IconTapMode.OFF) parts += "Tap icon"
+    if (w.visual.canConfirm) {
+        val resolved = w.withPlugin(deck.plugins)
+        val defConfirm = (resolved.visual.primarySource as? Source.Web)?.defaultConfirm == true || view?.confirm == true
+        if (w.confirms(defConfirm)) parts += "Confirm taps"
+    }
+    if (primary is Source.Desktop && primary.what == DesktopControl.KEYS && primary.mode != "text" && primary.hold) parts += "Hold"
+    if (primary is Source.Ha && (primary.service != null || primary.template != null)) parts += "Advanced"
     return parts.ifEmpty { listOf("Default") }.joinToString(" · ")
 }
 
@@ -652,46 +970,50 @@ internal fun LocalText(
 }
 
 /** The widget acts on another desktop paired with the deck: only that desktop (or the deck) can set it up. */
-private fun otherDesktop(hub: Hub, w: Widget) = w.src != null && w.src != hub.config.pcId
+private fun otherDesktop(hub: Hub, w: Widget) = w.desktopId != null && w.desktopId != hub.config.pcId
 
 @Composable
 private fun OtherDesktopNote(deck: DeckConn, w: Widget) {
-    val other = deck.info?.desktops?.find { it.id == w.src }?.name
+    val other = deck.info?.desktops?.find { it.id == w.desktopId }?.name
     Text("Set up on ${other ?: "that desktop"} or the deck", color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** What an OBS widget acts on, picked from this desktop's OBS. */
 @Composable
-private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
+private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, src: Source.Obs, set: (Widget) -> Unit) {
     if (otherDesktop(hub, w)) { OtherDesktopNote(deck, w); return }
     val nav = LocalAppNav.current
     val obs by hub.obs.state.collectAsState()
     val problem by hub.obs.problem.collectAsState()
-    val scene = w.opt("scene")
-    when (w.type) {
-        WidgetType.OBS_SCENE -> Field("Scene") {
-            PickMenu(Res.drawable.ic_g_slideshow, scene, obs.scenes.map { it.name }) { set(w.withOpt("scene", it)) }
+    fun updateSrc(next: Source.Obs) = set(w.copy(visual = w.visual.withPrimarySource(next)))
+    when (src.what) {
+        ObsControl.SCENE -> Field("Scene") {
+            PickMenu(Res.drawable.ic_g_slideshow, src.scene, obs.scenes.map { it.name }) { updateSrc(src.copy(scene = it)) }
         }
-        WidgetType.OBS_SOURCE -> {
+        ObsControl.SOURCE -> {
             Field("Scene") {
-                PickMenu(Res.drawable.ic_g_slideshow, scene, obs.scenes.map { it.name }) { n ->
-                    val keep = obs.source(n, w.opt("source")) != null
-                    set(w.withOpt("scene", n).withOpt("source", if (keep) w.opt("source") else null))
+                PickMenu(Res.drawable.ic_g_slideshow, src.scene, obs.scenes.map { it.name }) { n ->
+                    val keep = obs.source(n, src.name) != null
+                    updateSrc(src.copy(scene = n, name = if (keep) src.name else null))
                 }
             }
-            if (scene != null) Field("Source") {
-                PickMenu(Res.drawable.ic_g_layers, w.opt("source"), obs.scenes.find { it.name == scene }?.sources?.map { it.name }.orEmpty()) {
-                    set(w.withOpt("source", it))
+            src.scene?.let { sc ->
+                Field("Source") {
+                    PickMenu(Res.drawable.ic_g_layers, src.name, obs.scenes.find { it.name == sc }?.sources?.map { it.name }.orEmpty()) {
+                        updateSrc(src.copy(name = it))
+                    }
                 }
             }
         }
-        WidgetType.OBS_VOLUME -> {
+        ObsControl.INPUT -> {
             Field("Input") {
-                PickMenu(Res.drawable.ic_g_graphic_eq, w.opt("input"), obs.inputs.map { it.name }) { set(w.withOpt("input", it)) }
+                PickMenu(Res.drawable.ic_g_graphic_eq, src.name, obs.inputs.map { it.name }) { updateSrc(src.copy(name = it)) }
             }
         }
-        WidgetType.OBS_TIMER -> Field("Shows") {
-            Choice(dev.ryly.deck.protocol.ObsTimer.entries.map { it to it.title }, dev.ryly.deck.protocol.ObsTimer.of(w.opt("of"))) { set(w.withOpt("of", it.key)) }
+        ObsControl.TIMER -> Field("Shows") {
+            Choice(dev.ryly.deck.protocol.ObsTimer.entries.map { it to it.title }, dev.ryly.deck.protocol.ObsTimer.of(src.of)) {
+                updateSrc(src.copy(of = it.key))
+            }
         }
         else -> {}
     }
@@ -704,41 +1026,29 @@ private fun ObsFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit
     }
 }
 
-/** Which limit(s) an AI usage widget shows, picked from this desktop's hub in a popup. */
+/** Which limit a single AI usage widget shows, picked from this desktop's hub in a popup. */
 @Composable
-private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
+private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, src: Source.Ai, set: (Widget) -> Unit) {
     if (otherDesktop(hub, w)) { OtherDesktopNote(deck, w); return }
     val nav = LocalAppNav.current
     val ai by hub.ai.state.collectAsState()
     val c = MaterialTheme.colorScheme
     var picking by remember(w.id) { mutableStateOf(false) }
-    val isMulti = w.type == WidgetType.AI_MULTI
-    val pickedLimits = remember(w.opt("items")) { parseAiLimits(w.opt("items")) }
-    val current = if (isMulti) {
-        if (pickedLimits.isEmpty()) "Auto" else if (pickedLimits.size == 1) (pickedLimits[0].title ?: "1 limit") else "${pickedLimits.size} limits"
-    } else {
-        ai.find(w.opt("ai"), w.opt("win"), w.opt("acct"))?.second?.title
-            ?: w.opt("title")
-            ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(w.opt("ai"), w.opt("win"))
-    }
-    Field(if (isMulti) "Limits" else "Limit") {
+    fun updateSrc(next: Source.Ai) = set(w.copy(visual = w.visual.withPrimarySource(next)))
+    val current = ai.find(src.provider, src.window, src.account)?.second?.title
+        ?: src.fallbackTitle
+        ?: dev.ryly.deck.protocol.aiWindowFallbackTitle(src.provider, src.window)
+    Field("Limit") {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
                 .clickable { picking = true }.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Ico(if (isMulti) Res.drawable.ic_g_auto_awesome else aiProviderIcon(w.opt("ai")), tint = c.onSurface)
+            Ico(aiProviderIcon(src.provider), tint = c.onSurface)
             Spacer(Modifier.width(12.dp))
             Text(current ?: "Choose", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (isMulti && pickedLimits.isNotEmpty()) {
-                IconAction(Res.drawable.ic_close, "Auto") { set(w.withOpt("items", null)) }
-            } else {
-                Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant)
-            }
+            Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant)
         }
-    }
-    Field("Shows") {
-        Choice(listOf(true to "Left", false to "Used"), w.opt("show") != "used") { set(w.withOpt("show", if (it) null else "used")) }
     }
     val problem = when {
         !hub.config.ai.enabled -> "AI usage is off in Integrations"
@@ -752,114 +1062,17 @@ private fun AiFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit)
         Text(problem, color = c.onSurfaceVariant)
     }
     if (picking) {
-        if (isMulti) {
-            AiMultiLimitPickerDialog(ai, w, problem, onDismiss = { picking = false }) { next ->
-                set(w.withOpt("items", encodeAiLimits(next)))
-            }
-        } else {
-            AiLimitPickerDialog(ai, w, problem, onDismiss = { picking = false }) { provider, winId, acct, title ->
-                set(w.withOpt("ai", provider).withOpt("win", winId).withOpt("acct", acct).withOpt("title", title))
-                picking = false
-            }
+        AiLimitPickerDialog(ai, src, problem, onDismiss = { picking = false }) { provider, winId, acct, title ->
+            updateSrc(src.copy(provider = provider, window = winId, account = acct, fallbackTitle = title))
+            picking = false
         }
     }
 }
 
 @Composable
-private fun AiMultiLimitPickerDialog(
-    ai: dev.ryly.deck.protocol.AiState,
-    w: Widget,
-    problem: String?,
-    onDismiss: () -> Unit,
-    onChange: (List<AiLimitRef>) -> Unit,
-) {
-    val c = MaterialTheme.colorScheme
-    var query by remember { mutableStateOf("") }
-    val q = query.trim()
-    val providers = ai.accounts.groupingBy { it.provider }.eachCount()
-    val all = ai.accounts.flatMap { a ->
-        val multi = (providers[a.provider] ?: 0) > 1
-        a.windows.map { win -> Triple(a, win, multi) }
-    }
-    val results = all.filter { (a, win, _) ->
-        val hay = "${win.title} ${dev.ryly.deck.protocol.aiProviderName(a.provider)} ${a.email.orEmpty()} ${win.id}"
-        q.isEmpty() || q.split(' ').filter { it.isNotEmpty() }.all { hay.contains(it, ignoreCase = true) }
-    }
-    val grouped = results.groupBy { it.first.provider }
-    val selected = parseAiLimits(w.opt("items"))
-    val left = w.opt("show") != "used"
-    fun isSel(provider: String, winId: String, email: String?) = selected.any { it.matches(provider, winId, email) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            OutlinedTextField(
-                query, { query = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("Search limits") }, leadingIcon = { Ico(Res.drawable.ic_search) }, shape = CircleShape,
-            )
-        },
-        text = {
-            Box(Modifier.width(440.dp).height(380.dp)) {
-                when {
-                    results.isEmpty() && problem != null -> Text(problem, color = c.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
-                    results.isEmpty() -> Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center), tint = c.onSurfaceVariant, size = 48.dp)
-                    else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        grouped.forEach { (provider, items) ->
-                            item(key = "provider:$provider") {
-                                Text(
-                                    dev.ryly.deck.protocol.aiProviderName(provider),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = c.primary,
-                                    modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp),
-                                )
-                            }
-                            items.forEach { (a, win, multi) ->
-                                val sel = isSel(a.provider, win.id, a.email)
-                                val pct = (if (left) 100f - win.used else win.used).roundToInt().coerceIn(0, 100)
-                                item(key = "${a.provider}|${a.email}|${win.id}") {
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                                            .background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
-                                            .clickable {
-                                                val next = if (sel) {
-                                                    selected.filterNot { it.matches(a.provider, win.id, a.email) }
-                                                } else {
-                                                    selected + AiLimitRef(a.provider, win.id, if (multi) a.email else null, win.title)
-                                                }
-                                                onChange(next)
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Ico(if (sel) Res.drawable.ic_check else aiProviderIcon(a.provider), tint = if (sel) c.onSecondaryContainer else c.onSurfaceVariant)
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(win.title, color = if (sel) c.onSecondaryContainer else c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (multi && !a.email.isNullOrBlank()) {
-                                                Text(a.email!!, color = if (sel) c.onSecondaryContainer.copy(alpha = 0.75f) else c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                        Text("$pct% ${if (left) "left" else "used"}", color = if (sel) c.onSecondaryContainer else c.onSurfaceVariant, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (selected.isNotEmpty()) TextButton({ onChange(emptyList()) }) { Text("Use auto") }
-                TextButton(onDismiss) { Text("Done") }
-            }
-        },
-    )
-}
-
-@Composable
 private fun AiLimitPickerDialog(
     ai: dev.ryly.deck.protocol.AiState,
-    w: Widget,
+    src: Source.Ai,
     problem: String?,
     onDismiss: () -> Unit,
     onPick: (provider: String, winId: String, acct: String?, title: String) -> Unit,
@@ -877,7 +1090,7 @@ private fun AiLimitPickerDialog(
         q.isEmpty() || q.split(' ').filter { it.isNotEmpty() }.all { hay.contains(it, ignoreCase = true) }
     }
     val grouped = results.groupBy { it.first.provider }
-    val left = w.opt("show") != "used"
+    val left = true
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -902,7 +1115,7 @@ private fun AiLimitPickerDialog(
                                 )
                             }
                             items.forEach { (a, win, multi) ->
-                                val sel = w.opt("ai") == a.provider && w.opt("win") == win.id && (w.opt("acct") == null || w.opt("acct") == a.email)
+                                val sel = src.provider == a.provider && src.window == win.id && (src.account == null || src.account == a.email)
                                 val pct = (if (left) 100f - win.used else win.used).roundToInt().coerceIn(0, 100)
                                 item(key = "${a.provider}|${a.email}|${win.id}") {
                                     Row(
@@ -975,12 +1188,13 @@ private fun PickMenu(icon: DrawableResource, current: String?, options: List<Str
 }
 
 @Composable
-private fun CommandField(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
+private fun CommandField(hub: Hub, deck: DeckConn, w: Widget, src: Source.Desktop, set: (Widget) -> Unit) {
     if (otherDesktop(hub, w)) { Field("Command") { OtherDesktopNote(deck, w) }; return }
     val commands = hub.config.commands
-    val current = commands.find { it.id == w.opt("cmd") }
+    val current = commands.find { it.id == src.arg }
     var open by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CommandDto?>(null) }
+    fun setCmd(id: String) = set(w.copy(visual = w.visual.withPrimarySource(src.copy(arg = id))))
     Field("Command") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box {
@@ -995,7 +1209,7 @@ private fun CommandField(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> U
                 }
                 androidx.compose.material3.DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp)) {
                     commands.forEach { cmd ->
-                        DropdownMenuItem({ Text(cmd.name) }, { set(w.withOpt("cmd", cmd.id)); open = false }, leadingIcon = { Ico(Res.drawable.ic_g_terminal) })
+                        DropdownMenuItem({ Text(cmd.name) }, { setCmd(cmd.id); open = false }, leadingIcon = { Ico(Res.drawable.ic_g_terminal) })
                     }
                     DropdownMenuItem({ Text("New command") }, { editing = CommandDto(UUID.randomUUID().toString(), "", ""); open = false }, leadingIcon = { Ico(Res.drawable.ic_add) })
                 }
@@ -1012,7 +1226,7 @@ private fun CommandField(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> U
     editing?.let { e ->
         CommandDialog(e, onDismiss = { editing = null }) { saved ->
             hub.saveCommand(saved)
-            set(w.withOpt("cmd", saved.id))
+            setCmd(saved.id)
             editing = null
         }
     }
@@ -1041,13 +1255,14 @@ fun CommandDialog(initial: CommandDto, onDismiss: () -> Unit, onSave: (CommandDt
 }
 
 @Composable
-private fun KeysFields(w: Widget, set: (Widget) -> Unit) {
-    val text = w.opt("mode") == "text"
-    Field("Sends") { Choice(listOf(false to "Shortcut", true to "Text"), text) { set(w.withOpt("mode", if (it) "text" else null)) } }
+private fun KeysFields(w: Widget, src: Source.Desktop, set: (Widget) -> Unit) {
+    val text = src.mode == "text"
+    fun updateSrc(next: Source.Desktop) = set(w.copy(visual = w.visual.withPrimarySource(next)))
+    Field("Sends") { Choice(listOf(false to "Shortcut", true to "Text"), text) { updateSrc(src.copy(mode = if (it) "text" else null)) } }
     if (text) {
-        LocalText("Text", w.id, w.opt("text").orEmpty(), 2000, singleLine = false) { set(w.withOpt("text", it.ifEmpty { null })) }
+        LocalText("Text", w.id, src.arg.orEmpty(), 2000, singleLine = false) { updateSrc(src.copy(arg = it.ifEmpty { null })) }
     } else {
-        Field("Shortcut") { KeyRecorder(w.opt("keys")) { set(w.withOpt("keys", it)) } }
+        Field("Shortcut") { KeyRecorder(src.arg) { updateSrc(src.copy(arg = it)) } }
     }
 }
 

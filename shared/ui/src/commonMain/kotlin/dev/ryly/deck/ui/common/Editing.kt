@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
 import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.supportsTone
 import dev.ryly.deck.res.*
 
 /** Sizes and timings shared by the deck's edit mode and the desktop editor. */
@@ -51,7 +52,7 @@ object EditSpec {
 }
 
 /** A widget with no background of its own (a flat tone). */
-val Widget.isFlat get() = type.toned && tone == Tone.FLAT
+val Widget.isFlat get() = visual.supportsTone() && tone == Tone.FLAT
 
 /** A widget lifted off the grid, following the pointer: shadow, focus ring, slightly enlarged. */
 @Composable

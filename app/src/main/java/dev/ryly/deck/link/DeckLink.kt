@@ -18,6 +18,7 @@ import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.Event
 import dev.ryly.deck.protocol.MDNS_TYPE
 import dev.ryly.deck.protocol.ObsState
+import dev.ryly.deck.protocol.PROTOCOL_VERSION
 import dev.ryly.deck.protocol.obsFaderToDb
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.protocol.WS_PATH
@@ -57,6 +58,8 @@ data class FoundPc(val id: String?, val name: String, val host: String, val port
 class PcConn(pc: PairedPc) {
     var pc by mutableStateOf(pc); internal set
     var status by mutableStateOf(LinkStatus.OFFLINE); internal set
+    /** Peer protocol version reported in Welcome; edits from < PROTOCOL_VERSION are refused. */
+    var protocolVersion by mutableStateOf(0); internal set
     var commands by mutableStateOf<List<CommandDto>>(emptyList()); internal set
     /** StateKeys -> (value, on). */
     val values = mutableStateMapOf<String, Pair<Float?, Boolean?>>()
@@ -193,7 +196,7 @@ class DeckLink(
     fun pushLayout(l: DeckMsg.Layout) {
         if (l == layout) return
         layout = l
-        online().forEach { send(it, l) }
+        online().filter { it.protocolVersion >= PROTOCOL_VERSION }.forEach { send(it, l) }
     }
 
     /** Sends [m] to connected desktops if it changed, and to every desktop that connects later. */
@@ -391,6 +394,7 @@ class DeckLink(
                         is PcMsg.Welcome -> {
                             if (m.pcId != c.pc.id) break // someone else's desktop on this address
                             online = true
+                            c.protocolVersion = m.version
                             c.address = host to port
                             c.status = LinkStatus.ONLINE
                             c.viaUsb = usb
@@ -400,7 +404,7 @@ class DeckLink(
                                 persist()
                             }
                             info?.let { send(c, it) }
-                            layout?.let { send(c, it) }
+                            if (m.version >= PROTOCOL_VERSION) layout?.let { send(c, it) }
                             live?.let { send(c, it) }
                             retained.values.forEach { send(c, it) }
                         }
@@ -416,7 +420,7 @@ class DeckLink(
                         is PcMsg.Installed -> c.installed = m.plugins
                         is PcMsg.Watching -> c.watching = m.on
                         is PcMsg.Result -> if (!m.ok) invokeWidget[m.id]?.let { failed[it] = System.currentTimeMillis() }
-                        is PcMsg.Edit -> onEdit(m.op)
+                        is PcMsg.Edit -> if (c.protocolVersion >= PROTOCOL_VERSION) onEdit(m.op)
                         // Older desktops say so only in the reason.
                         is PcMsg.Denied -> { if (online || m.unpaired || m.reason.startsWith("Unpaired")) unpairedRemotely(c); break }
                         is PcMsg.PairPending, is PcMsg.Paired -> break

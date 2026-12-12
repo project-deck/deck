@@ -11,6 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
@@ -44,6 +48,7 @@ import dev.ryly.deck.ui.common.SettingRow
 import dev.ryly.deck.ui.common.SliderRow
 import dev.ryly.deck.ui.common.SetupRow
 import dev.ryly.deck.ui.common.SwitchRow
+import dev.ryly.deck.ui.common.UpdatesGroup
 import dev.ryly.deck.ui.common.autoFocus
 import dev.ryly.deck.ui.common.openChoice
 
@@ -72,7 +77,8 @@ fun SettingsScreen(state: TvState) {
             onClose = { state.layer = Layer.HOME },
             links = listOf(SettingsLink(Res.drawable.ic_settings, "TV settings") { state.apps.open(Intent(Settings.ACTION_SETTINGS)) }),
             blocked = state.saversOpen,
-            covered = openChoice != null || state.homeButtonHelp || state.saversOpen || state.capturingButton || state.editingButton != null,
+            covered = openChoice != null || state.homeButtonHelp || state.saversOpen || state.capturingButton || state.editingButton != null ||
+                state.updatePopup || state.whatsNew != null,
         ) { t ->
             when (t) {
                 Tab.APPEARANCE -> AppearancePage(state.settings)
@@ -80,7 +86,7 @@ fun SettingsScreen(state: TvState) {
                 Tab.SCREEN_SAVER -> ScreenSaverPage(state)
                 Tab.BUTTONS -> ButtonsPage(state)
                 Tab.SETUP -> SetupPage(state)
-                Tab.ABOUT -> AboutPage()
+                Tab.ABOUT -> AboutPage(state)
             }
         }
     }
@@ -202,7 +208,20 @@ fun HomeButtonHelp(state: TvState) {
 }
 
 @Composable
-private fun AboutPage() {
+private fun AboutPage(state: TvState) {
+    if (BuildConfig.UPDATES) {
+        val context = LocalContext.current
+        val updater = TvUpdates.get(context)
+        val st by updater.state.collectAsState()
+        val notes = remember(st.checkedAt) { updater.currentNotes() }
+        UpdatesGroup(
+            st, notes, state.settings.updateChecks,
+            onCheck = updater::checkNow,
+            onOpenUpdate = { state.updatePopup = true },
+            onWhatsNew = { state.whatsNew = listOf(it) },
+            onAutoChecks = state.settings::updateUpdateChecks,
+        )
+    }
     Group("DeckTV") {
         InfoRow("Version", BuildConfig.VERSION_NAME)
     }

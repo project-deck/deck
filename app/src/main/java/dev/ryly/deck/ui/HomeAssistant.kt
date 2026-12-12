@@ -60,19 +60,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
+import dev.ryly.deck.data.DeckControl
+import dev.ryly.deck.data.DesktopControl
+import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.SlotOp
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.SourceAction
+import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.defH
+import dev.ryly.deck.data.defW
+import dev.ryly.deck.data.kind
+import dev.ryly.deck.data.minH
+import dev.ryly.deck.data.minW
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.stateKey
+import dev.ryly.deck.data.staticCaps
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.web.HA_DECK_CLIENT
 import dev.ryly.deck.web.HA_DECK_REDIRECT
 import dev.ryly.deck.web.HaEntity
-import dev.ryly.deck.web.QuickChip
-import dev.ryly.deck.web.encodeQuickChips
+import dev.ryly.deck.web.HaView
+import dev.ryly.deck.web.bestVisualForHa
 import dev.ryly.deck.web.haAuthorizeUrl
 import dev.ryly.deck.web.haBaseUrl
-import dev.ryly.deck.web.haEntity
+import dev.ryly.deck.web.haDomain
 import dev.ryly.deck.web.haIcon
-import dev.ryly.deck.web.haInstance
-import dev.ryly.deck.web.haView
-import dev.ryly.deck.web.parseQuickChips
+import dev.ryly.deck.web.suggestItems
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
@@ -251,14 +265,14 @@ private fun HaLoginPage(url: String, state: String, onCode: (String) -> Unit) {
 
 // --- entity picker -----------------------------------------------------------------------------
 
-/** Panel.PickEntity: the entities that suit [w]'s type, by area, with search. */
+/** Panel.PickEntity: Home Assistant entities grouped by area, with search. */
 @Composable
-fun EntityPickerPanel(vm: MainViewModel, w: Widget) {
+fun EntityPickerPanel(vm: MainViewModel, w: Widget, p: Panel.PickEntity) {
     val ha = vm.web.ha
-    val view = w.type.haView ?: return
     val instances = ha.status.allInstances
+    val primaryHa = w.visual.primarySource as? Source.Ha
     var activeId by remember(w.id) {
-        mutableStateOf(w.haInstance?.takeIf { id -> instances.any { it.id == id } } ?: instances.firstOrNull()?.id)
+        mutableStateOf(primaryHa?.instance?.takeIf { id -> instances.any { it.id == id } } ?: instances.firstOrNull()?.id)
     }
     val inst = ha.status.instance(activeId)
     var query by remember { mutableStateOf("") }
@@ -274,15 +288,59 @@ fun EntityPickerPanel(vm: MainViewModel, w: Widget) {
         ha.entities(inst.id).onSuccess { error = null }.onFailure { error = it.message }
         loading = false
     }
-    val results = ha.catalogFor(activeId).filter { view.key in it.views && (query.isBlank() || matches(query, "${it.name} ${it.id} ${it.area.orEmpty()}")) }
-    val selected = w.haEntity?.takeIf { w.haInstance == null || w.haInstance == activeId }
+    val catalog = ha.catalogFor(activeId)
+    val results = catalog.filter { e ->
+        val domainOk = p.domainFilter == null || haDomain(e.id) == p.domainFilter
+        val viewOk = when {
+            p.autoPickVisual || p.domainFilter != null -> true
+            p.addToComposite && w.visual is Visual.Meters -> HaView.METER.key in e.views || HaView.VALUE.key in e.views
+            p.addToComposite && w.visual is Visual.Panel -> HaView.BUTTON.key in e.views
+            w.visual is Visual.Slider -> HaView.SLIDER.key in e.views
+            w.visual is Visual.Meter -> HaView.METER.key in e.views
+            w.visual is Visual.Button || w.visual is Visual.Toggle -> HaView.BUTTON.key in e.views
+            w.visual is Visual.Panel -> HaView.CONTROL.key in e.views || HaView.SLIDER.key in e.views || HaView.BUTTON.key in e.views
+            else -> true
+        }
+        domainOk && viewOk && (query.isBlank() || matches(query, "${e.name} ${e.id} ${e.area.orEmpty()}"))
+    }
+    val selected = primaryHa?.entity?.takeIf { it.isNotBlank() && (primaryHa.instance == null || primaryHa.instance == activeId) }
+
     fun pick(e: HaEntity) {
-        val updated = w.let { if (activeId != null) it.withOpt("ha", activeId) else it }
-            .withOpt("entity", e.id)
-            .withOpt("defIcon", haIcon(e.id, view))
-        vm.updateWidget(updated)
+        val nextSrc = Source.Ha(instance = activeId, entity = e.id)
+        val updated: Widget = when {
+            p.addToComposite && w.visual is Visual.Panel -> {
+                val panel = w.visual as Visual.Panel
+                val slot = Item.Slot("ha:${System.nanoTime()}", nextSrc, op = SlotOp.DEFAULT, label = e.name.take(18))
+                w.copy(visual = panel.copy(items = panel.items + slot))
+            }
+            p.addToComposite && w.visual is Visual.Meters -> {
+                val m = w.visual as Visual.Meters
+                val slot = Item.Slot("ha:${System.nanoTime()}", nextSrc, op = SlotOp.DEFAULT, label = e.name.take(18))
+                w.copy(visual = m.copy(items = m.items + slot))
+            }
+            p.autoPickVisual -> {
+                val best = bestVisualForHa(e, activeId)
+                val nw = best.defW.coerceIn(best.minW, vm.layout.maxW(best))
+                val nh = best.defH.coerceIn(best.minH, vm.layout.maxH(best))
+                w.copy(
+                    w = nw,
+                    h = nh,
+                    x = w.x.coerceAtMost((vm.layout.cols - nw).coerceAtLeast(0)),
+                    y = w.y.coerceAtMost((vm.layout.rows - nh).coerceAtLeast(0)),
+                    visual = best,
+                )
+            }
+            w.visual is Visual.Panel -> {
+                val panel = w.visual as Visual.Panel
+                val suggested = suggestItems(nextSrc, panel.items, catalog, ha.stateOf(activeId, e.id))
+                w.copy(visual = panel.copy(main = nextSrc, items = panel.items + suggested))
+            }
+            else -> w.copy(visual = w.visual.withPrimarySource(nextSrc))
+        }
+        if (vm.layout.fits(updated)) vm.updateWidget(updated) else vm.placeWidget(updated)
         vm.panel = null
     }
+
     PickerFrame(query, { query = it }, empty = results.isEmpty() && !loading && error == null) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (instances.size > 1) {
@@ -311,7 +369,7 @@ fun EntityPickerPanel(vm: MainViewModel, w: Widget) {
                                     }
                                 }
                                 item(key = "${activeId}:${e.id}") {
-                                    EntityRow(e, view, e.id == selected, if (i == start) Modifier.focusRequester(autoFocus(key = "$activeId:$query")) else Modifier) { pick(e) }
+                                    EntityRow(e, w.visual.kind, e.id == selected, if (i == start) Modifier.focusRequester(autoFocus(key = "$activeId:$query")) else Modifier) { pick(e) }
                                 }
                             }
                         }
@@ -323,7 +381,7 @@ fun EntityPickerPanel(vm: MainViewModel, w: Widget) {
 }
 
 @Composable
-private fun EntityRow(e: HaEntity, view: dev.ryly.deck.web.HaView, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun EntityRow(e: HaEntity, visualKind: dev.ryly.deck.data.VisualKind, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val c = MaterialTheme.colorScheme
@@ -339,7 +397,7 @@ private fun EntityRow(e: HaEntity, view: dev.ryly.deck.web.HaView, selected: Boo
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ico(GLYPHS[haIcon(e.id, view)] ?: view.type.iconRes, tint = if (selected) c.onSecondaryContainer else c.onSurfaceVariant)
+        Ico(GLYPHS[haIcon(e.id, visualKind)] ?: Res.drawable.ic_g_mode_off_on, tint = if (selected) c.onSecondaryContainer else c.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -349,145 +407,126 @@ private fun EntityRow(e: HaEntity, view: dev.ryly.deck.web.HaView, selected: Boo
     }
 }
 
-/** The HA part of a widget's sidebar: which entity it shows. */
+/** The HA entity chooser row inside the Inspector. */
 @Composable
-fun HaEntityField(vm: MainViewModel, w: Widget) {
+fun HaEntityField(vm: MainViewModel, w: Widget, haSrc: Source.Ha) {
     val ha = vm.web.ha
     val c = MaterialTheme.colorScheme
-    val entity = w.haEntity
-    val view = w.type.haView ?: return
+    val entity = haSrc.entity.takeIf { it.isNotBlank() }
     if (!ha.status.configured) {
         PickerButton("Connect Home Assistant", isDefault = false, onClick = { vm.panel = Panel.HaSetup() }) { Ico(Res.drawable.ic_home, tint = c.onSurface) }
         return
     }
-    val inst = ha.status.instance(w.haInstance)
+    val inst = ha.status.instance(haSrc.instance)
     val known = ha.catalogFor(inst?.id).find { it.id == entity }
     LaunchedEffect(entity, inst?.id, inst?.connected) {
         if (entity != null && known == null && inst?.connected == true) ha.entities(inst.id)
     }
     PickerButton(
-        title = known?.name ?: vm.web.views[w.id]?.label?.takeIf { entity != null && view != dev.ryly.deck.web.HaView.VALUE } ?: entity ?: "Choose entity",
+        title = known?.name ?: vm.web.views[haSrc.stateKey()]?.label?.takeIf { entity != null } ?: entity ?: "Choose entity",
         isDefault = false,
         onClick = { vm.panel = Panel.PickEntity(w.id) },
     ) {
-        Ico(entity?.let { GLYPHS[haIcon(it, view)] } ?: Res.drawable.ic_add, tint = c.onSurface)
+        Ico(entity?.let { GLYPHS[haIcon(it, w.visual.kind)] } ?: Res.drawable.ic_add, tint = c.onSurface)
     }
 }
 
-/** Panel.EditQuickChips: configure quick action chips on an HA control card (Auto presets or custom entities/presets). */
+/** Panel.EditPreset: shared Preset editor popup on the deck with live "Use current" and "Try". */
 @Composable
-fun QuickChipsPanel(vm: MainViewModel, w: Widget) {
-    val ha = vm.web.ha
-    val c = MaterialTheme.colorScheme
-    val chips = parseQuickChips(w.opt("chips"))
-    var addingEntity by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    val inst = ha.status.instance(w.haInstance)
-    val entities = ha.catalogFor(inst?.id)
-    LaunchedEffect(addingEntity, inst?.id, inst?.connected) {
-        if (addingEntity && entities.isEmpty() && inst?.connected == true) ha.entities(inst.id)
-    }
-    fun save(next: List<QuickChip>) = vm.updateWidget(w.withOpt("chips", encodeQuickChips(next)))
+fun PresetEditorPanel(vm: MainViewModel, w: Widget, itemId: String?) {
+    val panel = w.visual as? Visual.Panel ?: return
+    val existing = itemId?.let { id -> panel.items.filterIsInstance<Item.Preset>().find { it.id == id } }
+    val initial = existing ?: Item.Preset(id = "p:${System.nanoTime()}")
+    val target = initial.target ?: panel.main
+    val env = rememberDeckEnv(vm)
+    val live = target?.let { env.live(it) }
+    val caps = live?.caps ?: target?.staticCaps() ?: dev.ryly.deck.data.Caps(level = true, kelvin = true, color = true)
 
-    if (addingEntity) {
-        val results = entities.filter {
-            "button" in it.views && (query.isBlank() || matches(query, "${it.name} ${it.id} ${it.area.orEmpty()}"))
-        }
-        BackHandler { addingEntity = false }
-        PickerFrame(
-            query, { query = it }, empty = results.isEmpty(),
-            trailing = {
-                Spacer(Modifier.width(12.dp))
-                FilledTonalButton({ addingEntity = false }, ButtonDefaults.shapes(), modifier = Modifier.height(56.dp)) {
-                    Text("Back")
+    Column(Modifier.width(560.dp).heightIn(max = 520.dp)) {
+        Text(
+            if (existing != null) "Edit preset" else "New preset",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        PresetEditorContent(
+            initial = initial,
+            targetCaps = caps,
+            liveState = live,
+            onTry = if (target != null) { preset -> env.act(w.id, target, SourceAction.SetPreset(preset)) } else null,
+            onDelete = if (existing != null) {
+                {
+                    vm.updateWidget(w.copy(visual = panel.copy(items = panel.items.filterNot { it.id == existing.id })))
+                    vm.panel = null
                 }
+            } else null,
+            onCancel = { vm.panel = null },
+            onSave = { saved ->
+                val next = if (existing != null) {
+                    panel.items.map { if (it.id == existing.id) saved else it }
+                } else {
+                    panel.items + saved
+                }
+                vm.updateWidget(w.copy(visual = panel.copy(items = next)))
+                vm.panel = null
             },
-        ) {
-            LazyColumn(contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                results.forEach { e ->
-                    item(key = e.id) {
-                        EntityRow(e, dev.ryly.deck.web.HaView.BUTTON, false, Modifier) {
-                            val id = "e:${System.nanoTime()}"
-                            save(chips + QuickChip(id = id, label = e.name.take(18), kind = "entity", entity = e.id))
-                            addingEntity = false
-                        }
-                    }
-                }
-            }
-        }
-        return
+        )
     }
+}
 
-    Column(Modifier.width(720.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Quick actions", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            if (chips.isNotEmpty()) {
-                FilledTonalButton({ save(emptyList()) }, ButtonDefaults.shapes()) { Text("Use auto") }
-            }
-        }
-        if (chips.isEmpty()) {
-            Text(
-                "Using automatic presets for this device. Add an action below to customize the chips.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = c.onSurfaceVariant,
-            )
-        } else {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                chips.forEachIndexed { idx, ch ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(c.surfaceContainerHigh)
-                            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(ch.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val sub = when (ch.kind) {
-                                "entity" -> ch.entity.orEmpty()
-                                "preset" -> listOfNotNull(ch.brightness?.let { "$it%" }, ch.kelvin?.let { "${it}K" }).joinToString(" · ")
-                                else -> ch.service.orEmpty()
-                            }
-                            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (idx > 0) {
-                            IconButton({
-                                val m = chips.toMutableList()
-                                m.add(idx - 1, m.removeAt(idx))
-                                save(m)
-                            }) { Ico(Res.drawable.ic_g_arrow_upward, tint = c.onSurfaceVariant) }
-                        }
-                        IconButton({ save(chips.filterNot { it.id == ch.id }) }) {
-                            Ico(Res.drawable.ic_delete, tint = c.error)
-                        }
-                    }
+/** Panel.AddCompositeItem: choose what kind of item to add to a Panel or Meters card. */
+@Composable
+fun AddCompositeItemPanel(vm: MainViewModel, w: Widget) {
+    val isPanel = w.visual is Visual.Panel
+    val isMeters = w.visual is Visual.Meters
+    Column(Modifier.width(460.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Add item", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, bottom = 10.dp))
+        if (isPanel) {
+            val panel = w.visual as Visual.Panel
+            if (panel.main != null) {
+                MenuItem(Res.drawable.ic_g_lightbulb, "Preset (brightness / color / level)") {
+                    vm.panel = Panel.EditPreset(w.id, itemId = null)
                 }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton({ addingEntity = true }, ButtonDefaults.shapes()) {
-                Ico(Res.drawable.ic_add, size = 18.dp)
-                Spacer(Modifier.width(6.dp))
-                Text("Add entity or scene")
-            }
-            if (w.haEntity?.startsWith("light.") == true) {
-                FilledTonalButton({
-                    val presets = listOf(
-                        QuickChip("p:warm:${System.nanoTime()}", "Warm", kind = "preset", brightness = 80, kelvin = 2700),
-                        QuickChip("p:neutral:${System.nanoTime() + 1}", "Neutral", kind = "preset", brightness = 100, kelvin = 4000),
-                        QuickChip("p:cool:${System.nanoTime() + 2}", "Cool", kind = "preset", brightness = 100, kelvin = 6000),
-                        QuickChip("p:night:${System.nanoTime() + 3}", "Night", kind = "preset", brightness = 15, kelvin = 2200),
-                    )
-                    save(chips + presets)
-                }, ButtonDefaults.shapes()) {
-                    Ico(Res.drawable.ic_g_lightbulb, size = 18.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add light presets")
+            if (vm.web.ha.status.configured) {
+                MenuItem(Res.drawable.ic_home, "Home Assistant entity or scene") {
+                    vm.panel = Panel.PickEntity(w.id, addToComposite = true)
                 }
+            }
+            val pc = vm.link.pcs.firstOrNull()
+            if (pc != null) {
+                MenuItem(Res.drawable.ic_volume_off, "${pc.pc.name}: Mute speaker") {
+                    val slot = Item.Slot("pc:${System.nanoTime()}", Source.Desktop(pc.pc.id, DesktopControl.VOLUME), SlotOp.TOGGLE, "Mute")
+                    vm.updateWidget(w.copy(visual = panel.copy(items = panel.items + slot)))
+                    vm.panel = null
+                }
+                MenuItem(Res.drawable.ic_g_mic_off, "${pc.pc.name}: Mute mic") {
+                    val slot = Item.Slot("pc:${System.nanoTime()}", Source.Desktop(pc.pc.id, DesktopControl.MIC), SlotOp.TOGGLE, "Mic")
+                    vm.updateWidget(w.copy(visual = panel.copy(items = panel.items + slot)))
+                    vm.panel = null
+                }
+            }
+            MenuItem(Res.drawable.ic_do_not_disturb_on, "This deck: Do not disturb") {
+                val slot = Item.Slot("deck:${System.nanoTime()}", Source.Deck(DeckControl.DND), SlotOp.TOGGLE, "DND")
+                vm.updateWidget(w.copy(visual = panel.copy(items = panel.items + slot)))
+                vm.panel = null
+            }
+        }
+        if (isMeters) {
+            val m = w.visual as Visual.Meters
+            if (vm.link.pcs.any { it.ai.accounts.isNotEmpty() }) {
+                MenuItem(Res.drawable.ic_g_auto_awesome, "AI usage limit") {
+                    vm.panel = Panel.PickAiLimit(w.id, addToComposite = true)
+                }
+            }
+            if (vm.web.ha.status.configured) {
+                MenuItem(Res.drawable.ic_home, "Home Assistant sensor") {
+                    vm.panel = Panel.PickEntity(w.id, addToComposite = true)
+                }
+            }
+            MenuItem(Res.drawable.ic_battery_full, "Deck battery") {
+                val slot = Item.Slot("bat:${System.nanoTime()}", Source.Deck(DeckControl.BATTERY), label = "Battery", glyph = "battery_full")
+                vm.updateWidget(w.copy(visual = m.copy(items = m.items + slot)))
+                vm.panel = null
             }
         }
     }

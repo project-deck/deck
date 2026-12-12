@@ -66,22 +66,27 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
+import dev.ryly.deck.data.Item as CompositeItem
 import dev.ryly.deck.data.LOCAL_SOURCE
 import dev.ryly.deck.data.Packing
 import dev.ryly.deck.data.PackedCard
+import dev.ryly.deck.data.Source as WidgetSource
+import dev.ryly.deck.data.TemplateGroup
+import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetCatalog
-import dev.ryly.deck.data.WidgetGroup
-import dev.ryly.deck.data.WidgetType
-import dev.ryly.deck.data.newWidget
-import dev.ryly.deck.data.pickerName
-import dev.ryly.deck.data.previewSize
+import dev.ryly.deck.data.WidgetTemplate
+import dev.ryly.deck.data.defaultTitle
+import dev.ryly.deck.data.isRemote
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.PreviewEnv
 import dev.ryly.deck.ui.common.WidgetEnv
 import dev.ryly.deck.ui.common.WidgetPreview
-import dev.ryly.deck.ui.common.asPreview
+import dev.ryly.deck.ui.common.asPreviewWidget
+import dev.ryly.deck.web.pluginWidget
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import kotlin.math.floor
@@ -122,17 +127,20 @@ private class Source(
     val key: String,
     val title: String,
     val icon: DrawableResource,
-    val groups: List<WidgetGroup>,
-    /** Where new widgets point: "" for this deck, a desktop's id, or the Home Assistant key. */
+    val groups: List<TemplateGroup>,
     val src: String = key,
-    /** Home Assistant before it's connected: offers to connect instead. */
     val connect: Boolean = false,
-    /** Plugins: a card for each added plugin's widgets, and a button to add one. */
     val plugins: Boolean = false,
 )
 
 /** One preview in a card, and the widget it adds. */
-private class Item(val key: String, val size: Pair<Int, Int>, val preview: Widget, val make: () -> Widget)
+private class Item(
+    val key: String,
+    val size: Pair<Int, Int>,
+    val preview: Widget,
+    val template: WidgetTemplate? = null,
+    val make: () -> Widget,
+)
 
 /** A card of related widgets: a group of a source's types, or one plugin's widgets. */
 private class Card(val name: String, val description: String, val items: List<Item>)
@@ -160,62 +168,85 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
     fun matches(vararg names: String) = q.isEmpty() || names.any { it.contains(q, ignoreCase = true) }
 
     fun haSourceId(key: String): String? = key.removePrefix("$HA_SOURCE:").takeIf { key.startsWith("$HA_SOURCE:") }
-    fun make(t: WidgetType, src: String) = vm.newWidget(t).let {
-        when {
-            src.isEmpty() -> it
-            t.ha -> haSourceId(src)?.let { id -> it.withOpt("ha", id) } ?: it
-            else -> it.withOpt("src", src)
+    fun makeFromTemplate(t: WidgetTemplate, src: String): Widget {
+        val desk = if (src.isEmpty() || src.startsWith(HA_SOURCE)) null else src
+        var w = t.build(System.nanoTime(), vm.deckPage, desk)
+        haSourceId(src)?.let { inst ->
+            val primary = w.visual.primarySource
+            if (primary is WidgetSource.Ha) w = w.copy(visual = w.visual.withPrimarySource(primary.copy(instance = inst)))
         }
-    }.let { w ->
-        // AI usage starts on the desktop's first limit (the inspector picks another).
-        val a = if (t == WidgetType.AI_USAGE) vm.link.pc(src)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() } else null
-        val first = a?.windows?.firstOrNull()
-        if (a == null || first == null) w else w.withOpt("ai", a.provider).withOpt("win", first.id).withOpt("title", first.title)
+        // Populate AI templates with live limits immediately so every item is concrete & editable.
+        if (t.id == "ai.limit" && desk != null) {
+            val a = vm.link.pc(desk)?.ai?.accounts?.firstOrNull { it.windows.isNotEmpty() }
+            val first = a?.windows?.firstOrNull()
+            if (a != null && first != null) {
+                w = w.copy(visual = Visual.Meter(WidgetSource.Ai(desk, a.provider, first.id, a.email, first.title)))
+            }
+        } else if (t.id == "ai.overview" && desk != null) {
+            val limits = vm.link.pc(desk)?.ai?.accounts.orEmpty()
+                .flatMap { acct -> acct.windows.map { acct to it } }
+                .take(4)
+                .mapIndexed { idx, (acct, win) ->
+                    CompositeItem.Slot(
+                        id = "ai:$idx:${acct.provider}:${win.id}",
+                        source = WidgetSource.Ai(desk, acct.provider, win.id, acct.email, win.title),
+                        label = win.title,
+                        glyph = acct.provider,
+                    )
+                }
+            if (limits.isNotEmpty()) {
+                w = w.copy(visual = Visual.Meters(items = limits))
+            }
+        }
+        return w
     }
 
-    // Each source with the cards (and widgets in them) that match the search.
     val shown = sources.mapNotNull { s ->
         val cards = if (s.plugins) {
             vm.plugins.all.mapNotNull { p ->
                 val m = p.manifest ?: return@mapNotNull null
                 val items = m.widgets.mapIndexedNotNull { i, pw ->
-                    val t = dev.ryly.deck.web.viewType(pw.view) ?: return@mapIndexedNotNull null
+                    val built = pluginWidget(p.url, pw, -1000L - i, 0) ?: return@mapIndexedNotNull null
                     if (!matches(pw.title, pluginName(p), s.title)) return@mapIndexedNotNull null
-                    val opts = dev.ryly.deck.web.pluginOpts(p.url, pw)
-                    val (w, h) = t.previewSize
-                    Item(
-                        "${p.url}\n${pw.id}", t.previewSize,
-                        newWidget(t, -1000L - i, 0).copy(w = w, h = h, opts = opts).asPreview().copy(label = pw.title),
-                    ) {
-                        vm.newWidget(t).let { n -> n.copy(w = (pw.w ?: t.defW).coerceAtLeast(t.minW), h = (pw.h ?: t.defH).coerceAtLeast(t.minH), opts = n.opts + opts) }
+                    val pwSize = (pw.w ?: built.w).coerceAtMost(2) to (pw.h ?: built.h).coerceAtMost(2)
+                    val prev = built.copy(
+                        w = pwSize.first,
+                        h = pwSize.second,
+                        look = built.look.copy(label = pw.title, showLabel = true, color = "primary"),
+                    )
+                    Item("${p.url}\n${pw.id}", pwSize, prev) {
+                        pluginWidget(p.url, pw, System.nanoTime(), vm.deckPage) ?: built
                     }
                 }
                 items.takeIf { it.isNotEmpty() }?.let { Card(pluginName(p), p.where { id -> vm.link.pc(id)?.pc?.name }, it) }
             }
         } else {
             s.groups.mapNotNull { g ->
-                g.types.filter { matches(it.pickerName, it.title, g.name, s.title) }.takeIf { it.isNotEmpty() }?.let { types ->
-                    Card(g.name, g.description, types.map { t ->
-                        val (w, h) = t.previewSize
-                        Item(t.name, t.previewSize, newWidget(t, -1L - t.ordinal, 0).copy(w = w, h = h).asPreview()) { make(t, s.src) }
+                g.templates.filter { matches(it.name, g.name, s.title) }.takeIf { it.isNotEmpty() }?.let { tpls ->
+                    Card(g.name, g.description, tpls.map { t ->
+                        val desk = if (s.src.isEmpty() || s.src.startsWith(HA_SOURCE)) null else s.src
+                        Item(t.id, t.previewW to t.previewH, t.asPreviewWidget(desk), template = t) { makeFromTemplate(t, s.src) }
                     })
                 }
             }
         }
         when {
             s.connect -> s.takeIf { matches(s.title) }?.let { it to emptyList<Card>() }
-            // Plugins always offer to add one, unless the search is for something else.
             s.plugins -> s.takeIf { cards.isNotEmpty() || matches(s.title, "plugin") }?.let { it to cards }
             cards.isEmpty() -> null
             else -> s to cards
         }
     }
-    // Removed widgets keep their settings for a day, newest first.
-    val removed = vm.layout.pruned().parked.filter { matches(parkedName(vm, it), it.type.title) }
+    val removed = vm.layout.pruned().parked.filter { matches(parkedName(vm, it), it.visual.defaultTitle()) }
 
-    /** Close the panel; if the page was full, overflow mode has taken over. An HA widget asks for its entity next. */
-    fun added(w: Widget?) {
-        vm.panel = if (w != null && w.type.ha) Panel.PickEntity(w.id) else null
+    fun added(w: Widget?, template: WidgetTemplate? = null) {
+        vm.panel = if (w != null && template?.pickHaEntity == true) {
+            Panel.PickEntity(
+                widget = w.id,
+                domainFilter = template.haDomainFilter,
+                autoPickVisual = template.autoPickVisual,
+            )
+        } else null
         if (w != null) vm.editingWidget = w.id
     }
 
@@ -359,7 +390,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                                                     if (single) anchors[s.key] = it
                                                 },
                                                 carry = { item -> carryOut(vm) { item.make() } },
-                                            ) { item -> added(vm.addWidget(item.make(), p.cell)) }
+                                            ) { item -> added(vm.addWidget(item.make(), p.cell), item.template) }
                                         }
                                     }
                                 }
@@ -509,12 +540,12 @@ private fun RemovedTile(vm: MainViewModel, env: WidgetEnv, w: Widget, onClick: (
 }
 
 /** The icon of the source a widget comes from, as the rail shows it. */
-private fun sourceIcon(w: Widget): DrawableResource = when {
-    w.type in WidgetCatalog.basics.types -> Res.drawable.ic_dashboard
-    w.type.ha -> Res.drawable.ic_home
-    w.type.web -> Res.drawable.ic_g_link
-    w.type.remote -> Res.drawable.ic_g_computer
-    else -> Res.drawable.ic_sports_esports
+private fun sourceIcon(w: Widget): DrawableResource = when (val src = w.visual.primarySource) {
+    null -> Res.drawable.ic_dashboard
+    is WidgetSource.Ha -> Res.drawable.ic_home
+    is WidgetSource.Web -> Res.drawable.ic_g_link
+    is WidgetSource.Picture -> Res.drawable.ic_dashboard
+    else -> if (src.isRemote) Res.drawable.ic_g_computer else Res.drawable.ic_sports_esports
 }
 
 @Composable
@@ -573,4 +604,7 @@ private fun carryOut(vm: MainViewModel, make: () -> Widget): Modifier {
 }
 
 private fun parkedName(vm: MainViewModel, w: Widget): String =
-    w.label.ifBlank { if (w.type == WidgetType.APP) widgetApp(vm, w)?.label ?: w.type.title else w.type.title }
+    w.look.label.ifBlank {
+        val src = w.visual.primarySource
+        if (src is WidgetSource.App) widgetApp(vm, w)?.label ?: "App" else w.visual.defaultTitle()
+    }

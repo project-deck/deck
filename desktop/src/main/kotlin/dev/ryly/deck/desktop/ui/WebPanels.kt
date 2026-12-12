@@ -31,15 +31,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.PictureFit
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.Visual
+import dev.ryly.deck.data.WebAction
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.stateKey
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Field
-import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.web.PluginDto
 import dev.ryly.deck.web.PluginOption
@@ -57,11 +61,22 @@ import javax.imageio.ImageIO
 private val METHODS = listOf("GET", "POST", "PUT")
 
 /** A widget's plugin and its manifest entry, when it came from one the deck knows. */
-private fun pluginOf(deck: DeckConn, w: Widget): Pair<PluginDto, PluginWidget>? {
-    val url = w.opt("plugin") ?: return null
+private fun pluginOf(deck: DeckConn, src: Source?): Pair<PluginDto, PluginWidget>? {
+    val (url, wid) = when (src) {
+        is Source.Web -> (src.plugin ?: return null) to (src.pluginWidget ?: return null)
+        is Source.Picture -> (src.plugin ?: return null) to (src.pluginWidget ?: return null)
+        else -> return null
+    }
     val p = deck.plugins.find { it.url == url } ?: return null
-    val pw = p.manifest?.widgets?.find { it.id == w.opt("pw") } ?: return null
+    val pw = p.manifest?.widgets?.find { it.id == wid } ?: return null
     return p to pw
+}
+
+private enum class WebActionSlot(val title: String) {
+    PRESS("On press"),
+    RELEASE("On release"),
+    VALUE("On change"),
+    ICON("On icon press"),
 }
 
 /**
@@ -71,78 +86,96 @@ private fun pluginOf(deck: DeckConn, w: Widget): Pair<PluginDto, PluginWidget>? 
  */
 @Composable
 fun WebFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
-    fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
+    val src = w.visual.primarySource as? Source.Web ?: return
+    fun updateSrc(next: Source.Web) = set(w.copy(visual = w.visual.withPrimarySource(next)))
     val c = MaterialTheme.colorScheme
-    val fromPlugin = w.opt("plugin") != null
-    val plugin = pluginOf(deck, w)
+    val fromPlugin = src.plugin != null
+    val plugin = pluginOf(deck, src)
     var stateDialog by remember(w.id) { mutableStateOf(false) }
-    var actionDialog by remember(w.id) { mutableStateOf<Pair<String, String>?>(null) }
+    var actionDialog by remember(w.id) { mutableStateOf<WebActionSlot?>(null) }
 
-    deck.web.problems[w.id]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
+    deck.web.problems[src.stateKey()]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
     if (plugin != null) {
         val (p, pw) = plugin
-        for (o in pw.options) OptionField(deck, w, o) { opt("o.${o.key}", it) }
+        for (o in pw.options) OptionField(deck, w.id, src.options[o.key], o) { v ->
+            val nextOpts = if (v.isNullOrBlank()) src.options - o.key else src.options + (o.key to v)
+            updateSrc(src.copy(options = nextOpts))
+        }
         if (pw.options.isEmpty()) Text(p.manifest?.name?.ifBlank { null } ?: p.url, color = c.onSurfaceVariant)
-    } else if (fromPlugin && deck.plugins.find { it.url == w.opt("plugin") }?.manifest != null) {
+    } else if (fromPlugin && deck.plugins.find { it.url == src.plugin }?.manifest != null) {
         Text("The plugin no longer has this widget", color = c.onSurfaceVariant)
     }
 
     if (!fromPlugin) {
-        val url = w.opt("url")
+        val url = src.url.takeIf { it.isNotBlank() }
         val stateSummary = if (url == null) {
             "Optional · JSON state source"
         } else {
             val short = url.substringAfter("://").take(36)
-            val poll = w.opt("poll")
+            val poll = src.poll
             if (poll != null) "$short · $poll" else short
         }
+        val v = w.visual
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             InspectorNavRow("State URL", stateSummary) { stateDialog = true }
-            val kind = w.type.kind
-            if (kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.DRAWING) {
-                InspectorNavRow("On press", actionSummary("press", w)) { actionDialog = "On press" to "press" }
+            if (v is Visual.Button || v is Visual.Toggle || v is Visual.Meter || v is Visual.Drawing) {
+                InspectorNavRow("On press", actionSummary(src.onPress)) { actionDialog = WebActionSlot.PRESS }
             }
-            if (w.type == WidgetType.WEB_BUTTON || w.type == WidgetType.WEB_DRAWING) {
-                InspectorNavRow("On release", actionSummary("release", w)) { actionDialog = "On release" to "release" }
+            if (v is Visual.Button || v is Visual.Drawing) {
+                InspectorNavRow("On release", actionSummary(src.onRelease)) { actionDialog = WebActionSlot.RELEASE }
             }
-            if (kind == Kind.SLIDER || kind == Kind.PROGRESS) {
-                InspectorNavRow("On change", actionSummary("value", w)) { actionDialog = "On change" to "value" }
-            }
-            if (w.type == WidgetType.WEB_SLIDER || w.type == WidgetType.WEB_PROGRESS) {
-                InspectorNavRow("On icon press", actionSummary("icon", w)) { actionDialog = "On icon press" to "icon" }
+            if (v is Visual.Slider || v is Visual.Meter) {
+                InspectorNavRow("On change", actionSummary(src.onValue)) { actionDialog = WebActionSlot.VALUE }
+                InspectorNavRow("On icon press", actionSummary(src.onIconPress)) { actionDialog = WebActionSlot.ICON }
             }
         }
     }
     SecretsRow(deck)
 
     if (stateDialog) {
-        WebStateDialog(w, onDismiss = { stateDialog = false }) { updated -> set(updated); stateDialog = false }
+        WebStateDialog(w.id, src, onDismiss = { stateDialog = false }) { updated -> updateSrc(updated); stateDialog = false }
     }
-    actionDialog?.let { (title, prefix) ->
-        WebActionDialog(title, prefix, w, onDismiss = { actionDialog = null }) { updated -> set(updated); actionDialog = null }
+    actionDialog?.let { slot ->
+        val existing = when (slot) {
+            WebActionSlot.PRESS -> src.onPress
+            WebActionSlot.RELEASE -> src.onRelease
+            WebActionSlot.VALUE -> src.onValue
+            WebActionSlot.ICON -> src.onIconPress
+        }
+        WebActionDialog(slot, w.id, existing, onDismiss = { actionDialog = null }) { updated ->
+            val next = when (slot) {
+                WebActionSlot.PRESS -> src.copy(onPress = updated)
+                WebActionSlot.RELEASE -> src.copy(onRelease = updated)
+                WebActionSlot.VALUE -> src.copy(onValue = updated)
+                WebActionSlot.ICON -> src.copy(onIconPress = updated)
+            }
+            updateSrc(next)
+            actionDialog = null
+        }
     }
 }
 
-private fun actionSummary(prefix: String, w: Widget): String {
-    val url = w.opt("${prefix}Url")?.takeIf { it.isNotBlank() } ?: return "Not set"
-    val method = w.opt("${prefix}Method") ?: "POST"
-    return "$method ${url.substringAfter("://")}"
+private fun actionSummary(a: WebAction?): String {
+    if (a == null || a.url.isBlank()) return "Not set"
+    return "${a.method} ${a.url.substringAfter("://")}"
 }
 
 @Composable
-private fun WebStateDialog(w: Widget, onDismiss: () -> Unit, onSave: (Widget) -> Unit) {
-    var url by remember(w.id) { mutableStateOf(w.opt("url").orEmpty()) }
-    var key by remember(w.id) { mutableStateOf(w.opt("key").orEmpty()) }
-    var poll by remember(w.id) { mutableStateOf(w.opt("poll").orEmpty()) }
-    var headers by remember(w.id) { mutableStateOf(w.opt("headers").orEmpty()) }
+private fun WebStateDialog(wid: Long, src: Source.Web, onDismiss: () -> Unit, onSave: (Source.Web) -> Unit) {
+    var url by remember(wid) { mutableStateOf(src.url) }
+    var key by remember(wid) { mutableStateOf(src.key.orEmpty()) }
+    var poll by remember(wid) { mutableStateOf(src.poll.orEmpty()) }
+    var headers by remember(wid) { mutableStateOf(src.headers.orEmpty()) }
 
     fun save() {
-        val next = w
-            .withOpt("url", url.trim().takeIf { it.isNotEmpty() })
-            .withOpt("key", key.trim().takeIf { it.isNotEmpty() })
-            .withOpt("poll", poll.trim().takeIf { it.isNotEmpty() })
-            .withOpt("headers", headers.takeIf { it.isNotBlank() })
-        onSave(next)
+        onSave(
+            src.copy(
+                url = url.trim(),
+                key = key.trim().takeIf { it.isNotEmpty() },
+                poll = poll.trim().takeIf { it.isNotEmpty() },
+                headers = headers.takeIf { it.isNotBlank() },
+            ),
+        )
     }
 
     FormDialog(
@@ -171,37 +204,37 @@ private fun WebStateDialog(w: Widget, onDismiss: () -> Unit, onSave: (Widget) ->
 }
 
 @Composable
-private fun WebActionDialog(title: String, prefix: String, w: Widget, onDismiss: () -> Unit, onSave: (Widget) -> Unit) {
-    var method by remember(w.id, prefix) { mutableStateOf(w.opt("${prefix}Method") ?: "POST") }
-    var url by remember(w.id, prefix) { mutableStateOf(w.opt("${prefix}Url").orEmpty()) }
-    var body by remember(w.id, prefix) { mutableStateOf(w.opt("${prefix}Body").orEmpty()) }
+private fun WebActionDialog(slot: WebActionSlot, wid: Long, existing: WebAction?, onDismiss: () -> Unit, onSave: (WebAction?) -> Unit) {
+    var method by remember(wid, slot) { mutableStateOf(existing?.method ?: "POST") }
+    var url by remember(wid, slot) { mutableStateOf(existing?.url.orEmpty()) }
+    var body by remember(wid, slot) { mutableStateOf(existing?.body.orEmpty()) }
 
     fun save() {
-        val next = w
-            .withOpt("${prefix}Method", if (method == "POST" || url.isBlank()) null else method)
-            .withOpt("${prefix}Url", url.trim().takeIf { it.isNotEmpty() })
-            .withOpt("${prefix}Body", if (method == "GET" || url.isBlank()) null else body.takeIf { it.isNotBlank() })
+        val trimmed = url.trim()
+        val next = if (trimmed.isEmpty()) null else WebAction(
+            method = method,
+            url = trimmed,
+            body = if (method == "GET") null else body.takeIf { it.isNotBlank() },
+        )
         onSave(next)
     }
 
     FormDialog(
-        title = title,
+        title = slot.title,
         onDismiss = onDismiss,
         action = "Save",
         enterSubmits = false,
         onAction = ::save,
         secondary = {
             if (url.isNotBlank()) {
-                TextButton({
-                    onSave(w.withOpt("${prefix}Method", null).withOpt("${prefix}Url", null).withOpt("${prefix}Body", null))
-                }) { Text("Clear") }
+                TextButton({ onSave(null) }) { Text("Clear") }
             }
         },
     ) {
         Field("Method") {
             Choice(METHODS.map { it to it }, method) { method = it }
         }
-        Field("URL", note = if (prefix == "value") "{value} becomes the new value" else null) {
+        Field("URL", note = if (slot == WebActionSlot.VALUE) "{value} becomes the new value" else null) {
             OutlinedTextField(url, { url = it.take(2000) }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, shape = RoundedCornerShape(20.dp))
         }
         if (method != "GET") {
@@ -229,15 +262,15 @@ private const val HEADERS_NOTE = "One per line, like Authorization: Bearer {secr
 
 /** One plugin option, as its manifest describes it. */
 @Composable
-private fun OptionField(deck: DeckConn, w: Widget, o: PluginOption, set: (String?) -> Unit) {
-    val value = w.opt("o.${o.key}") ?: o.default.orEmpty()
+private fun OptionField(deck: DeckConn, wid: Long, current: String?, o: PluginOption, set: (String?) -> Unit) {
+    val value = current ?: o.default.orEmpty()
     when (o.type) {
         "bool" -> SwitchLine(o.title, value == "true" || value == "1") { set(if (it) "true" else "false") }
         "choice" -> Field(o.title) { Dropdown(o.choices.map { it.value to it.title }, value) { set(it) } }
         "secret" -> Field(o.title) {
             Dropdown(deck.secrets.map { "secret:$it" to it }, value, empty = "Choose a secret") { set(it) }
         }
-        else -> LocalText(o.title, w.id, value, 500) { set(it) }
+        else -> LocalText(o.title, wid, value, 500) { set(it) }
     }
 }
 
@@ -277,14 +310,20 @@ private fun SecretsRow(deck: DeckConn) {
 /** A picture: an uploaded image, or a URL (an image, or JSON with an `image`), and how it fits. */
 @Composable
 fun PictureFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
-    fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
+    val v = w.visual as? Visual.Picture ?: return
+    val src = v.source
+    fun update(next: Visual.Picture) = set(w.copy(visual = next))
     var error by remember(w.id) { mutableStateOf<String?>(null) }
-    val src = w.opt("src").orEmpty()
-    deck.web.problems[w.id]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
+    deck.web.problems[src.stateKey()]?.takeIf { it.isNotEmpty() }?.let { ProblemList(it) }
     // A plugin's picture: the plugin decides what it shows, the user only how it fits.
-    if (w.opt("plugin") != null) {
-        pluginOf(deck, w)?.let { (p, pw) -> for (o in pw.options) OptionField(deck, w, o) { opt("o.${o.key}", it) } }
-        Field("Fit") { Choice(listOf("cover" to "Cover", "contain" to "Contain", "fill" to "Fill"), w.opt("fit") ?: "cover") { opt("fit", if (it == "cover") null else it) } }
+    if (src.plugin != null) {
+        pluginOf(deck, src)?.let { (_, pw) ->
+            for (o in pw.options) OptionField(deck, w.id, src.options[o.key], o) { valStr ->
+                val nextOpts = if (valStr.isNullOrBlank()) src.options - o.key else src.options + (o.key to valStr)
+                update(v.copy(source = src.copy(options = nextOpts)))
+            }
+        }
+        Field("Fit") { Choice(PictureFit.entries.map { it to it.title }, v.fit) { update(v.copy(fit = it)) } }
         return
     }
     FilledTonalButton(
@@ -296,28 +335,32 @@ fun PictureFields(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
         shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth(),
     ) { Ico(Res.drawable.ic_g_upload, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Upload image") }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    LocalText("Image URL", w.id, if (src.startsWith("file:")) "" else src, 2000) { opt("src", it) }
-    Field("Fit") { Choice(listOf("cover" to "Cover", "contain" to "Contain", "fill" to "Fill"), w.opt("fit") ?: "cover") { opt("fit", if (it == "cover") null else it) } }
-    if (!src.startsWith("file:") && src.isNotBlank()) {
+    LocalText("Image URL", w.id, if (src.src.startsWith("file:")) "" else src.src, 2000) { update(v.copy(source = src.copy(src = it))) }
+    Field("Fit") { Choice(PictureFit.entries.map { it to it.title }, v.fit) { update(v.copy(fit = it)) } }
+    if (!src.src.startsWith("file:") && src.src.isNotBlank()) {
         var extraDialog by remember(w.id) { mutableStateOf(false) }
         val extraSummary = buildList {
-            w.opt("poll")?.let { add("Every $it") }
-            if (w.opt("headers") != null) add("Headers")
+            src.poll?.let { add("Every $it") }
+            if (src.headers != null) add("Headers")
         }.ifEmpty { listOf("Default") }.joinToString(" · ")
         InspectorNavRow("Refresh & headers", extraSummary) { extraDialog = true }
         SecretsRow(deck)
         if (extraDialog) {
-            var poll by remember(w.id) { mutableStateOf(w.opt("poll").orEmpty()) }
-            var headers by remember(w.id) { mutableStateOf(w.opt("headers").orEmpty()) }
+            var poll by remember(w.id) { mutableStateOf(src.poll.orEmpty()) }
+            var headers by remember(w.id) { mutableStateOf(src.headers.orEmpty()) }
             FormDialog(
                 title = "Refresh & headers",
                 onDismiss = { extraDialog = false },
                 action = "Save",
                 enterSubmits = false,
                 onAction = {
-                    set(
-                        w.withOpt("poll", poll.trim().takeIf { it.isNotEmpty() })
-                            .withOpt("headers", headers.takeIf { it.isNotBlank() }),
+                    update(
+                        v.copy(
+                            source = src.copy(
+                                poll = poll.trim().takeIf { it.isNotEmpty() },
+                                headers = headers.takeIf { it.isNotBlank() },
+                            ),
+                        ),
                     )
                     extraDialog = false
                 },

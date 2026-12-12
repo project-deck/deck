@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Updates from GitHub (TvUpdates.kt). Once DeckTV may install apps, it updates itself
+         without Android asking each time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
     <!-- The apps DeckTV lists: TV apps, and phone apps installed on the TV. And Google's home
          screen, which HomeService opens DeckTV over. -->
     <queries>
@@ -87,5 +92,12 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility" />
         </service>
+
+        <!-- The installer's answers, and DeckTV opening again after it updated itself. -->
+        <receiver android:name=".UpdateReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

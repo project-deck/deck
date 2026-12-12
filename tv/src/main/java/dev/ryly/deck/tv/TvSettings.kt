@@ -685,6 +685,15 @@ class TvSettings(context: Context) {
         prefs.edit().putBoolean(RECS, on).apply()
     }
 
+    /** Checks for updates on its own, at most every 12 hours (TvUpdates.kt). */
+    var updateChecks by mutableStateOf(prefs.getBoolean(UPDATE_CHECKS, true))
+        private set
+
+    fun updateUpdateChecks(on: Boolean) {
+        updateChecks = on
+        prefs.edit().putBoolean(UPDATE_CHECKS, on).apply()
+    }
+
     /** The kinds of recommendation turned off; all are on at first. */
     private var recsOff by mutableStateOf(
         prefs.getStringSet(RECS_OFF, null).orEmpty().mapNotNull { n -> RecKind.entries.firstOrNull { it.name == n } }.toSet(),
@@ -872,6 +881,7 @@ class TvSettings(context: Context) {
         private const val HIDDEN = "quick_hidden"
         private const val ORDER = "app_order"
         private const val RECS = "recs"
+        private const val UPDATE_CHECKS = "update_checks"
         private const val RECS_OFF = "recs_off"
         /** Before several could be picked: the one screen saver. Read once, into [SAVERS]. */
         private const val SAVER = "saver"

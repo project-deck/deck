@@ -65,35 +65,39 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.DeckLayout
+import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.LOCAL_SOURCE
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.PackedBlock
 import dev.ryly.deck.data.Packing
+import dev.ryly.deck.data.Source as WidgetSource
+import dev.ryly.deck.data.TemplateGroup
+import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.WidgetCatalog
-import dev.ryly.deck.data.WidgetGroup
-import dev.ryly.deck.data.WidgetType
-import dev.ryly.deck.data.newWidget
-import dev.ryly.deck.data.pickerName
-import dev.ryly.deck.data.previewSize
+import dev.ryly.deck.data.WidgetTemplate
+import dev.ryly.deck.data.defaultTitle
+import dev.ryly.deck.data.isRemote
+import dev.ryly.deck.data.minH
+import dev.ryly.deck.data.minW
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.DeckInfo
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.PairedDesktop
-import dev.ryly.deck.protocol.toDto
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.PreviewEnv
 import dev.ryly.deck.ui.common.WidgetEnv
 import dev.ryly.deck.ui.common.WidgetPreview
-import dev.ryly.deck.ui.common.asPreview
+import dev.ryly.deck.ui.common.asPreviewWidget
 import dev.ryly.deck.web.PluginDto
 import dev.ryly.deck.web.PluginWidget
+import dev.ryly.deck.web.pluginWidget
 import dev.ryly.deck.web.title
 import dev.ryly.deck.web.where
-import dev.ryly.deck.web.pluginOpts
-import dev.ryly.deck.web.viewType
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import kotlin.math.abs
@@ -129,7 +133,7 @@ private class CatalogSource(
     override val key: String,
     override val title: String,
     override val icon: DrawableResource,
-    val groups: List<WidgetGroup>,
+    val groups: List<TemplateGroup>,
     val src: String = key,
     val showHeader: Boolean = true,
 ) : ShelfSource
@@ -144,7 +148,7 @@ private class SetupSource(
 ) : ShelfSource
 
 private class PluginsSource(
-    val plugins: List<Pair<PluginDto, List<Pair<PluginWidget, WidgetType>>>>,
+    val plugins: List<Pair<PluginDto, List<Pair<PluginWidget, Widget>>>>,
     val showAddCard: Boolean,
 ) : ShelfSource {
     override val key = PLUGINS_KEY
@@ -200,7 +204,9 @@ fun AddWidgetShelf(
         add(CatalogSource(WEB_KEY, "Web", Res.drawable.ic_g_link, listOf(webGroup), src = "", showHeader = false))
         val loadedPlugins = deck.plugins.mapNotNull { p ->
             val m = p.manifest ?: return@mapNotNull null
-            val items = m.widgets.mapNotNull { pw -> viewType(pw.view)?.let { pw to it } }
+            val items = m.widgets.mapIndexedNotNull { i, pw ->
+                pluginWidget(p.url, pw, -1000L - i, 0)?.let { pw to it }
+            }
             if (items.isEmpty()) null else p to items
         }
         add(PluginsSource(loadedPlugins, showAddCard = true))
@@ -211,7 +217,7 @@ fun AddWidgetShelf(
         when (s) {
             is CatalogSource -> {
                 val groups = s.groups.mapNotNull { g ->
-                    g.types.filter { matches(it.pickerName, it.title, g.name, s.title) }.takeIf { it.isNotEmpty() }?.let { g.copy(types = it) }
+                    g.templates.filter { matches(it.name, g.name, s.title) }.takeIf { it.isNotEmpty() }?.let { g.copy(templates = it) }
                 }
                 if (groups.isEmpty()) null else CatalogSource(s.key, s.title, s.icon, groups, s.src, s.showHeader)
             }
@@ -219,7 +225,7 @@ fun AddWidgetShelf(
             is PluginsSource -> {
                 val matchingPlugins = s.plugins.mapNotNull { (p, items) ->
                     val name = pluginName(p)
-                    val filtered = items.filter { (pw, t) -> matches(pw.title, t.title, name, s.title) }
+                    val filtered = items.filter { (pw, built) -> matches(pw.title, built.visual.defaultTitle(), name, s.title) }
                     if (filtered.isEmpty()) null else p to filtered
                 }
                 val showAdd = q.isEmpty() || matches("Add plugin", "Plugins")
@@ -227,56 +233,75 @@ fun AddWidgetShelf(
             }
         }
     }
-    val removed = layout.pruned().parked.filter { matches(removedName(deck, it), it.type.title) }
+    val removed = layout.pruned().parked.filter { matches(removedName(deck, it), it.visual.defaultTitle()) }
     LaunchedEffect(removed.isEmpty()) { if (removed.isEmpty()) st.allRemoved = false }
 
-    fun optsFor(t: WidgetType, src: String): Map<String, String> = when {
-        src.isEmpty() -> emptyMap()
-        t.ha -> haSourceId(src)?.let { mapOf("ha" to it) } ?: emptyMap()
-        else -> {
-            val base = mapOf("src" to src)
-            if (t == WidgetType.AI_USAGE && src == hub.config.pcId) {
-                val ai = hub.ai.state.value
-                val a = ai.accounts.firstOrNull { it.windows.isNotEmpty() }
-                val first = a?.windows?.firstOrNull()
-                if (a != null && first != null) {
-                    val multi = ai.accounts.count { it.provider == a.provider } > 1
-                    base + mapOf("ai" to a.provider, "win" to first.id, "title" to first.title) +
-                        (if (multi) mapOf("acct" to a.email.orEmpty()) else emptyMap())
-                } else base
-            } else base
+    fun makeWidget(t: WidgetTemplate, src: String): Widget {
+        val haId = haSourceId(src)
+        val desk = if (src.isEmpty() || haId != null) null else src
+        var w = t.build(NEW_ID, st.page, desk)
+        if (haId != null) {
+            val primary = w.visual.primarySource
+            if (primary is WidgetSource.Ha) {
+                w = w.copy(visual = w.visual.withPrimarySource(primary.copy(instance = haId)))
+            }
         }
+        if (t.id == "ai.limit" && desk == hub.config.pcId) {
+            val ai = hub.ai.state.value
+            val a = ai.accounts.firstOrNull { it.windows.isNotEmpty() }
+            val first = a?.windows?.firstOrNull()
+            if (a != null && first != null) {
+                val multi = ai.accounts.count { it.provider == a.provider } > 1
+                w = w.copy(
+                    visual = w.visual.withPrimarySource(
+                        WidgetSource.Ai(desk, a.provider, first.id, if (multi) a.email else null, fallbackTitle = first.title),
+                    ),
+                )
+            }
+        }
+        if (t.id == "ai.overview" && desk == hub.config.pcId) {
+            val ai = hub.ai.state.value
+            val counts = ai.accounts.groupingBy { it.provider }.eachCount()
+            val limits = ai.accounts.flatMap { a ->
+                val multi = (counts[a.provider] ?: 0) > 1
+                a.windows.map { win -> Triple(a, win, multi) }
+            }.take(4).mapIndexed { idx, (a, win, multi) ->
+                Item.Slot(
+                    id = "ai:${idx}:${a.provider}:${win.id}",
+                    source = WidgetSource.Ai(desk, a.provider, win.id, if (multi) a.email else null, fallbackTitle = win.title),
+                    label = win.title,
+                    glyph = a.provider,
+                )
+            }
+            if (limits.isNotEmpty()) w = w.copy(visual = Visual.Meters(items = limits))
+        }
+        return w.copy(
+            w = w.w.coerceIn(w.visual.minW, layout.maxW(w.visual)),
+            h = w.h.coerceIn(w.visual.minH, layout.maxH(w.visual)),
+        )
     }
 
-    fun makeWidget(t: WidgetType, src: String): Widget {
-        val opts = optsFor(t, src)
-        return newWidget(t, NEW_ID, st.page).let { n ->
-            n.copy(w = n.w.coerceAtMost(layout.maxW(t)), h = n.h.coerceAtMost(layout.maxH(t)), opts = n.opts + opts)
-        }
-    }
-
-    fun addCatalogWidget(t: WidgetType, src: String) {
-        val opts = optsFor(t, src)
-        val probe = Widget(0, t, st.page, 0, 0, t.defW, t.defH)
-        val at = spot(t.defW, t.defH, probe)
-        if (t.ha) st.awaitHa = true
-        op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts))
+    fun addCatalogWidget(t: WidgetTemplate, src: String) {
+        val w = makeWidget(t, src)
+        val at = spot(w.w, w.h, w)
+        if (t.pickHaEntity) st.awaitHa = PendingHaPick(t.haDomainFilter, t.autoPickVisual)
+        op(EditOp.Add(w, st.page, at?.first, at?.second))
         st.cell = null
     }
 
-    fun addPluginWidget(p: PluginDto, pw: PluginWidget, t: WidgetType) {
-        val opts = pluginOpts(p.url, pw)
-        val pw0 = (pw.w ?: t.defW).coerceIn(t.minW, layout.maxW(t))
-        val ph0 = (pw.h ?: t.defH).coerceIn(t.minH, layout.maxH(t))
-        val probe = Widget(0, t, st.page, 0, 0, pw0, ph0)
-        val at = spot(pw0, ph0, probe)
-        op(EditOp.Add(t.name, st.page, at?.first, at?.second, opts, w = pw0, h = ph0))
+    fun addPluginWidget(p: PluginDto, pw: PluginWidget, built: Widget) {
+        val fresh = pluginWidget(p.url, pw, NEW_ID, st.page) ?: built
+        val pw0 = (pw.w ?: fresh.w).coerceIn(fresh.visual.minW, layout.maxW(fresh.visual))
+        val ph0 = (pw.h ?: fresh.h).coerceIn(fresh.visual.minH, layout.maxH(fresh.visual))
+        val w = fresh.copy(w = pw0, h = ph0)
+        val at = spot(pw0, ph0, w)
+        op(EditOp.Add(w, st.page, at?.first, at?.second))
         st.cell = null
     }
 
     fun restoreParked(w: Widget) {
         val (x, y) = spot(w.w, w.h, w) ?: (0 to 0)
-        op(EditOp.Place(w.copy(page = st.page, x = x.coerceIn(0, (layout.cols - w.w).coerceAtLeast(0)), y = y.coerceIn(0, (layout.rows - w.h).coerceAtLeast(0))).toDto()))
+        op(EditOp.Place(w.copy(page = st.page, x = x.coerceIn(0, (layout.cols - w.w).coerceAtLeast(0)), y = y.coerceIn(0, (layout.rows - w.h).coerceAtLeast(0)))))
         st.cell = null
     }
 
@@ -397,14 +422,20 @@ fun AddWidgetShelf(
                                                     ActionCard(n.title, "Not set up on this desktop", Res.drawable.ic_g_warning, "Set up") { hub.openSetup(n.id) }
                                                 }
                                                 s.groups.forEach { g ->
-                                                    val block = remember(g.types) {
-                                                        val sizes = g.types.map { it.previewSize }
+                                                    val block = remember(g.templates) {
+                                                        val sizes = g.templates.map { it.previewW to it.previewH }
                                                         Packing.narrowest(sizes, 2, sizes.sumOf { it.first }.coerceAtLeast(1))!!
                                                     }
+                                                    val desk = if (s.src.isEmpty() || haSourceId(s.src) != null) null else s.src
                                                     GroupCard(
-                                                        g.name, g.description, block, g.types,
+                                                        g.name, g.description, block, g.templates, desk,
                                                         previewEnv, info, pageLook,
-                                                        drag = { t -> Modifier.dragToDeck(st) { makeWidget(t, s.src) to Source.NEW } },
+                                                        drag = { t ->
+                                                            Modifier.dragToDeck(
+                                                                st,
+                                                                haPick = if (t.pickHaEntity) PendingHaPick(t.haDomainFilter, t.autoPickVisual) else null,
+                                                            ) { makeWidget(t, s.src) to CarryOrigin.NEW }
+                                                        },
                                                         onAdd = { t -> addCatalogWidget(t, s.src) },
                                                     )
                                                 }
@@ -415,9 +446,9 @@ fun AddWidgetShelf(
                                             is PluginsSource -> SourceColumn(s.icon, s.title, Modifier.onPlaced { anchors[s.key] = it }) {
                                                 s.plugins.forEach { (p, items) ->
                                                     val sizes = remember(items) {
-                                                        items.map { (pw, t) ->
-                                                            val w = (pw.w ?: t.defW).coerceIn(1, 2)
-                                                            val h = (pw.h ?: t.defH).coerceIn(1, 2)
+                                                        items.map { (pw, built) ->
+                                                            val w = (pw.w ?: built.w).coerceIn(1, 2)
+                                                            val h = (pw.h ?: built.h).coerceIn(1, 2)
                                                             w to h
                                                         }
                                                     }
@@ -427,7 +458,7 @@ fun AddWidgetShelf(
                                                     PluginGroupCard(
                                                         p, p.where { id -> desktops.find { it.id == id }?.name }, items, sizes, block,
                                                         previewEnv, info, pageLook, layout, st,
-                                                        onAdd = { pw, t -> addPluginWidget(p, pw, t) },
+                                                        onAdd = { pw, built -> addPluginWidget(p, pw, built) },
                                                     )
                                                 }
                                                 if (s.showAddCard) {
@@ -535,12 +566,13 @@ private fun GroupCard(
     title: String,
     description: String,
     block: PackedBlock,
-    types: List<WidgetType>,
+    templates: List<WidgetTemplate>,
+    desk: String?,
     env: WidgetEnv,
     info: DeckInfo,
     pageLook: Look,
-    drag: @Composable (WidgetType) -> Modifier,
-    onAdd: (WidgetType) -> Unit,
+    drag: @Composable (WidgetTemplate) -> Modifier,
+    onAdd: (WidgetTemplate) -> Unit,
 ) {
     val cols = maxOf(block.cols, MIN_CARD_COLS)
     DeckTheme(pageLook, info.systemSeed, info.roundedText) {
@@ -552,13 +584,12 @@ private fun GroupCard(
         ) {
             CardHeader(title, description)
             Box(Modifier.size(span(block.cols), span(2))) {
-                types.forEachIndexed { i, t ->
-                    key(t) {
-                        val (w, h) = t.previewSize
-                        val preview = remember(t) { newWidget(t, -1L - t.ordinal, 0).copy(w = w, h = h).asPreview() }
+                templates.forEachIndexed { i, t ->
+                    key(t.id) {
+                        val preview = remember(t.id, desk) { t.asPreviewWidget(desk) }
                         ShelfPreviewTile(
                             env, preview, PREVIEW_SCALE,
-                            Modifier.offset((CELL + GAP) * block.x[i], (CELL + GAP) * block.y[i]).size(span(w), span(h)),
+                            Modifier.offset((CELL + GAP) * block.x[i], (CELL + GAP) * block.y[i]).size(span(t.previewW), span(t.previewH)),
                             drag(t),
                         ) { onAdd(t) }
                     }
@@ -572,7 +603,7 @@ private fun GroupCard(
 private fun PluginGroupCard(
     p: PluginDto,
     where: String,
-    items: List<Pair<PluginWidget, WidgetType>>,
+    items: List<Pair<PluginWidget, Widget>>,
     sizes: List<Pair<Int, Int>>,
     block: PackedBlock,
     env: WidgetEnv,
@@ -580,7 +611,7 @@ private fun PluginGroupCard(
     pageLook: Look,
     layout: DeckLayout,
     st: EditorState,
-    onAdd: (PluginWidget, WidgetType) -> Unit,
+    onAdd: (PluginWidget, Widget) -> Unit,
 ) {
     val cols = maxOf(block.cols, MIN_CARD_COLS)
     DeckTheme(pageLook, info.systemSeed, info.roundedText) {
@@ -592,24 +623,25 @@ private fun PluginGroupCard(
         ) {
             CardHeader(pluginName(p), where)
             Box(Modifier.size(span(block.cols), span(2))) {
-                items.forEachIndexed { i, (pw, t) ->
+                items.forEachIndexed { i, (pw, built) ->
                     key(pw.id) {
                         val (w, h) = sizes[i]
-                        val opts = remember(p.url, pw) { pluginOpts(p.url, pw) }
-                        val preview = remember(p.url, pw, t, w, h) {
-                            val iconOpt = pw.icon?.let { mapOf("glyph" to it) } ?: emptyMap()
-                            newWidget(t, -1000L - i, 0).copy(w = w, h = h, opts = opts + iconOpt)
-                                .asPreview().copy(label = pw.title)
+                        val preview = remember(p.url, pw, w, h) {
+                            built.copy(
+                                w = w,
+                                h = h,
+                                look = built.look.copy(label = pw.title, showLabel = true, color = "primary"),
+                            )
                         }
-                        val pw0 = (pw.w ?: t.defW).coerceIn(t.minW, layout.maxW(t))
-                        val ph0 = (pw.h ?: t.defH).coerceIn(t.minH, layout.maxH(t))
+                        val pw0 = (pw.w ?: built.w).coerceIn(built.visual.minW, layout.maxW(built.visual))
+                        val ph0 = (pw.h ?: built.h).coerceIn(built.visual.minH, layout.maxH(built.visual))
                         ShelfPreviewTile(
                             env, preview, PREVIEW_SCALE,
                             Modifier.offset((CELL + GAP) * block.x[i], (CELL + GAP) * block.y[i]).size(span(w), span(h)),
                             Modifier.dragToDeck(st) {
-                                newWidget(t, NEW_ID, st.page).let { n -> n.copy(w = pw0, h = ph0, opts = n.opts + opts) } to Source.NEW
+                                (pluginWidget(p.url, pw, NEW_ID, st.page) ?: built).copy(w = pw0, h = ph0) to CarryOrigin.NEW
                             },
-                        ) { onAdd(pw, t) }
+                        ) { onAdd(pw, built) }
                     }
                 }
             }
@@ -758,7 +790,7 @@ private fun RemovedTile(deck: DeckConn, env: WidgetEnv, w: Widget, st: EditorSta
     val name = removedName(deck, w)
     Column(Modifier.width(REMOVED_W), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(REMOVED_W, REMOVED_H), contentAlignment = Alignment.Center) {
-            ShelfPreviewTile(env, w, scale, Modifier.size(fullW * scale, fullH * scale), Modifier.dragToDeck(st) { w to Source.PARKED }, onClick)
+            ShelfPreviewTile(env, w, scale, Modifier.size(fullW * scale, fullH * scale), Modifier.dragToDeck(st) { w to CarryOrigin.PARKED }, onClick)
         }
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -769,16 +801,19 @@ private fun RemovedTile(deck: DeckConn, env: WidgetEnv, w: Widget, st: EditorSta
     }
 }
 
-/** A removed widget's name: its label, else its app's name or its type's. */
+/** A removed widget's name: its label, else its app's name or its visual's default title. */
 private fun removedName(deck: DeckConn, w: Widget): String =
-    w.label.ifBlank { if (w.type == WidgetType.APP) deck.live?.apps?.get(w.opt("app"))?.label ?: w.type.title else w.type.title }
+    w.look.label.ifBlank {
+        val src = w.visual.primarySource
+        if (src is WidgetSource.App) deck.live?.apps?.get(src.component)?.label ?: w.visual.defaultTitle()
+        else w.visual.defaultTitle()
+    }
 
-private fun sourceIcon(w: Widget): DrawableResource = when {
-    w.type in WidgetCatalog.basics.types -> Res.drawable.ic_dashboard
-    w.type.ha -> Res.drawable.ic_home
-    w.type.web -> Res.drawable.ic_g_link
-    w.type.remote -> Res.drawable.ic_g_computer
-    else -> Res.drawable.ic_sports_esports
+private fun sourceIcon(w: Widget): DrawableResource = when (val src = w.visual.primarySource) {
+    null -> Res.drawable.ic_dashboard
+    is WidgetSource.Ha -> Res.drawable.ic_home
+    is WidgetSource.Web -> Res.drawable.ic_g_link
+    else -> if (src.isRemote) Res.drawable.ic_g_computer else Res.drawable.ic_sports_esports
 }
 
 @Composable

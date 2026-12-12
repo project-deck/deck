@@ -25,5 +25,9 @@ kotlin {
         commonMain.dependencies {
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
         }
+        // The Android apps' updater (update/Updater.kt).
+        androidMain.dependencies {
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+        }
     }
 }

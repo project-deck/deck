@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -69,6 +70,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,6 +103,10 @@ import dev.ryly.deck.ui.common.FocusLayer
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.MenuItem
 import dev.ryly.deck.ui.common.Overlay
+import dev.ryly.deck.ui.common.UpdatePopup
+import dev.ryly.deck.ui.common.WhatsNewPopup
+import dev.ryly.deck.update.AppRelease
+import dev.ryly.deck.res.ic_g_download
 import dev.ryly.deck.ui.common.autoFocus
 import dev.ryly.deck.ui.common.focusRing
 import dev.ryly.deck.ui.common.noFocus
@@ -128,7 +134,8 @@ fun TvRoot(state: TvState) {
             val motion = MaterialTheme.motionScheme
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 val popup = state.options != null || state.saverPicker != null || openChoice != null ||
-                    state.homeButtonHelp || state.capturingButton || state.editingButton != null
+                    state.homeButtonHelp || state.capturingButton || state.editingButton != null ||
+                    state.updatePopup || state.whatsNew != null
                 // Not drawn while an opaque screen saver covers it: drawing it unseen costs the
                 // screen saver frames.
                 var covered by remember { mutableStateOf(false) }
@@ -181,6 +188,18 @@ fun TvRoot(state: TvState) {
                 }
 
                 Overlay(state.homeButtonHelp, onDismiss = { state.homeButtonHelp = false }) { HomeButtonHelp(state) }
+
+                Overlay(state.updatePopup, onDismiss = { state.updatePopup = false }) {
+                    val context = LocalContext.current
+                    val updates by TvUpdates.get(context).state.collectAsState()
+                    UpdatePopup(updates) { TvUpdates.get(context).install() }
+                }
+
+                val lastWhatsNew = remember { Last<List<AppRelease>>() }
+                state.whatsNew?.let { lastWhatsNew.value = it }
+                Overlay(state.whatsNew != null, onDismiss = { state.whatsNew = null }) {
+                    lastWhatsNew.value?.let { WhatsNewPopup(it) }
+                }
 
                 Overlay(state.capturingButton, onDismiss = { state.capturingButton = false }) { CaptureButtonPanel(state) }
 
@@ -350,6 +369,7 @@ private fun TopBar(fade: Boolean, content: @Composable () -> Unit) {
 
 private class BarAction(
     val icons: List<DrawableResource>,
+    val label: String? = null,
     val onLongClick: (() -> Unit)? = null,
     val onClick: () -> Unit,
 )
@@ -362,6 +382,7 @@ private class BarAction(
 private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester) {
     val s = state.settings
     val d = state.device
+    val updates by TvUpdates.get(LocalContext.current).state.collectAsState()
     val buttons = buildList {
         if (s.shows(QuickButton.SCREEN_SAVER)) add(
             BarAction(
@@ -389,6 +410,7 @@ private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester
             add(BarAction(listOfNotNull(icon, Res.drawable.ic_sports_esports.takeIf { d.gamepad })) { d.openBluetooth() })
         }
         if (s.shows(QuickButton.WIFI)) add(BarAction(listOf(Res.drawable.ic_wifi)) { state.apps.open(Intent(Settings.ACTION_WIFI_SETTINGS)) })
+        if (updates.updates.isNotEmpty()) add(BarAction(listOf(Res.drawable.ic_g_download), label = "Update") { state.updatePopup = true })
         add(BarAction(listOf(Res.drawable.ic_settings)) { state.openSettings() })
     }
     Row(
@@ -405,7 +427,7 @@ private fun QuickBar(state: TvState, first: FocusRequester, down: FocusRequester
     ) {
         buttons.forEachIndexed { i, b ->
             // Settings, last, says when setup isn't finished; it then opens on Setup.
-            val label = "Finish setup".takeIf { i == buttons.lastIndex && state.needsSetup }
+            val label = b.label ?: "Finish setup".takeIf { i == buttons.lastIndex && state.needsSetup }
             BarButton(b.icons, if (i == 0) Modifier.focusRequester(first) else Modifier, label, b.onLongClick, b.onClick)
         }
     }

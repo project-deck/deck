@@ -1,10 +1,17 @@
 package dev.ryly.deck.web
 
-import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.Caps
+import dev.ryly.deck.data.DesktopControl
+import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.ObsControl
+import dev.ryly.deck.data.SliderLook
+import dev.ryly.deck.data.SlotOp
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.SourceAction
+import dev.ryly.deck.data.ToggleKind
+import dev.ryly.deck.data.Visual
+import dev.ryly.deck.data.VisualKind
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -17,68 +24,50 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-// Home Assistant. The deck signs in to HA and keeps one WebSocket
-// open. HA widgets (WidgetType.ha: Button, Slider, Meter, Value) store only which entity they show
-// (opts "entity"); what its state looks like and which service a tap or a drag calls follow from the
-// entity's domain and the widget's type, here, so both apps agree. Advanced opts: "service" and
-// "data" replace the default action, "template" (an HA template rendering state JSON) is merged
-// over the state, "min"/"max"/"unit" set a meter's range.
+// Home Assistant (v2): typed Source.Ha state conversion, runtime capabilities, service calls
+// (including Item.Preset and SlotOp), best-visual selection, and materialized item suggestions.
 
-/** Secrets holding a deck's HA credentials: a long-lived token, or a sign-in's refresh token. */
 const val HA_SECRET_TOKEN = "homeassistant"
 const val HA_SECRET_REFRESH = "homeassistant.refresh"
-/** Instance id assigned to a migrated single-instance setup (keeps the legacy secret names). */
 const val HA_DEFAULT_ID = "default"
 
 fun haTokenSecret(id: String): String = if (id == HA_DEFAULT_ID) HA_SECRET_TOKEN else "$HA_SECRET_TOKEN.$id"
 fun haRefreshSecret(id: String): String = if (id == HA_DEFAULT_ID) HA_SECRET_REFRESH else "$HA_SECRET_TOKEN.$id.refresh"
 
-/** What each HA widget type can show. */
-enum class HaView(val key: String, val type: WidgetType) {
-    BUTTON("button", WidgetType.HA_BUTTON),
-    SLIDER("slider", WidgetType.HA_SLIDER),
-    METER("meter", WidgetType.HA_METER),
-    VALUE("value", WidgetType.HA_VALUE),
-    CONTROL("control", WidgetType.HA_CONTROL),
+/** Compatibility view tags stored on [HaEntity.views] for entity pickers. */
+enum class HaView(val key: String) {
+    BUTTON("button"),
+    SLIDER("slider"),
+    METER("meter"),
+    VALUE("value"),
+    CONTROL("control"),
 }
 
-val WidgetType.haView: HaView? get() = HaView.entries.find { it.type == this }
-
-/** One configured Home Assistant instance. */
 @Serializable
 data class HaInstanceStatus(
     val id: String,
     val url: String,
-    /** HA's location name ("Home"), once connected. */
     val name: String? = null,
-    /** connecting, connected or error. */
     val state: String = "connecting",
     val error: String? = null,
-    /** Signed in through HA's login page (true) or with a pasted token. */
     val login: Boolean = false,
 ) {
     val connected get() = state == "connected"
     val displayName get() = name?.takeIf { it.isNotBlank() } ?: url.substringAfter("://")
 }
 
-/** The deck's HA connections, for desktops and the deck's own setup screens. */
 @Serializable
 data class HaStatus(
     val url: String? = null,
-    /** HA's location name ("Home"), once connected. */
     val name: String? = null,
-    /** off (not set up), connecting, connected or error. */
     val state: String = "off",
     val error: String? = null,
-    /** Signed in through HA's login page (true) or with a pasted token. */
     val login: Boolean = false,
-    /** Home Assistant servers found on the network. */
     val found: List<HaFound> = emptyList(),
-    /** All configured Home Assistant instances (multi-instance; empty on older decks). */
     val instances: List<HaInstanceStatus> = emptyList(),
 ) {
-    /** All configured instances, synthesizing the legacy single instance when talking to an older deck. */
     val allInstances: List<HaInstanceStatus>
         get() = when {
             instances.isNotEmpty() -> instances
@@ -94,7 +83,7 @@ data class HaStatus(
 @Serializable
 data class HaFound(val name: String, val url: String)
 
-/** An entity, as entity pickers list them. [views]: the HaView keys it works with. */
+/** An entity as entity pickers list them. [views] are [HaView.key] values it supports. */
 @Serializable
 data class HaEntity(
     val id: String,
@@ -103,18 +92,12 @@ data class HaEntity(
     val unit: String? = null,
     val area: String? = null,
     val views: List<String> = emptyList(),
-    /** Which Home Assistant instance this entity belongs to (optional for older builds). */
     val instanceId: String? = null,
 )
 
-val Widget.isHa: Boolean get() = type.ha
-val Widget.haInstance: String? get() = if (type.ha) opt("ha")?.trim()?.takeIf { it.isNotEmpty() } else null
-val Widget.haEntity: String? get() = if (type.ha) opt("entity")?.trim()?.takeIf { it.isNotEmpty() } else null
-val Widget.haTemplate: String? get() = if (type.ha) opt("template")?.takeIf { it.isNotBlank() } else null
-
 fun haDomain(entityId: String) = entityId.substringBefore('.')
 
-/** An entity's state and attributes. */
+/** An entity's live state and attributes. */
 data class HaState(val state: String, val attributes: JsonObject) {
     fun attr(k: String) = attributes[k] as? JsonPrimitive
     fun num(k: String) = attr(k)?.doubleOrNull
@@ -128,32 +111,95 @@ private val BUTTON_DOMAINS = setOf(
     "automation", "media_player", "siren", "humidifier", "climate", "vacuum", "lawn_mower",
 )
 
-/** Whether [id] in [s] goes up and down, so a slider can set it. */
-private fun settable(id: String, s: HaState): Boolean = when (haDomain(id)) {
+private val MOMENTARY_DOMAINS = setOf("scene", "script", "button", "input_button")
+
+/** Whether [id] in [s] has a controllable numeric level (brightness, speed, position, temp…). */
+fun haSettable(id: String, s: HaState): Boolean = when (haDomain(id)) {
     "light" -> (s.attributes["supported_color_modes"] as? JsonArray)?.any { (it as? JsonPrimitive)?.contentOrNull !in setOf("onoff", null) } == true ||
         s.num("brightness") != null
-    "fan" -> s.has(1) // SET_SPEED
-    "cover" -> s.has(4) // SET_POSITION
+    "fan" -> s.has(1)
+    "cover" -> s.has(4)
     "valve" -> s.has(4)
-    "media_player" -> s.has(4) // VOLUME_SET
-    "climate" -> s.has(1) // TARGET_TEMPERATURE
+    "media_player" -> s.has(4)
+    "climate" -> s.has(1)
     "number", "input_number" -> true
     else -> false
 }
 
-/** The HA widget types that make sense for [id] in [s]. */
+/** Whether a light entity supports setting color temperature or RGB color. */
+fun haLightSupportsColor(s: HaState): Pair<Boolean, Boolean> {
+    val modes = (s.attributes["supported_color_modes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+    val kelvin = modes.any { it in setOf("color_temp", "hs", "rgb", "xy", "rgbw", "rgbww") } || s.num("color_temp_kelvin") != null
+    val rgb = modes.any { it in setOf("hs", "rgb", "xy", "rgbw", "rgbww") } || s.attributes["rgb_color"] != null
+    return kelvin to rgb
+}
+
+/** Views supported by [id] in [s], stored on [HaEntity.views]. */
 fun haViews(id: String, s: HaState): List<HaView> = buildList {
     val domain = haDomain(id)
     val button = domain in BUTTON_DOMAINS
     if (button) add(HaView.BUTTON)
-    val slider = settable(id, s)
+    val slider = haSettable(id, s)
     if (slider) add(HaView.SLIDER)
     if (button || slider) add(HaView.CONTROL)
     if (slider || s.state.toDoubleOrNull() != null || domain == "climate") add(HaView.METER)
     add(HaView.VALUE)
 }
 
-/** Whether [id] in [s] is "on" for a button: lit while on, open, playing, locked, heating… */
+/** Exact runtime [Caps] derived from an entity's [HaState] or [HaEntity.views]. */
+fun haCaps(id: String, s: HaState): Caps {
+    val domain = haDomain(id)
+    val isButton = domain in BUTTON_DOMAINS
+    val isMomentary = domain in MOMENTARY_DOMAINS
+    val isSettable = haSettable(id, s)
+    val isNumeric = isSettable || s.state.toDoubleOrNull() != null || domain == "climate"
+    val (kelvin, rgb) = if (domain == "light") haLightSupportsColor(s) else (false to false)
+    return Caps(
+        press = isButton,
+        toggle = if (isButton && !isMomentary) ToggleKind.ON_OFF else null,
+        level = isSettable,
+        meter = isNumeric,
+        value = true,
+        history = isNumeric,
+        color = rgb,
+        kelvin = kelvin,
+    )
+}
+
+/** Derives [Caps] from a catalog [HaEntity] when full live attributes aren't loaded yet. */
+fun haEntityCaps(e: HaEntity): Caps {
+    val domain = haDomain(e.id)
+    val isMomentary = domain in MOMENTARY_DOMAINS
+    val hasBtn = HaView.BUTTON.key in e.views
+    val hasSlider = HaView.SLIDER.key in e.views
+    val hasMeter = HaView.METER.key in e.views
+    return Caps(
+        press = hasBtn,
+        toggle = if (hasBtn && !isMomentary) ToggleKind.ON_OFF else null,
+        level = hasSlider,
+        meter = hasMeter,
+        value = true,
+        history = hasMeter,
+        color = domain == "light",
+        kelvin = domain == "light",
+    )
+}
+
+/** Picks the most natural default [Visual] when a user picks [entity] via Add widget → Entity. */
+fun bestVisualForHa(entity: HaEntity, instanceId: String?): Visual {
+    val src = Source.Ha(instance = instanceId ?: entity.instanceId, entity = entity.id)
+    val domain = haDomain(entity.id)
+    return when {
+        HaView.SLIDER.key in entity.views && domain in setOf("light", "fan", "cover", "valve", "climate", "number", "input_number") ->
+            Visual.Slider(src, style = SliderLook.TRACK)
+        HaView.BUTTON.key in entity.views ->
+            if (domain in MOMENTARY_DOMAINS) Visual.Button(src) else Visual.Toggle(src)
+        HaView.METER.key in entity.views -> Visual.Meter(src)
+        else -> Visual.Value(src)
+    }
+}
+
+/** Whether [id] in [s] is "on": lit while on, open, playing, locked, heating… */
 fun haOn(id: String, s: HaState): Boolean = when (haDomain(id)) {
     "lock" -> s.state == "locked"
     "climate", "humidifier" -> s.state !in setOf("off", "unavailable", "unknown")
@@ -164,21 +210,20 @@ fun haOn(id: String, s: HaState): Boolean = when (haDomain(id)) {
     else -> s.state == "on"
 }
 
-/** A number's value, range and unit as a slider or meter shows it. */
-private data class Level(val value: Double?, val min: Double, val max: Double, val step: Double?, val unit: String?)
+private data class HaLevel(val value: Double?, val min: Double, val max: Double, val step: Double?, val unit: String?)
 
-private fun level(id: String, s: HaState, on: Boolean): Level? = when (haDomain(id)) {
-    "light" -> Level(if (on) (s.num("brightness")?.let { it / 255 * 100 } ?: 100.0) else 0.0, 0.0, 100.0, 1.0, "%")
-    "fan" -> Level(if (on) s.num("percentage") ?: 100.0 else 0.0, 0.0, 100.0, s.num("percentage_step"), "%")
-    "cover" -> Level(s.num("current_position") ?: if (on) 100.0 else 0.0, 0.0, 100.0, 1.0, "%")
-    "valve" -> Level(s.num("current_position") ?: if (on) 100.0 else 0.0, 0.0, 100.0, 1.0, "%")
-    "media_player" -> Level((s.num("volume_level") ?: 0.0) * 100, 0.0, 100.0, 1.0, "%")
-    "climate" -> Level(s.num("temperature") ?: s.num("current_temperature"), s.num("min_temp") ?: 7.0, s.num("max_temp") ?: 35.0, s.num("target_temp_step") ?: 0.5, s.text("temperature_unit") ?: "°")
-    "number", "input_number" -> Level(s.state.toDoubleOrNull(), s.num("min") ?: 0.0, s.num("max") ?: 100.0, s.num("step"), s.text("unit_of_measurement"))
+private fun haLevel(id: String, s: HaState, on: Boolean): HaLevel? = when (haDomain(id)) {
+    "light" -> HaLevel(if (on) (s.num("brightness")?.let { it / 255 * 100 } ?: 100.0) else 0.0, 0.0, 100.0, 1.0, "%")
+    "fan" -> HaLevel(if (on) s.num("percentage") ?: 100.0 else 0.0, 0.0, 100.0, s.num("percentage_step"), "%")
+    "cover" -> HaLevel(s.num("current_position") ?: if (on) 100.0 else 0.0, 0.0, 100.0, 1.0, "%")
+    "valve" -> HaLevel(s.num("current_position") ?: if (on) 100.0 else 0.0, 0.0, 100.0, 1.0, "%")
+    "media_player" -> HaLevel((s.num("volume_level") ?: 0.0) * 100, 0.0, 100.0, 1.0, "%")
+    "climate" -> HaLevel(s.num("temperature") ?: s.num("current_temperature"), s.num("min_temp") ?: 7.0, s.num("max_temp") ?: 35.0, s.num("target_temp_step") ?: 0.5, s.text("temperature_unit") ?: "°")
+    "number", "input_number" -> HaLevel(s.state.toDoubleOrNull(), s.num("min") ?: 0.0, s.num("max") ?: 100.0, s.num("step"), s.text("unit_of_measurement"))
     else -> s.state.toDoubleOrNull()?.let { v ->
         val unit = s.text("unit_of_measurement")
         val percent = unit == "%" || s.text("device_class") in setOf("battery", "humidity", "moisture")
-        Level(v, 0.0, if (percent) 100.0 else maxOf(100.0, v), null, unit)
+        HaLevel(v, 0.0, if (percent) 100.0 else maxOf(100.0, v), null, unit)
     }
 }
 
@@ -189,205 +234,184 @@ fun haStateText(s: HaState): String {
     return s.state.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
-/** A user-configured quick action chip on an [WidgetType.HA_CONTROL] card (stored in opts["chips"]). */
-@Serializable
-data class QuickChip(
-    val id: String,
-    val label: String,
-    /** "entity" (toggle/activate another HA entity), "preset" (brightness/kelvin on main entity), or "service" (custom HA service). */
-    val kind: String = "entity",
-    val entity: String? = null,
-    val brightness: Int? = null,
-    val kelvin: Int? = null,
-    val service: String? = null,
-    val data: String? = null,
-    val icon: String? = null,
-)
-
-fun parseQuickChips(raw: String?): List<QuickChip> {
-    if (raw.isNullOrBlank()) return emptyList()
-    return runCatching { WebJson.decodeFromString<List<QuickChip>>(raw) }.getOrDefault(emptyList())
-}
-
-fun encodeQuickChips(list: List<QuickChip>): String? =
-    if (list.isEmpty()) null else WebJson.encodeToString(list)
-
-/** Extra entity ids referenced by a control card's quick action chips (subscribed alongside the main entity). */
-fun Widget.haChipEntities(): Set<String> =
-    if (type != WidgetType.HA_CONTROL) emptySet()
-    else parseQuickChips(opt("chips")).mapNotNull { it.entity?.takeIf { e -> e.isNotBlank() } }.toSet()
-
-/** Whether a light entity supports setting color temperature or color. */
-private fun lightSupportsTemp(s: HaState): Boolean {
-    val modes = (s.attributes["supported_color_modes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-    return modes.any { it in setOf("color_temp", "hs", "rgb", "xy", "rgbw", "rgbww") } || s.num("color_temp_kelvin") != null
-}
-
-/** Smart default quick action chips for a Home Assistant entity when opts["chips"] is empty. */
-fun defaultHaChips(id: String, s: HaState): List<ViewChip> {
-    val on = haOn(id, s)
-    return when (haDomain(id)) {
-        "light" -> {
-            val bri = if (on) (s.num("brightness")?.let { (it / 255.0 * 100.0).toInt() } ?: 100) else 0
-            if (lightSupportsTemp(s)) {
-                val k = s.num("color_temp_kelvin")?.toInt()
-                listOf(
-                    ViewChip("auto:warm", "Warm", active = on && k != null && k in 2400..3100 && bri >= 40),
-                    ViewChip("auto:neutral", "Neutral", active = on && k != null && k in 3500..4600 && bri >= 60),
-                    ViewChip("auto:cool", "Cool", active = on && k != null && k >= 5200 && bri >= 60),
-                    ViewChip("auto:night", "Night", active = on && bri in 1..25),
-                )
-            } else {
-                listOf(
-                    ViewChip("auto:bri25", "25%", active = on && abs(bri - 25) <= 8),
-                    ViewChip("auto:bri50", "50%", active = on && abs(bri - 50) <= 8),
-                    ViewChip("auto:bri75", "75%", active = on && abs(bri - 75) <= 8),
-                    ViewChip("auto:bri100", "100%", active = on && bri >= 92),
-                )
-            }
-        }
-        "climate" -> {
-            val modes = (s.attributes["hvac_modes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-            modes.take(5).map { mode ->
-                val label = when (mode) {
-                    "heat_cool" -> "Auto"
-                    "off" -> "Off"
-                    else -> mode.replace('_', ' ').replaceFirstChar { it.uppercase() }
-                }
-                ViewChip("auto:hvac:$mode", label, active = s.state == mode)
-            }
-        }
-        "fan" -> {
-            val pct = if (on) s.num("percentage")?.toInt() ?: 100 else 0
-            listOf(
-                ViewChip("auto:fan33", "Low", active = on && pct in 1..45),
-                ViewChip("auto:fan66", "Med", active = on && pct in 46..80),
-                ViewChip("auto:fan100", "High", active = on && pct > 80),
-                ViewChip("auto:fan0", "Off", active = !on),
-            )
-        }
-        else -> emptyList()
-    }
-}
-
 /**
- * What entity [id] in [s] looks like in a widget of [view], as state JSON (ViewState). Meters take
- * their range from [opts] "min"/"max"/"unit" when set. For [HaView.CONTROL], [stateOf] resolves
- * companion entities referenced by custom quick action chips so their active state stays live.
+ * Converts a [Source.Ha] entity's [HaState] into a single visual-agnostic [ViewState] JSON object.
+ * Every visual (Button, Toggle, Slider, Meter, Value, Panel, Meters) reads the same state!
  */
-fun haViewState(
-    view: HaView,
-    id: String,
-    s: HaState,
-    opts: Map<String, String> = emptyMap(),
-    stateOf: (String) -> HaState? = { null },
-): JsonObject = buildJsonObject {
+fun haViewStateFor(source: Source.Ha, s: HaState): JsonObject = buildJsonObject {
+    val id = source.entity
     val on = haOn(id, s)
     put("on", on)
     if (s.state == "unavailable") put("enabled", false)
-    put("label", if (view == HaView.VALUE) haStateText(s) else s.text("friendly_name") ?: id)
-    // A light's own color while it's on.
-    if (haDomain(id) == "light" && on) {
+    put("label", s.text("friendly_name") ?: id)
+    // Readable state text for Value views and non-numeric sensors.
+    val stateText = haStateText(s)
+    if (s.state.toDoubleOrNull() == null) put("caption", stateText)
+
+    // Light color / kelvin metadata.
+    if (haDomain(id) == "light") {
+        s.num("color_temp_kelvin")?.roundToInt()?.let { put("kelvin", it) }
         val rgb = (s.attributes["rgb_color"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
-        if (rgb?.size == 3) put("color", "#" + rgb.joinToString("") { it.coerceIn(0, 255).toString(16).padStart(2, '0') }.uppercase())
+        if (rgb?.size == 3) {
+            val hex = "#" + rgb.joinToString("") { it.coerceIn(0, 255).toString(16).padStart(2, '0') }.uppercase()
+            put("rgb", hex)
+            if (on) put("color", hex)
+        }
     }
-    if (view == HaView.SLIDER || view == HaView.METER || (view == HaView.CONTROL && settable(id, s))) {
-        val l = level(id, s, on)
-        val min = opts["min"]?.toDoubleOrNull() ?: l?.min ?: 0.0
-        val max = opts["max"]?.toDoubleOrNull() ?: l?.max ?: 100.0
+    if (haDomain(id) == "climate") {
+        put("mode", s.state)
+    }
+
+    val l = haLevel(id, s, on)
+    if (l != null || source.min != null || source.max != null) {
+        val min = source.min ?: l?.min ?: 0.0
+        val max = source.max ?: l?.max ?: 100.0
         l?.value?.let { put("value", it) }
-        put("min", min); put("max", max)
+        put("min", min)
+        put("max", max)
         l?.step?.let { put("step", it) }
-        (opts["unit"] ?: l?.unit)?.let { put("unit", it) }
-    }
-    if (view == HaView.CONTROL) {
-        val custom = parseQuickChips(opts["chips"])
-        val chips = if (custom.isNotEmpty()) {
-            val bri = if (on) (s.num("brightness")?.let { (it / 255.0 * 100.0).toInt() } ?: 100) else 0
-            val k = s.num("color_temp_kelvin")?.toInt()
-            custom.map { ch ->
-                val active = when (ch.kind) {
-                    "entity" -> ch.entity?.let { eid -> stateOf(eid)?.let { haOn(eid, it) } } == true
-                    "preset" -> on &&
-                        (ch.brightness == null || abs(bri - ch.brightness) <= 8) &&
-                        (ch.kelvin == null || (k != null && abs(k - ch.kelvin) <= 300))
-                    else -> false
-                }
-                ViewChip(ch.id, ch.label, icon = ch.icon, active = active)
-            }
-        } else {
-            defaultHaChips(id, s)
-        }
-        if (chips.isNotEmpty()) {
-            put("chips", buildJsonArray {
-                chips.forEach { ch ->
-                    add(buildJsonObject {
-                        put("id", ch.id)
-                        put("label", ch.label)
-                        ch.icon?.let { put("icon", it) }
-                        if (ch.active) put("active", true)
-                        ch.color?.let { put("color", it) }
-                    })
-                }
-            })
-        }
+        (source.unit ?: l?.unit)?.let { put("unit", it) }
     }
 }
 
-/** Resolves tapping quick action chip [chipId] on [w] into a Home Assistant service call. */
-fun haChipCall(w: Widget, chipId: String, stateOf: (String) -> HaState?): HaCall? {
-    val main = w.haEntity
-    // Custom configured chips first.
-    val custom = parseQuickChips(w.opt("chips")).find { it.id == chipId }
-    if (custom != null) {
-        return when (custom.kind) {
-            "entity" -> custom.entity?.takeIf { it.isNotBlank() }?.let { eid -> haPress(eid, stateOf(eid)) }
-            "preset" -> main?.let { eid ->
-                if (custom.brightness == 0) {
-                    HaCall(haDomain(eid), "turn_off", buildJsonObject { put("entity_id", eid) })
-                } else {
-                    HaCall(haDomain(eid), "turn_on", buildJsonObject {
-                        put("entity_id", eid)
-                        custom.brightness?.let { put("brightness_pct", it.coerceIn(1, 100)) }
-                        custom.kelvin?.let { put("color_temp_kelvin", it) }
-                    })
+// --- Materialized item suggestions (used by Light panel template & "Suggest items" button) -------
+
+/**
+ * Suggests concrete, editable [Item]s for [source] without duplicating anything already in [existing].
+ * Idempotent: calling it twice produces no duplicate entries.
+ */
+fun suggestItems(
+    source: Source,
+    existing: List<Item>,
+    catalog: List<HaEntity> = emptyList(),
+    haState: HaState? = null,
+): List<Item> = buildList {
+    val existingEntities = existing.filterIsInstance<Item.Slot>()
+        .mapNotNull { (it.source as? Source.Ha)?.entity }.toSet()
+    val existingPresets = existing.filterIsInstance<Item.Preset>()
+
+    when (source) {
+        is Source.Ha -> {
+            val eid = source.entity
+            val domain = haDomain(eid)
+            val entityMeta = catalog.find { it.id == eid }
+            val area = entityMeta?.area
+            when (domain) {
+                "light" -> {
+                    // 1. Detect a matching Adaptive Lighting switch in the same area or matching slug.
+                    val slug = eid.substringAfter('.').lowercase()
+                    val adaptive = catalog.filter { it.id.startsWith("switch.adaptive_lighting_") && !it.id.contains("sleep_mode") && !it.id.contains("adapt_") }
+                    val matchedAdaptive = adaptive.firstOrNull { area != null && it.area == area }
+                        ?: adaptive.firstOrNull { sw ->
+                            val swSlug = sw.id.removePrefix("switch.adaptive_lighting_").lowercase()
+                            swSlug.isNotBlank() && (slug.contains(swSlug) || swSlug.contains(slug.substringBefore('_')))
+                        }
+                        ?: adaptive.singleOrNull()
+                    if (matchedAdaptive != null && matchedAdaptive.id !in existingEntities) {
+                        add(
+                            Item.Slot(
+                                id = "slot:${matchedAdaptive.id}",
+                                source = Source.Ha(instance = source.instance, entity = matchedAdaptive.id),
+                                op = SlotOp.TOGGLE,
+                                label = "Adaptive",
+                                glyph = "wb_auto",
+                            ),
+                        )
+                    }
+
+                    // 2. Materialized color-temp swatches (content-driven: no label/level -> sleek circular dots)
+                    //    or brightness pills when dimmable-only.
+                    val supportsTemp = haState?.let { haLightSupportsColor(it).first } ?: true
+                    if (supportsTemp) {
+                        val kelvins = listOf(2200, 2700, 4000, 5500)
+                        for (k in kelvins) {
+                            if (existingPresets.none { it.kelvin != null && abs(it.kelvin - k) <= 250 && it.level == null }) {
+                                add(Item.Preset(id = "p:k$k", kelvin = k))
+                            }
+                        }
+                    } else {
+                        for (pct in listOf(25, 50, 75, 100)) {
+                            val lv = pct / 100f
+                            if (existingPresets.none { it.level != null && abs(it.level - lv) < 0.06f }) {
+                                add(Item.Preset(id = "p:b$pct", label = "$pct%", level = lv))
+                            }
+                        }
+                    }
+
+                    // 3. Up to 2 scenes from the same area.
+                    if (area != null) {
+                        catalog.filter { haDomain(it.id) == "scene" && it.area == area && it.id !in existingEntities }
+                            .take(2)
+                            .forEach { sc ->
+                                add(
+                                    Item.Slot(
+                                        id = "slot:${sc.id}",
+                                        source = Source.Ha(instance = source.instance, entity = sc.id),
+                                        op = SlotOp.DEFAULT,
+                                        label = sc.name.ifBlank { sc.id.substringAfter('.') },
+                                        glyph = "celebration",
+                                    ),
+                                )
+                            }
+                    }
+                }
+                "climate" -> {
+                    val modes = (haState?.attributes?.get("hvac_modes") as? JsonArray)
+                        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: listOf("heat_cool", "heat", "cool", "off")
+                    modes.take(5).forEach { mode ->
+                        if (existingPresets.none { it.mode == mode }) {
+                            val label = when (mode) {
+                                "heat_cool" -> "Auto"
+                                "off" -> "Off"
+                                else -> mode.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                            }
+                            add(Item.Preset(id = "p:hvac:$mode", label = label, mode = mode, off = mode == "off"))
+                        }
+                    }
+                }
+                "fan" -> {
+                    listOf(
+                        Triple("Low", 0.33f, false),
+                        Triple("Med", 0.66f, false),
+                        Triple("High", 1.0f, false),
+                        Triple("Off", null, true),
+                    ).forEach { (label, lv, off) ->
+                        val dup = if (off) existingPresets.any { it.off }
+                        else existingPresets.any { it.level != null && lv != null && abs(it.level - lv) < 0.08f }
+                        if (!dup) add(Item.Preset(id = "p:fan:${label.lowercase()}", label = label, level = lv, off = off))
+                    }
                 }
             }
-            "service" -> custom.service?.let(::haService)?.let { (domain, service) ->
-                val data = custom.data?.takeIf { it.isNotBlank() }
-                    ?.let { runCatching { WebJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-                    ?: main?.let { eid -> buildJsonObject { put("entity_id", eid) } }
-                    ?: JsonObject(emptyMap())
-                HaCall(domain, service, data)
+        }
+        is Source.Desktop -> {
+            if (source.what == DesktopControl.VOLUME || source.what == DesktopControl.MIC) {
+                for (pct in listOf(25, 50, 75, 100)) {
+                    val lv = pct / 100f
+                    if (existingPresets.none { it.level != null && abs(it.level - lv) < 0.06f }) {
+                        add(Item.Preset(id = "p:lv$pct", label = "$pct%", level = lv))
+                    }
+                }
             }
-            else -> null
         }
-    }
-    // Auto domain presets.
-    main ?: return null
-    return when {
-        chipId == "auto:warm" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 2700); put("brightness_pct", 80) })
-        chipId == "auto:neutral" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 4000); put("brightness_pct", 100) })
-        chipId == "auto:cool" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 6000); put("brightness_pct", 100) })
-        chipId == "auto:night" -> HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("color_temp_kelvin", 2200); put("brightness_pct", 15) })
-        chipId.startsWith("auto:bri") -> chipId.removePrefix("auto:bri").toIntOrNull()?.let { pct ->
-            HaCall("light", "turn_on", buildJsonObject { put("entity_id", main); put("brightness_pct", pct.coerceIn(1, 100)) })
+        is Source.Obs -> {
+            if (source.what == ObsControl.INPUT) {
+                for ((label, lv) in listOf("-24 dB" to 0.35f, "-12 dB" to 0.6f, "-6 dB" to 0.78f, "0 dB" to 1.0f)) {
+                    if (existingPresets.none { it.level != null && abs(it.level - lv) < 0.06f }) {
+                        add(Item.Preset(id = "p:db:${label.filter { it.isDigit() }}", label = label, level = lv))
+                    }
+                }
+            }
         }
-        chipId.startsWith("auto:hvac:") -> HaCall("climate", "set_hvac_mode", buildJsonObject {
-            put("entity_id", main); put("hvac_mode", chipId.removePrefix("auto:hvac:"))
-        })
-        chipId == "auto:fan0" -> HaCall("fan", "turn_off", buildJsonObject { put("entity_id", main) })
-        chipId.startsWith("auto:fan") -> chipId.removePrefix("auto:fan").toIntOrNull()?.let { pct ->
-            HaCall("fan", "set_percentage", buildJsonObject { put("entity_id", main); put("percentage", pct.coerceIn(0, 100)) })
-        }
-        else -> null
+        else -> {}
     }
 }
 
-/** A service call: domain, service and its data. */
+// --- Service calls -------------------------------------------------------------------------------
+
 data class HaCall(val domain: String, val service: String, val data: JsonObject)
 
-/** What tapping a button for [id] (now in [s]) does: toggle, press, activate, lock or unlock… */
 fun haPress(id: String, s: HaState?): HaCall {
     val d = haDomain(id)
     val target = buildJsonObject { put("entity_id", id) }
@@ -404,7 +428,20 @@ fun haPress(id: String, s: HaState?): HaCall {
     }
 }
 
-/** What setting a slider for [id] to [value] (in the entity's own units, see [haViewState]) calls. */
+fun haSetOn(id: String, on: Boolean): HaCall {
+    val d = haDomain(id)
+    val target = buildJsonObject { put("entity_id", id) }
+    return when (d) {
+        "lock" -> HaCall(d, if (on) "lock" else "unlock", target)
+        "cover" -> HaCall(d, if (on) "open_cover" else "close_cover", target)
+        "valve" -> HaCall(d, if (on) "open_valve" else "close_valve", target)
+        "media_player" -> HaCall(d, if (on) "media_play" else "media_pause", target)
+        "scene", "script" -> HaCall(d, "turn_on", target)
+        "button", "input_button" -> HaCall(d, "press", target)
+        else -> HaCall(if (d in BUTTON_DOMAINS) d else "homeassistant", if (on) "turn_on" else "turn_off", target)
+    }
+}
+
 fun haSetValue(id: String, value: Double): HaCall? {
     val d = haDomain(id)
     fun call(service: String, key: String?, v: Double, int: Boolean = false) = HaCall(d, service, buildJsonObject {
@@ -423,22 +460,59 @@ fun haSetValue(id: String, value: Double): HaCall? {
     }
 }
 
-/** The user's own action (opts "service", "data" with {value}/{on} templates), or null. */
-fun Widget.haCustomCall(vars: (String) -> String?): HaCall? {
-    val (domain, service) = haService(opt("service") ?: return null) ?: return null
-    val data = opt("data")?.takeIf { it.isNotBlank() }?.let { expandJson(it, vars) }
-        ?.let { runCatching { WebJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-        ?: haEntity?.let { e -> buildJsonObject { put("entity_id", e) } }
-        ?: JsonObject(emptyMap())
-    return HaCall(domain, service, data)
+fun haPresetCall(id: String, preset: Item.Preset, s: HaState?): HaCall? {
+    if (id.isBlank()) return null
+    val d = haDomain(id)
+    if (preset.mode != null && d == "climate") {
+        return HaCall("climate", "set_hvac_mode", buildJsonObject {
+            put("entity_id", id)
+            put("hvac_mode", preset.mode)
+        })
+    }
+    if (preset.off) return haSetOn(id, false)
+    if (d == "light") {
+        return HaCall("light", "turn_on", buildJsonObject {
+            put("entity_id", id)
+            preset.level?.let { put("brightness_pct", (it * 100f).roundToInt().coerceIn(1, 100)) }
+            preset.kelvin?.let { put("color_temp_kelvin", it) }
+            preset.rgb?.let { hex ->
+                val clean = hex.removePrefix("#")
+                if (clean.length == 6) {
+                    val r = clean.substring(0, 2).toIntOrNull(16)
+                    val g = clean.substring(2, 4).toIntOrNull(16)
+                    val b = clean.substring(4, 6).toIntOrNull(16)
+                    if (r != null && g != null && b != null) {
+                        put("rgb_color", buildJsonArray { add(JsonPrimitive(r)); add(JsonPrimitive(g)); add(JsonPrimitive(b)) })
+                    }
+                }
+            }
+        })
+    }
+    val lv = preset.level
+    if (lv != null) {
+        val l = s?.let { haLevel(id, it, true) }
+        val min = l?.min ?: 0.0
+        val max = l?.max ?: 100.0
+        return haSetValue(id, min + lv.coerceIn(0f, 1f) * (max - min))
+    }
+    return haPress(id, s)
 }
 
-/** The glyph an entity's widget shows by default. */
-fun haIcon(id: String, view: HaView): String = when (haDomain(id)) {
+/** Custom service call configured on [Source.Ha] (service + JSON data with `{value}`/`{on}` templates). */
+fun Source.Ha.customCall(vars: (String) -> String?): HaCall? {
+    val (domain, svc) = haService(service ?: return null) ?: return null
+    val obj = data?.takeIf { it.isNotBlank() }?.let { expandJson(it, vars) }
+        ?.let { runCatching { WebJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        ?: entity.takeIf { it.isNotBlank() }?.let { e -> buildJsonObject { put("entity_id", e) } }
+        ?: JsonObject(emptyMap())
+    return HaCall(domain, svc, obj)
+}
+
+fun haIcon(id: String, visualKind: VisualKind? = null): String = when (haDomain(id)) {
     "light" -> "lightbulb"
     "switch", "input_boolean", "automation" -> "mode_off_on"
-    "fan", "climate" -> if (view == HaView.SLIDER || view == HaView.METER) "thermostat" else "ac_unit"
-    "media_player" -> if (view == HaView.SLIDER) "volume_up" else "speaker"
+    "fan", "climate" -> if (visualKind == VisualKind.SLIDER || visualKind == VisualKind.METER) "thermostat" else "ac_unit"
+    "media_player" -> if (visualKind == VisualKind.SLIDER) "volume_up" else "speaker"
     "scene" -> "celebration"
     "script" -> "terminal"
     "button", "input_button" -> "touch_app"
@@ -447,7 +521,7 @@ fun haIcon(id: String, view: HaView): String = when (haDomain(id)) {
     "sensor", "binary_sensor" -> "sensors"
     "weather" -> "cloud"
     "person", "device_tracker" -> "person"
-    else -> view.type.icon.removePrefix("ic_g_").removePrefix("ic_")
+    else -> "mode_off_on"
 }
 
 /** "light.turn_on" → ("light", "turn_on"), or null if it isn't a service name. */
@@ -458,10 +532,6 @@ fun haService(s: String): Pair<String, String>? {
 
 private val SERVICE = Regex("""([a-z0-9_]+)\.([a-z0-9_]+)""")
 
-/**
- * A template result as state JSON. HA sends templates' results as JSON values where it can (an
- * object), otherwise as text (which may be JSON).
- */
 fun haTemplateResult(e: JsonElement?): JsonObject? = when (e) {
     is JsonObject -> e
     is JsonPrimitive -> e.contentOrNull?.let { s -> runCatching { WebJson.parseToJsonElement(s) as? JsonObject }.getOrNull() }
@@ -469,23 +539,13 @@ fun haTemplateResult(e: JsonElement?): JsonObject? = when (e) {
 }
 
 // --- signing in ----------------------------------------------------------------------------------
-//
-// HA's login is OAuth-like (IndieAuth): the client id is a URL, and HA accepts a redirect on the
-// same host without fetching anything. The deck shows HA's login page in a WebView and catches the
-// redirect; a desktop opens the browser with a redirect to a port it listens on, then hands the
-// code to the deck, which exchanges it for tokens (bound to that client id).
 
 const val HA_DECK_CLIENT = "http://127.0.0.1/deck"
 const val HA_DECK_REDIRECT = "http://127.0.0.1/deck/signed-in"
 
-/** HA's login page for [base] (no trailing slash). */
 fun haAuthorizeUrl(base: String, clientId: String, redirect: String, state: String): String =
     "$base/auth/authorize?response_type=code&client_id=${urlEncode(clientId)}&redirect_uri=${urlEncode(redirect)}&state=${urlEncode(state)}"
 
-/**
- * What someone typed as HA's address → a base URL, or null. Without a scheme: a port or a local
- * name (an IP, "homeassistant.local") means plain HTTP on 8123 by default, a domain means HTTPS.
- */
 fun haBaseUrl(input: String): String? {
     var u = input.trim().trimEnd('/')
     if (u.isEmpty() || ' ' in u) return null

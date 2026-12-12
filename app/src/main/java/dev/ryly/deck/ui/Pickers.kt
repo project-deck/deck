@@ -52,15 +52,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.AppEntry
+import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.WidgetType
-import dev.ryly.deck.data.src
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.protocol.AiAccount
-import dev.ryly.deck.protocol.AiLimitRef
 import dev.ryly.deck.protocol.AiWindow
 import dev.ryly.deck.protocol.aiProviderName
-import dev.ryly.deck.protocol.encodeAiLimits
-import dev.ryly.deck.protocol.parseAiLimits
 import kotlin.math.roundToInt
 
 /** Extra search words for glyphs whose names don't say what people look for. */
@@ -110,7 +110,8 @@ internal fun matches(query: String, haystack: String): Boolean {
 
 /** The app an App widget launches, if it's still installed. */
 fun widgetApp(vm: MainViewModel, w: Widget): AppEntry? {
-    val cn = w.opt("app")?.let { ComponentName.unflattenFromString(it) } ?: return null
+    val src = w.visual.primarySource as? Source.App ?: return null
+    val cn = src.component.takeIf { it.isNotBlank() }?.let { ComponentName.unflattenFromString(it) } ?: return null
     return vm.appList.find { it.component == cn && !it.isShortcut }
 }
 
@@ -175,22 +176,21 @@ private fun PickTile(selected: Boolean, modifier: Modifier = Modifier, onClick: 
 @Composable
 fun IconPickerPanel(vm: MainViewModel, w: Widget, badge: Boolean = false) {
     var query by remember { mutableStateOf("") }
-    val optKey = if (badge) "badgeGlyph" else "glyph"
     val default = if (badge) defaultBadgeGlyph(w).glyph else defaultGlyph(w.withPlugin(vm.plugins.all))
-    val selected = w.opt(optKey)?.takeIf { it in GLYPHS }
+    val selected = (if (badge) w.look.badgeGlyph else w.look.glyph)?.takeIf { it in GLYPHS }
     val results = GLYPHS.entries.filter { (k, _) -> query.isBlank() || matches(query, "${glyphName(k)} ${GLYPH_KEYWORDS[k].orEmpty()}") }
     val c = MaterialTheme.colorScheme
     fun pick(key: String?) {
-        vm.updateWidget(w.withOpt(optKey, key))
+        val nextLook = if (badge) w.look.copy(badgeGlyph = key) else w.look.copy(glyph = key)
+        vm.updateWidget(w.copy(look = nextLook))
         vm.panel = null
     }
     PickerFrame(
         query, { query = it }, empty = results.isEmpty(),
         trailing = {
             Spacer(Modifier.width(16.dp))
-            // The widget's own icon. Filled while it's in use, so it's obvious nothing custom is set.
             ToggleButton(checked = selected == null, onCheckedChange = { pick(null) }, modifier = Modifier.height(56.dp)) {
-                if (!badge && w.type == WidgetType.APP) {
+                if (!badge && w.visual.primarySource is Source.App) {
                     val app = widgetApp(vm, w)
                     if (app != null) Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))) { AppIcon(app.icon, Modifier.fillMaxSize()) }
                     else Ico(Res.drawable.ic_apps)
@@ -226,7 +226,7 @@ fun IconPickerPanel(vm: MainViewModel, w: Widget, badge: Boolean = false) {
 @Composable
 fun AppPickerPanel(vm: MainViewModel, w: Widget) {
     var query by remember { mutableStateOf("") }
-    val selected = w.opt("app")
+    val selected = (w.visual.primarySource as? Source.App)?.component
     val apps = remember(vm.appList) { vm.appList.filter { !it.isShortcut }.sortedBy { it.label.lowercase() } }
     val results = apps.filter { query.isBlank() || matches(query, "${it.label} ${it.pkg}") }
     val c = MaterialTheme.colorScheme
@@ -246,7 +246,7 @@ fun AppPickerPanel(vm: MainViewModel, w: Widget) {
                     sel,
                     if (i == start) Modifier.focusRequester(autoFocus(key = query)) else Modifier,
                     onClick = {
-                        vm.updateWidget(w.withOpt("app", app.component.flattenToString()))
+                        vm.updateWidget(w.copy(visual = w.visual.withPrimarySource(Source.App(app.component.flattenToString()))))
                         vm.panel = null
                     },
                 ) {
@@ -317,10 +317,11 @@ private data class AiLimitOption(
     val multi: Boolean,
 )
 
-/** Panel.PickAiLimit: AI usage limits from the widget's desktop, sectioned by provider, with search. */
+/** Panel.PickAiLimit: AI usage limits from paired desktops, sectioned by provider, with search. */
 @Composable
-fun AiLimitPickerPanel(vm: MainViewModel, w: Widget) {
-    val conn = vm.link.pc(w.src)
+fun AiLimitPickerPanel(vm: MainViewModel, w: Widget, addToComposite: Boolean = false) {
+    val deskId = w.desktopId ?: vm.link.pcs.firstOrNull { it.ai.accounts.isNotEmpty() }?.pc?.id ?: vm.link.pcs.firstOrNull()?.pc?.id
+    val conn = vm.link.pc(deskId)
     val ai = conn?.ai
     var query by remember { mutableStateOf("") }
     val c = MaterialTheme.colorScheme
@@ -339,16 +340,36 @@ fun AiLimitPickerPanel(vm: MainViewModel, w: Widget) {
         all.isEmpty() -> ai.error ?: "No limits reported"
         else -> null
     }
-    val left = w.opt("show") != "used"
-    fun isSelected(o: AiLimitOption) =
-        w.opt("ai") == o.account.provider && w.opt("win") == o.window.id && (w.opt("acct") == null || w.opt("acct") == o.account.email)
+    val curAi = w.visual.primarySource as? Source.Ai
+    fun isSelected(o: AiLimitOption): Boolean {
+        if (addToComposite && w.visual is Visual.Meters) {
+            return (w.visual as Visual.Meters).items.any {
+                val s = it.source as? Source.Ai
+                s != null && s.provider == o.account.provider && s.window == o.window.id && (s.account == null || s.account == o.account.email)
+            }
+        }
+        return curAi != null && curAi.provider == o.account.provider && curAi.window == o.window.id && (curAi.account == null || curAi.account == o.account.email)
+    }
     fun pick(o: AiLimitOption) {
-        vm.updateWidget(
-            w.withOpt("ai", o.account.provider)
-                .withOpt("win", o.window.id)
-                .withOpt("acct", if (o.multi) o.account.email else null)
-                .withOpt("title", o.window.title),
+        val nextSrc = Source.Ai(
+            desk = deskId,
+            provider = o.account.provider,
+            window = o.window.id,
+            account = if (o.multi) o.account.email else null,
+            fallbackTitle = o.window.title,
         )
+        if (addToComposite && w.visual is Visual.Meters) {
+            val m = w.visual as Visual.Meters
+            val slot = Item.Slot(
+                id = "ai:${System.nanoTime()}",
+                source = nextSrc,
+                label = o.window.title,
+                glyph = o.account.provider,
+            )
+            vm.updateWidget(w.copy(visual = m.copy(items = m.items + slot)))
+        } else {
+            vm.updateWidget(w.copy(visual = w.visual.withPrimarySource(nextSrc)))
+        }
         vm.panel = null
     }
     PickerFrame(query, { query = it }, empty = results.isEmpty() && problem == null) {
@@ -373,7 +394,7 @@ fun AiLimitPickerPanel(vm: MainViewModel, w: Widget) {
                             val key = "${o.account.provider}|${o.account.email}|${o.window.id}"
                             item(key = key) {
                                 AiLimitRow(
-                                    o, left, sel,
+                                    o, left = true, selected = sel,
                                     if (o == startKey) Modifier.focusRequester(autoFocus(key = query)) else Modifier,
                                 ) { pick(o) }
                             }
@@ -429,80 +450,5 @@ private fun AiLimitRow(o: AiLimitOption, left: Boolean, selected: Boolean, modif
             color = if (selected) c.onSecondaryContainer else c.onSurfaceVariant,
             maxLines = 1,
         )
-    }
-}
-
-/** Panel.PickAiLimits: multi-select AI usage limits for an AI overview card (empty = Auto). */
-@Composable
-fun AiMultiLimitPickerPanel(vm: MainViewModel, w: Widget) {
-    val conn = vm.link.pc(w.src)
-    val ai = conn?.ai
-    var query by remember { mutableStateOf("") }
-    val c = MaterialTheme.colorScheme
-    val providers = ai?.accounts?.groupingBy { it.provider }?.eachCount().orEmpty()
-    val all = ai?.accounts.orEmpty().flatMap { a ->
-        val multi = (providers[a.provider] ?: 0) > 1
-        a.windows.map { win -> AiLimitOption(a, win, multi) }
-    }
-    val results = all.filter { o ->
-        query.isBlank() || matches(query, "${o.window.title} ${aiProviderName(o.account.provider)} ${o.account.email.orEmpty()} ${o.window.id}")
-    }
-    val grouped = results.groupBy { it.account.provider }
-    val selected = parseAiLimits(w.opt("items"))
-    val left = w.opt("show") != "used"
-    val problem = when {
-        conn == null -> "Desktop isn't paired"
-        ai == null || (!ai.configured && all.isEmpty()) -> ai?.error ?: "AI usage isn't set up on this desktop"
-        all.isEmpty() -> ai.error ?: "No limits reported"
-        else -> null
-    }
-    fun isSelected(o: AiLimitOption) = selected.any { it.matches(o.account.provider, o.window.id, o.account.email) }
-    fun toggle(o: AiLimitOption) {
-        val next = if (isSelected(o)) {
-            selected.filterNot { it.matches(o.account.provider, o.window.id, o.account.email) }
-        } else {
-            selected + AiLimitRef(o.account.provider, o.window.id, if (o.multi) o.account.email else null, o.window.title)
-        }
-        vm.updateWidget(w.withOpt("items", encodeAiLimits(next)))
-    }
-    PickerFrame(
-        query, { query = it }, empty = results.isEmpty() && problem == null,
-        trailing = {
-            Spacer(Modifier.width(12.dp))
-            ToggleButton(checked = selected.isEmpty(), onCheckedChange = { vm.updateWidget(w.withOpt("items", null)) }, modifier = Modifier.height(56.dp)) {
-                Text("Auto")
-            }
-        },
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            if (results.isEmpty() && problem != null) {
-                Text(problem, color = c.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
-            } else {
-                val flat = grouped.values.flatten()
-                val startKey = flat.firstOrNull { isSelected(it) } ?: flat.firstOrNull()
-                LazyColumn(contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    grouped.forEach { (provider, items) ->
-                        item(key = "provider:$provider") {
-                            Text(
-                                aiProviderName(provider),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = c.primary,
-                                modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp),
-                            )
-                        }
-                        items.forEach { o ->
-                            val sel = isSelected(o)
-                            val key = "${o.account.provider}|${o.account.email}|${o.window.id}"
-                            item(key = key) {
-                                AiLimitRow(
-                                    o, left, sel,
-                                    if (o == startKey) Modifier.focusRequester(autoFocus(key = query)) else Modifier,
-                                ) { toggle(o) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

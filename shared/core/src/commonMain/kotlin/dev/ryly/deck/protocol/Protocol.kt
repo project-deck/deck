@@ -2,6 +2,7 @@ package dev.ryly.deck.protocol
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import dev.ryly.deck.data.Widget
 import dev.ryly.deck.web.HaEntity
 import dev.ryly.deck.web.HaStatus
 import dev.ryly.deck.web.InstalledPlugin
@@ -17,7 +18,7 @@ import kotlinx.serialization.json.Json
  * [DeckMsg.Invoke] and desktops push live [PcMsg.State] back. Every frame is one JSON object with a
  * "t" type field; unknown fields are ignored so either side can add fields without breaking the other.
  */
-const val PROTOCOL_VERSION = 1
+const val PROTOCOL_VERSION = 2
 
 /** TCP port the desktop listens on (TLS WebSocket at [WS_PATH]). Also used for `adb reverse`. */
 const val DEFAULT_PORT = 47811
@@ -107,18 +108,18 @@ sealed interface DeckMsg {
     @Serializable @SerialName("cmd.delete")
     data class DeleteCommand(val id: String) : DeckMsg
 
-    /** What every web widget shows now, by widget id (sent whole on change). */
+    /** What every web/HA source shows now, keyed by `Source.stateKey()` (sent whole on change). */
     @Serializable @SerialName("web")
     data class Web(
-        val states: Map<Long, ViewState> = emptyMap(),
-        val offline: Set<Long> = emptySet(),
-        /** What was wrong with each widget's last answer (fields left out, an error). */
-        val problems: Map<Long, List<String>> = emptyMap(),
+        val states: Map<String, ViewState> = emptyMap(),
+        val offline: Set<String> = emptySet(),
+        /** What was wrong with each source's last answer (fields left out, an error). */
+        val problems: Map<String, List<String>> = emptyMap(),
     ) : DeckMsg
 
-    /** A picture widget's image as a small JPEG (base64) for the editor's preview; null = none. */
+    /** A picture source's image as a small JPEG (base64) for the editor's preview; null = none. */
     @Serializable @SerialName("image")
-    data class Image(val id: Long, val data: String? = null) : DeckMsg
+    data class Image(val key: String, val data: String? = null) : DeckMsg
 
     /** The plugins added on the deck, with their manifests. */
     @Serializable @SerialName("plugins")
@@ -225,9 +226,9 @@ sealed interface PcMsg {
     @Serializable @SerialName("image.set")
     data class SetImage(val id: Long, val data: String) : PcMsg
 
-    /** Fetches a web widget's state now. */
+    /** Fetches a web source's state now (by `Source.stateKey()`, or null to refresh all for a widget). */
     @Serializable @SerialName("web.refresh")
-    data class RefreshWidget(val id: Long) : PcMsg
+    data class RefreshWidget(val id: Long, val sourceKey: String? = null) : PcMsg
 
     /** Connects the deck to Home Assistant at [url] with a long-lived [token] (updates [id] if set, else adds). */
     @Serializable @SerialName("ha.set")
@@ -300,24 +301,20 @@ fun List<SetupNeed>.forType(type: String): SetupNeed? = firstOrNull { type in it
 sealed interface EditOp {
     /** Move, resize or restore (from Recently removed) a widget, making room like a drag on the deck. */
     @Serializable @SerialName("place")
-    data class Place(val widget: WidgetDto) : EditOp
+    data class Place(val widget: Widget) : EditOp
 
-    /** A new widget of [type] at [x],[y] (or the first free spot) on [page]. */
+    /** A new v2 widget at [x],[y] (or the first free spot) on [page]. The deck assigns a fresh id. */
     @Serializable @SerialName("add")
     data class Add(
-        val type: String,
+        val widget: Widget,
         val page: Int,
         val x: Int? = null,
         val y: Int? = null,
-        val opts: Map<String, String> = emptyMap(),
-        /** Size, when not the type's default (plugin widgets give theirs). */
-        val w: Int? = null,
-        val h: Int? = null,
     ) : EditOp
 
-    /** Changes a widget's look and options; geometry in [widget] is ignored. */
+    /** Changes a widget's visual and look; geometry in [widget] is ignored. */
     @Serializable @SerialName("update")
-    data class Update(val widget: WidgetDto) : EditOp
+    data class Update(val widget: Widget) : EditOp
 
     @Serializable @SerialName("remove")
     data class Remove(val id: Long) : EditOp
@@ -357,23 +354,6 @@ sealed interface EditOp {
 
 // --- data --------------------------------------------------------------------------------------
 
-/** Same fields as the deck's own `deck.xml` widget JSON. */
-@Serializable
-data class WidgetDto(
-    val id: Long,
-    val type: String,
-    val page: Int,
-    val x: Int,
-    val y: Int,
-    val w: Int,
-    val h: Int,
-    val label: String = "",
-    val color: String = "primary",
-    val shape: Int = 0,
-    val showLabel: Boolean = false,
-    val opts: Map<String, String> = emptyMap(),
-)
-
 @Serializable
 data class LookDto(
     /** 0 = the deck's system (Material You) color, see [DeckInfo.systemSeed]; -1 = monochrome white. */
@@ -389,12 +369,13 @@ data class PageDto(val id: Long, val look: LookDto? = null)
 
 @Serializable
 data class LayoutDto(
+    val version: Int = PROTOCOL_VERSION,
     val pages: List<PageDto>,
     val cols: Int,
     val rows: Int,
-    val widgets: List<WidgetDto>,
+    val widgets: List<Widget>,
     /** Recently removed, newest first. */
-    val parked: List<WidgetDto> = emptyList(),
+    val parked: List<Widget> = emptyList(),
 )
 
 /**

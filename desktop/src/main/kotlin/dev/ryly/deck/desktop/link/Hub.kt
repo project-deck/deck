@@ -17,6 +17,7 @@ import dev.ryly.deck.protocol.DeckMsg
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.Event
 import dev.ryly.deck.protocol.KeyNames
+import dev.ryly.deck.protocol.PROTOCOL_VERSION
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.protocol.StateKeys
 import dev.ryly.deck.protocol.WS_PATH
@@ -53,7 +54,8 @@ import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 
 /** A deck connected right now. Compose state, updated on the UI thread. */
-class DeckConn(val id: String, name: String, val address: String) {
+class DeckConn(val id: String, name: String, val address: String, val protocolVersion: Int = PROTOCOL_VERSION) {
+    val incompatibleVersion: Boolean get() = protocolVersion < PROTOCOL_VERSION
     var name by mutableStateOf(name)
     var info by mutableStateOf<DeckInfo?>(null)
     var layout by mutableStateOf<DeckMsg.Layout?>(null)
@@ -62,8 +64,8 @@ class DeckConn(val id: String, name: String, val address: String) {
     var active by mutableStateOf(true)
     /** Web widgets as the deck shows them, and those whose source is unreachable. */
     var web by mutableStateOf(DeckMsg.Web())
-    /** Picture widgets' preview images (base64), by widget id. */
-    var images by mutableStateOf<Map<Long, String>>(emptyMap())
+    /** Picture sources' preview images (base64), by source stateKey. */
+    var images by mutableStateOf<Map<String, String>>(emptyMap())
     var plugins by mutableStateOf<List<dev.ryly.deck.web.PluginDto>>(emptyList())
     /** Names of the secrets stored on the deck. */
     var secrets by mutableStateOf<List<String>>(emptyList())
@@ -241,7 +243,10 @@ class Hub(private val scope: CoroutineScope) {
 
     // --- UI actions -------------------------------------------------------------------------
 
-    fun edit(deck: DeckConn, op: EditOp) { deck.out.trySend(PcMsg.Edit(op)) }
+    fun edit(deck: DeckConn, op: EditOp) {
+        if (deck.incompatibleVersion) return
+        deck.out.trySend(PcMsg.Edit(op))
+    }
 
     /** Anything else for the deck: secrets, plugins, images, refreshes. */
     fun send(deck: DeckConn, m: PcMsg) { deck.post(m) }
@@ -351,7 +356,7 @@ class Hub(private val scope: CoroutineScope) {
             }
             if (!pair(this, hello, deckNonce)) return@with
         }
-        val conn = DeckConn(hello.deviceId, hello.name, address).also { it.session = this }
+        val conn = DeckConn(hello.deviceId, hello.name, address, hello.version).also { it.session = this }
         if (known != null && known.name != hello.name) {
             updateConfig { c -> c.copy(decks = c.decks.map { if (it.id == known.id) it.copy(name = hello.name) else it }) }
         }
@@ -434,7 +439,7 @@ class Hub(private val scope: CoroutineScope) {
             is DeckMsg.SaveCommand -> withContext(Dispatchers.Main) { saveCommand(m.command) }
             is DeckMsg.DeleteCommand -> withContext(Dispatchers.Main) { deleteCommand(m.id) }
             is DeckMsg.Web -> withContext(Dispatchers.Main) { conn.web = m }
-            is DeckMsg.Image -> withContext(Dispatchers.Main) { conn.images = if (m.data == null) conn.images - m.id else conn.images + (m.id to m.data!!) }
+            is DeckMsg.Image -> withContext(Dispatchers.Main) { conn.images = if (m.data == null) conn.images - m.key else conn.images + (m.key to m.data!!) }
             is DeckMsg.Plugins -> withContext(Dispatchers.Main) { conn.plugins = m.plugins }
             is DeckMsg.Secrets -> withContext(Dispatchers.Main) { conn.secrets = m.names }
             is DeckMsg.Ha -> withContext(Dispatchers.Main) { conn.ha = m.status }
@@ -523,8 +528,15 @@ class Hub(private val scope: CoroutineScope) {
     /** Mixer widgets with a meter, on any connected deck that's live: only their levels are sent. */
     private fun updateMeters() {
         val inputs = decks.toList().filter { it.active }.flatMap { it.layout?.layout?.widgets.orEmpty() }
-            .filter { it.type == dev.ryly.deck.data.WidgetType.OBS_VOLUME.name && it.opts["src"] == config.pcId && it.opts["meter"] == "1" }
-            .mapNotNull { it.opts["input"] }
+            .mapNotNull { w ->
+                val v = w.visual
+                val src = when (v) {
+                    is dev.ryly.deck.data.Visual.Slider -> if (v.showMeter) v.source else null
+                    is dev.ryly.deck.data.Visual.Panel -> v.main
+                    else -> null
+                } as? dev.ryly.deck.data.Source.Obs ?: return@mapNotNull null
+                if (src.desk == config.pcId && src.what == dev.ryly.deck.data.ObsControl.INPUT) src.name else null
+            }
             .toSet()
         obs.setMeterInputs(inputs)
     }

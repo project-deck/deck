@@ -7,6 +7,7 @@ plugins {
 apply(from = rootProject.file("gradle/release.gradle.kts"))
 val deckVersionCode = extra["deckVersionCode"] as Int
 val deckVersionName = extra["deckVersionName"] as String
+val deckRelease = extra["deckRelease"] as Boolean
 @Suppress("UNCHECKED_CAST")
 val deckKeystore = extra["deckKeystore"] as Map<String, String>?
 
@@ -23,6 +24,9 @@ android {
         targetSdk = 36
         versionCode = deckVersionCode
         versionName = deckVersionName
+        // Release builds link to updates (SettingsActivity's About). Never INTERNET: Deck updates
+        // the keyboard, or the user does, from GitHub.
+        buildConfigField("boolean", "UPDATES", deckRelease.toString())
     }
 
     signingConfigs {
@@ -62,6 +66,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

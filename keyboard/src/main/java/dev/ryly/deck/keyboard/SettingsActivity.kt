@@ -1,6 +1,7 @@
 package dev.ryly.deck.keyboard
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -91,8 +92,13 @@ import dev.ryly.deck.ui.common.SettingsPanes
 import dev.ryly.deck.ui.common.rememberSettingsPanes
 import androidx.compose.foundation.layout.fillMaxWidth
 import dev.ryly.deck.ui.common.isDark
+import dev.ryly.deck.update.Product
+import dev.ryly.deck.update.releasesPage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Deck: when it's installed, it keeps the keyboard up to date. */
+private const val DECK_PACKAGE = "dev.ryly.deck"
 
 private enum class SettingsSection(val icon: Int, val label: String) {
     SETUP(R.drawable.ic_settings, "Setup"),
@@ -439,6 +445,18 @@ class SettingsActivity : ComponentActivity() {
             }
             LinkRow("Switch to Deck Keyboard", R.drawable.ic_keyboard, done = selected) {
                 getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+            }
+        }
+        // The keyboard has no internet access, so it never checks for updates itself: Deck
+        // updates it, or without Deck, the user gets them from GitHub.
+        Group("About") {
+            SettingRow("Version") { ValueText(BuildConfig.VERSION_NAME) }
+            if (BuildConfig.UPDATES) {
+                val deck = remember { runCatching { packageManager.getPackageInfo(DECK_PACKAGE, 0) }.isSuccess }
+                if (deck) SettingRow("Updates") { ValueText("From Deck") }
+                else LinkRow("Get updates", R.drawable.ic_open_in_new, done = false) {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(releasesPage(Product.KEYBOARD)))) }
+                }
             }
         }
     }

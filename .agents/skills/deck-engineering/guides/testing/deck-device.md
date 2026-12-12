@@ -40,6 +40,7 @@ DeckTV (`./deck run tv`) goes onto the TV, not the deck: [tv-device](tv-device.m
 - Force-stopping the app of the keyboard in use makes Android forget it as the keyboard (`ime set` puts it back). Deck's App switcher only removes that app's task instead (`SwitcherRepository.close`).
 - Start Deck as Home: `adb -s <serial> shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n dev.ryly.deck/.MainActivity`. A plain `am start -n` makes a second Deck beside the Home one, with its own state and connections, which skews any test.
 - If Deck crashes, Android forgets it as the home app: `adb -s <serial> shell cmd package set-home-activity dev.ryly.deck/.MainActivity`.
+- **Updates only check in release builds** (`-PreleaseVersion=X.Y.Z`); dev builds never do. To test one, seed `shared_prefs/updates.xml` (its `body` is GitHub's release list) with releases whose files a local server hands out, rather than publishing anything. Android lets an app update another app without asking only once it installed that app itself, and at most once per app every 30 s: a second update sooner, or the first after an `adb install`, asks.
 
 ## Using the device
 

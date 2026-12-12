@@ -952,7 +952,7 @@ private fun StatusBar(
     val big = 24.sp
     val small = 15.sp
     val updates by dev.ryly.deck.sys.Updates.state.collectAsState()
-    val update = !still && updates.update != null
+    val update = !still && updates.updates.isNotEmpty()
     val updateFocus = remember { FocusRequester() }
     // Up from Home lands on the notifications button, not on whatever is nearest (the update
     // notice); after that, on the one last focused here.

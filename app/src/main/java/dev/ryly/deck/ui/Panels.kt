@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import org.jetbrains.compose.resources.DrawableResource
 import dev.ryly.deck.ui.common.glyph
 import dev.ryly.deck.ui.common.*
+import dev.ryly.deck.data.primarySource
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -80,10 +81,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.protocol.CommandDto
 import androidx.compose.foundation.shape.RoundedCornerShape
-import dev.ryly.deck.data.src
 import dev.ryly.deck.sys.SystemActions
 import kotlinx.coroutines.launch
 
@@ -136,17 +139,17 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.AddWidget -> AddWidgetPanel(vm, p)
             is Panel.PickIcon -> vm.layout.widgets.find { it.id == p.widget }?.let { IconPickerPanel(vm, it, badge = p.badge) }
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
-            is Panel.PickEntity -> vm.layout.widgets.find { it.id == p.widget }?.let { EntityPickerPanel(vm, it) }
-            is Panel.PickAiLimit -> vm.layout.widgets.find { it.id == p.widget }?.let { AiLimitPickerPanel(vm, it) }
-            is Panel.PickAiLimits -> vm.layout.widgets.find { it.id == p.widget }?.let { AiMultiLimitPickerPanel(vm, it) }
-            is Panel.EditQuickChips -> vm.layout.widgets.find { it.id == p.widget }?.let { QuickChipsPanel(vm, it) }
+            is Panel.PickEntity -> vm.layout.widgets.find { it.id == p.widget }?.let { EntityPickerPanel(vm, it, p) }
+            is Panel.PickAiLimit -> vm.layout.widgets.find { it.id == p.widget }?.let { AiLimitPickerPanel(vm, it, addToComposite = p.addToComposite) }
+            is Panel.EditPreset -> vm.layout.widgets.find { it.id == p.widget }?.let { PresetEditorPanel(vm, it, p.itemId) }
+            is Panel.AddCompositeItem -> vm.layout.widgets.find { it.id == p.widget }?.let { AddCompositeItemPanel(vm, it) }
             Panel.AddDesktop -> AddDesktopPanel(vm)
             is Panel.HaSetup -> HaSetupPanel(vm, p)
             is Panel.AddPlugin -> AddPluginPanel(vm, p)
             is Panel.NewCommand -> vm.layout.widgets.find { it.id == p.widget }?.let { NewCommandPanel(vm, it) }
             is Panel.PageSettings -> PageSettingsPanel(vm, p.page)
             is Panel.DeletePage -> DeletePagePanel(vm, p.page)
-            Panel.Update -> UpdatePanel(vm)
+            Panel.Update -> UpdatePanel()
             is Panel.WhatsNew -> WhatsNewPanel(p.releases)
             null -> {}
         }
@@ -426,11 +429,12 @@ private fun NewCommandPanel(vm: MainViewModel, w: Widget) {
             }
         }
         MenuItem(Res.drawable.ic_check, "Save") {
-            val src = w.src ?: return@MenuItem
+            val desk = w.desktopId ?: return@MenuItem
             if (command.isBlank()) return@MenuItem
             val cmd = CommandDto(java.util.UUID.randomUUID().toString(), name.ifBlank { command.take(24) }, command)
-            vm.link.saveCommand(src, cmd)
-            vm.updateWidget(w.withOpt("cmd", cmd.id))
+            vm.link.saveCommand(desk, cmd)
+            val src = w.visual.primarySource as? Source.Desktop
+            if (src != null) vm.updateWidget(w.copy(visual = w.visual.withPrimarySource(src.copy(arg = cmd.id))))
             vm.panel = null
         }
     }

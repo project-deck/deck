@@ -20,6 +20,10 @@ const val RELEASES_REPO = "project-deck/deck"
 /** GitHub's list of releases, newest first. 100 is the most one page holds. */
 const val RELEASES_URL = "https://api.github.com/repos/$RELEASES_REPO/releases?per_page=100"
 
+/** [product]'s releases on GitHub, for a browser: a search for its name. */
+fun releasesPage(product: Product): String =
+    "https://github.com/$RELEASES_REPO/releases?q=${product.title.replace(" ", "+")}&expanded=true"
+
 /** One of Deck's apps, as it's released. */
 enum class Product(val tag: String, val title: String) {
     DECK("deck", "Deck"),

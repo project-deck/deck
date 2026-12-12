@@ -1,14 +1,16 @@
 package dev.ryly.deck.data
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlin.math.min
 
-// The deck's model and layout rules, shared by the deck (app/) and the desktop editor (desktop/).
-// The deck owns the layout; the desktop uses these to draw it and preview edits exactly as the deck
-// will apply them. Storage stays on each side (the deck's DeckStore, shared prefs).
+// The deck's v2 widget model and layout rules, shared by the deck (app/) and the desktop editor (desktop/).
+// Widget = Geometry + Visual(Source / Items) + WidgetLook.
 
 /** Wall-clock milliseconds. */
 fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
+@Serializable
 enum class ThemeMode { DARK, LIGHT, AUTO }
 
 /** Palette styles offered for preset colors (names match com.materialkolor.PaletteStyle). */
@@ -28,6 +30,7 @@ val COLOR_PRESETS: List<Int> = listOf(
 ).map { it.toInt() }
 
 /** Colors of Home, or of a deck page that overrides them. */
+@Serializable
 data class Look(
     val seed: Int = SEED_SYSTEM,
     val style: String = "TonalSpot",
@@ -35,186 +38,41 @@ data class Look(
     val pureBlack: Boolean = false,
 )
 
-
-enum class Kind {
-    SLIDER, BUTTON, TOGGLE, DISPLAY, MEDIA, LABEL,
-    /** A fill bar with a value (read-only, or seekable when it has a value action). */
-    PROGRESS,
-    /** An image filling the widget. */
-    PICTURE,
-    /** Shapes and text its source draws (web/Drawing.kt), with tap areas. */
-    DRAWING,
-    /** A card combining a primary control (header toggle + optional slider) with quick action chips. */
-    CONTROL,
-}
-
 internal const val ANY = 99
+const val LOCAL_SOURCE = "This deck"
 
-enum class WidgetType(
-    /** Drawable name in shared/ui's resources (see ui.common.iconRes). */
-    val icon: String,
-    val title: String,
-    val kind: Kind,
-    val minW: Int, val minH: Int,
-    val maxW: Int, val maxH: Int,
-    val defW: Int, val defH: Int,
-    /** Acts on a paired desktop (opts["src"] = its id) instead of this device. */
-    val remote: Boolean = false,
-    /**
-     * State comes from an HTTP endpoint and actions are HTTP requests (opts, see web/WebConfig.kt;
-     * what they show, web/ViewState.kt). Plugin widgets are these too, created from a plugin's manifest.
-     */
-    val web: Boolean = false,
-    /** Home Assistant widgets: web widgets whose state and actions come from an HA entity (opts "entity"). */
-    val ha: Boolean = false,
-) {
-    BRIGHTNESS("ic_brightness_high", "Brightness", Kind.SLIDER, 1, 2, 2, ANY, 1, 3),
-    VOLUME("ic_volume_up", "Volume", Kind.SLIDER, 1, 2, 2, ANY, 1, 3),
-    SCREEN_OFF("ic_bedtime", "Screen off", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
-    LAUNCHER("ic_home", "Home", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
-    POWER("ic_power_settings_new", "Power", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
-    APP("ic_apps", "App", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
-    MEDIA("ic_play_arrow", "Media", Kind.MEDIA, 1, 1, ANY, ANY, 2, 1),
-    PLAY_PAUSE("ic_play_arrow", "Play / pause", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
-    MEDIA_NEXT("ic_skip_next", "Skip", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
-    MEDIA_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1),
-    MEDIA_SCRUBBER("ic_play_arrow", "Playback", Kind.SLIDER, 2, 1, ANY, 2, 3, 1),
-    CLOCK("ic_schedule", "Clock", Kind.DISPLAY, 1, 1, ANY, ANY, 2, 1),
-    BATTERY("ic_battery_full", "Battery", Kind.PROGRESS, 1, 1, ANY, ANY, 1, 1),
-    WIFI("ic_wifi", "Wi-Fi", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
-    BLUETOOTH("ic_bluetooth", "Bluetooth", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
-    DND("ic_do_not_disturb_on", "Do not disturb", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
-    /** The deck's own tap sounds (Settings.tapSounds), e.g. off while streaming. */
-    TAP_SOUND("ic_touch_app", "Tap sounds", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1),
-    /** Icon (optional) and text in one line, e.g. a page title. */
-    TEXT("ic_g_title", "Text", Kind.LABEL, 1, 1, ANY, ANY, 3, 1),
-    /** A big icon with optional text underneath. */
-    ICON("ic_g_emoji_symbols", "Icon", Kind.LABEL, 1, 1, ANY, ANY, 1, 1),
+/** Shapes offered for button and toggle widgets (index into ui.widgetShape). */
+const val SHAPE_COUNT = 6
 
-    // Desktop actions (see link/DeckLink.kt and docs/desktop.md).
-    PC_VOLUME("ic_volume_up", "Volume", Kind.SLIDER, 1, 2, 2, ANY, 1, 3, remote = true),
-    PC_MIC("ic_g_mic", "Mic volume", Kind.SLIDER, 1, 2, 2, ANY, 1, 3, remote = true),
-    PC_MUTE("ic_volume_off", "Mute", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
-    PC_MIC_MUTE("ic_g_mic_off", "Mic mute", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
-    PC_COMMAND("ic_g_terminal", "Command", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
-    PC_KEYS("ic_g_keyboard", "Keystroke", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
-    PC_MEDIA("ic_play_arrow", "Media", Kind.MEDIA, 1, 1, ANY, ANY, 2, 1, remote = true),
-    PC_PLAY_PAUSE("ic_play_arrow", "Play / pause", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
-    PC_NEXT("ic_skip_next", "Skip", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
-    PC_PREV("ic_skip_previous", "Previous", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, remote = true),
-    PC_SCRUBBER("ic_play_arrow", "Playback", Kind.SLIDER, 2, 1, ANY, 2, 3, 1, remote = true),
+/** Material You roles a widget can use, plus plain white; anything else is a "#RRGGBB" preset seed. */
+val ROLE_COLORS = listOf("primary", "secondary", "tertiary", "neutral", "white", "error")
 
-    // OBS on a desktop (protocol/Obs.kt). opts: scene, source, input, meter, of.
-    OBS_SCENE("ic_g_slideshow", "Scene", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
-    OBS_SOURCE("ic_visibility", "Source", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
-    OBS_VOLUME("ic_g_graphic_eq", "Mixer", Kind.SLIDER, 1, 2, 2, ANY, 1, 3, remote = true),
-    OBS_STREAM("ic_g_sensors", "Stream", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
-    OBS_RECORD("ic_g_radio_button_checked", "Record", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
-    OBS_TIMER("ic_g_timer", "Duration", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, remote = true),
-    OBS_VCAM("ic_g_videocam", "Virtual camera", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, remote = true),
+/** Recently removed widgets are forgotten after this long. */
+const val PARKED_TTL_MS = 24L * 60 * 60 * 1000
 
-    /** AI subscription usage from a desktop's CLIProxyAPI hub (protocol/Ai.kt). opts: ai, win, acct, look. */
-    AI_USAGE("ic_g_auto_awesome", "AI usage", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, remote = true),
-    /** Multiple AI usage limits in one card (stacked bars or multi-line graph). opts: items, show, look. */
-    AI_MULTI("ic_g_auto_awesome", "AI overview", Kind.PROGRESS, 2, 1, ANY, ANY, 2, 2, remote = true),
+/** Web / HA widgets: no color of the widget's own, so the source's (or primary) is used. */
+const val AUTO_COLOR = ""
 
-    /** An image (uploaded, picked on the deck, or a URL such as a camera snapshot). opts: src, fit, poll. */
-    PICTURE("ic_g_image", "Picture", Kind.PICTURE, 1, 1, ANY, ANY, 2, 2),
+/** Toned widgets' variants (dim is the default). */
+@Serializable
+enum class Tone(val key: String?, val title: String) {
+    @SerialName("bright") BRIGHT("bright", "Bright"),
+    @SerialName("dim") DIM(null, "Dim"),
+    @SerialName("flat") FLAT("flat", "Flat");
 
-    // Web widgets: the view is fixed per type, everything else comes from the endpoint and opts.
-    WEB_BUTTON("ic_g_link", "Button", Kind.BUTTON, 1, 1, ANY, ANY, 1, 1, web = true),
-    WEB_TOGGLE("ic_g_mode_off_on", "Toggle", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, web = true),
-    WEB_SLIDER("ic_tune", "Slider", Kind.SLIDER, 1, 1, ANY, ANY, 1, 3, web = true),
-    WEB_PROGRESS("ic_g_hourglass_empty", "Progress", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, web = true),
-    WEB_TEXT("ic_g_text_fields", "Text", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true),
-    WEB_DRAWING("ic_g_brush", "Drawing", Kind.DRAWING, 1, 1, ANY, ANY, 2, 2, web = true),
-
-    // Home Assistant (web/HomeAssistant.kt): the deck knows what each entity's state means and how to act on it.
-    HA_BUTTON("ic_g_mode_off_on", "Button", Kind.TOGGLE, 1, 1, ANY, ANY, 1, 1, web = true, ha = true),
-    HA_SLIDER("ic_brightness_6", "Slider", Kind.SLIDER, 1, 1, ANY, ANY, 1, 3, web = true, ha = true),
-    HA_METER("ic_g_thermostat", "Meter", Kind.PROGRESS, 1, 1, ANY, ANY, 2, 1, web = true, ha = true),
-    HA_VALUE("ic_g_sensors", "Value", Kind.LABEL, 1, 1, ANY, ANY, 2, 1, web = true, ha = true),
-    /** Control + quick action chips card for a Home Assistant entity (slider/toggle + presets/scenes). */
-    HA_CONTROL("ic_tune", "Control", Kind.CONTROL, 2, 2, ANY, ANY, 3, 2, web = true, ha = true),
-    ;
-
-    val obs get() = name.startsWith("OBS_")
-    val ai get() = this == AI_USAGE || this == AI_MULTI
-    /** Multi-series progress card (stacked bars or multi-line graph). */
-    val isMultiProgress get() = this == AI_MULTI
-    /** Progress widgets that can be drawn as a graph of their value over time (opts "look" = "graph"). */
-    val hasGraph get() = this == AI_USAGE || this == AI_MULTI || this == WEB_PROGRESS || this == HA_METER
-    val isSlider get() = kind == Kind.SLIDER
-    val isHorizontalSlider get() = this == MEDIA_SCRUBBER || this == PC_SCRUBBER
-    /** Sliders that run along their longer side (web sliders can be either way). */
-    fun horizontal(w: Int, h: Int) = isHorizontalSlider || ((this == WEB_SLIDER || this == HA_SLIDER) && w > h)
-    val hasAbsoluteFormat get() = this == BRIGHTNESS || this == VOLUME
-    val hasShape get() = kind == Kind.BUTTON || kind == Kind.TOGGLE
-    val hasLabel get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.PROGRESS || kind == Kind.SLIDER || kind == Kind.CONTROL || this == ICON
-
-    /** Widgets with an icon that can be hidden or swapped for another glyph. */
-    val hasIcon get() = kind == Kind.BUTTON || kind == Kind.TOGGLE || kind == Kind.SLIDER || kind == Kind.LABEL || kind == Kind.PROGRESS || kind == Kind.CONTROL
-
-    /** Sliders that have a built-in action when their icon is tapped (mute, play/pause, toggle). */
-    val hasDefaultIconTap get() = this == VOLUME || this == PC_VOLUME || this == PC_MIC || this == OBS_VOLUME ||
-        this == MEDIA_SCRUBBER || this == PC_SCRUBBER || this == HA_SLIDER
-
-    /** Short description of what tapping the icon does, for the inspector. */
-    val iconTapDescription: String get() = when (this) {
-        VOLUME, PC_VOLUME, PC_MIC, OBS_VOLUME -> "Mute or unmute"
-        MEDIA_SCRUBBER, PC_SCRUBBER -> "Play or pause"
-        HA_SLIDER -> "Toggle on or off"
-        else -> "Run icon action"
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key?.lowercase() } ?: DIM
     }
-
-    /** Default fill direction for Fill-style progress widgets. */
-    val defaultFillDir: String get() = if (this == BATTERY) "up" else "right"
-
-    /** Widgets with a color (pictures draw only their image). */
-    val hasColor get() = kind != Kind.PICTURE
-
-    /**
-     * Single-color widgets offer a bright (dark on light), dim (light on dark) or flat (colored
-     * content, no background) variant of each color.
-     */
-    val toned get() = kind == Kind.BUTTON || kind == Kind.LABEL || kind == Kind.DRAWING || kind == Kind.CONTROL || this == CLOCK
-
-    /**
-     * Compatible views that share the same underlying source/target, so the user can switch how a
-     * widget is displayed in-place from the Inspector without deleting and re-adding it.
-     */
-    fun compatibleViews(): List<WidgetType> = when (this) {
-        MEDIA, PLAY_PAUSE, MEDIA_SCRUBBER -> listOf(MEDIA, PLAY_PAUSE, MEDIA_SCRUBBER)
-        PC_VOLUME, PC_MUTE -> listOf(PC_VOLUME, PC_MUTE)
-        PC_MIC, PC_MIC_MUTE -> listOf(PC_MIC, PC_MIC_MUTE)
-        PC_MEDIA, PC_PLAY_PAUSE, PC_SCRUBBER -> listOf(PC_MEDIA, PC_PLAY_PAUSE, PC_SCRUBBER)
-        HA_BUTTON, HA_SLIDER, HA_METER, HA_VALUE, HA_CONTROL -> listOf(HA_BUTTON, HA_SLIDER, HA_METER, HA_VALUE, HA_CONTROL)
-        WEB_BUTTON, WEB_TOGGLE, WEB_SLIDER, WEB_PROGRESS, WEB_TEXT -> listOf(WEB_BUTTON, WEB_TOGGLE, WEB_SLIDER, WEB_PROGRESS, WEB_TEXT)
-        AI_USAGE, AI_MULTI -> listOf(AI_USAGE, AI_MULTI)
-        else -> emptyList()
-    }
-
-    /** Short name used inside the Inspector's "Display as" view switcher. */
-    fun viewTitle(): String = when (this) {
-        MEDIA, PC_MEDIA -> "Controls"
-        PLAY_PAUSE, PC_PLAY_PAUSE -> "Play / pause"
-        MEDIA_SCRUBBER, PC_SCRUBBER -> "Scrubber"
-        PC_VOLUME, PC_MIC -> "Slider"
-        PC_MUTE, PC_MIC_MUTE -> "Mute"
-        AI_USAGE -> "Single"
-        AI_MULTI -> "Overview"
-        else -> title
-    }
-
 }
 
-/** Visual styles for progress widgets (stored in opts["look"]). */
+/** Visual styles for single meter/progress widgets. */
+@Serializable
 enum class ProgressLook(val key: String, val title: String) {
-    FILL("fill", "Fill"),
-    BAR("bar", "Bar"),
-    RING("ring", "Ring"),
-    ARC("arc", "Arc"),
-    GRAPH("graph", "Graph");
+    @SerialName("fill") FILL("fill", "Fill"),
+    @SerialName("bar") BAR("bar", "Bar"),
+    @SerialName("ring") RING("ring", "Ring"),
+    @SerialName("arc") ARC("arc", "Arc"),
+    @SerialName("graph") GRAPH("graph", "Graph");
 
     /** Card-framed progress styles that support widget Tone (Bright, Dim, Flat). */
     val framed: Boolean get() = this == BAR || this == RING || this == ARC
@@ -224,199 +82,669 @@ enum class ProgressLook(val key: String, val title: String) {
     }
 }
 
-/** Visual styles for slider widgets (stored in opts["look"]). */
+/** Visual styles for slider widgets. */
+@Serializable
 enum class SliderLook(val key: String?, val title: String) {
-    FILL(null, "Fill"),
-    TRACK("track", "Track");
+    @SerialName("fill") FILL(null, "Fill"),
+    @SerialName("track") TRACK("track", "Track");
 
     companion object {
         fun of(key: String?): SliderLook = entries.firstOrNull { it.key == key?.lowercase() } ?: FILL
     }
 }
 
-const val LOCAL_SOURCE = "This deck"
-
-/** Remote widgets: the paired desktop they act on. */
-val Widget.src: String? get() = opts["src"]
-
-/** Shapes offered for button widgets (index into ui.widgetShape). */
-const val SHAPE_COUNT = 6
-
-/** Material You roles a widget can use, plus plain white; anything else is a "#RRGGBB" preset seed. */
-val ROLE_COLORS = listOf("primary", "secondary", "tertiary", "neutral", "white", "error")
-
-/** Toned widgets' variants, stored in opts["tone"] (dim is the default, stored as no value). */
-enum class Tone(val key: String?) {
-    BRIGHT("bright"), DIM(null), FLAT("flat");
-
-    companion object {
-        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: DIM
-    }
+@Serializable
+enum class FillDir(val key: String, val title: String) {
+    @SerialName("auto") AUTO("auto", "Auto"),
+    @SerialName("up") UP("up", "Up"),
+    @SerialName("down") DOWN("down", "Down"),
+    @SerialName("right") RIGHT("right", "Right"),
+    @SerialName("left") LEFT("left", "Left"),
 }
 
-/** Recently removed widgets are forgotten after this long. */
-const val PARKED_TTL_MS = 24L * 60 * 60 * 1000
+@Serializable
+enum class TextSize(val title: String) {
+    @SerialName("s") SMALL("Small"),
+    @SerialName("m") MEDIUM("Medium"),
+    @SerialName("l") LARGE("Large"),
+}
 
-/** Web widgets: no color of the widget's own, so the endpoint's (or primary) is used. */
-const val AUTO_COLOR = ""
+@Serializable
+enum class TextAlignMode(val title: String) {
+    @SerialName("start") START("Left"),
+    @SerialName("center") CENTER("Center"),
+}
 
-/** A new widget of [type] with the defaults both the deck and the desktop editor start from. */
-fun newWidget(type: WidgetType, id: Long, page: Int) = Widget(
-    id = id, type = type, page = page, x = 0, y = 0, w = type.defW, h = type.defH,
-    color = when {
-        type.web -> AUTO_COLOR
-        type.kind == Kind.LABEL -> "white"
-        type == WidgetType.OBS_RECORD -> "error"
-        else -> "primary"
-    },
-    // Web widgets show the endpoint's label when it sends one; scenes and sources their name.
-    showLabel = (type.web && type.kind != Kind.LABEL && type.kind != Kind.DRAWING) || type == WidgetType.OBS_SCENE || type == WidgetType.OBS_SOURCE || type.ai,
-    opts = if (type.kind == Kind.LABEL && !type.web) mapOf("tone" to Tone.FLAT.key!!) else emptyMap(),
+@Serializable
+enum class PictureFit(val title: String) {
+    @SerialName("crop") CROP("Fill"),
+    @SerialName("fit") FIT("Fit"),
+}
+
+@Serializable
+enum class IconTapMode(val title: String) {
+    @SerialName("auto") AUTO("Auto"),
+    @SerialName("off") OFF("Off"),
+}
+
+@Serializable
+enum class PanelArrange(val title: String) {
+    @SerialName("auto") AUTO("Auto"),
+    @SerialName("side") SIDE("Side"),
+    @SerialName("below") BELOW("Below"),
+}
+
+@Serializable
+enum class MetersStyle(val title: String) {
+    @SerialName("bars") BARS("Bars"),
+    @SerialName("rings") RINGS("Rings"),
+    @SerialName("graph") GRAPH("Graph"),
+}
+
+/** High-level visual family for `Display as` switching and Inspector labels. */
+enum class VisualKind(val title: String) {
+    BUTTON("Button"),
+    TOGGLE("Toggle"),
+    SLIDER("Slider"),
+    METER("Meter"),
+    VALUE("Value"),
+    MEDIA("Controls"),
+    PICTURE("Picture"),
+    DRAWING("Drawing"),
+    CLOCK("Clock"),
+    TEXT("Text"),
+    ICON("Icon"),
+    PANEL("Panel"),
+    METERS("Meters"),
+}
+
+/** A visual bound to a single primary [Source]. */
+sealed interface SingleVisual : Visual {
+    val source: Source
+}
+
+/**
+ * How a widget draws and interacts, independent of which integration provides its [Source].
+ */
+@Serializable
+sealed interface Visual {
+    @Serializable
+    @SerialName("button")
+    data class Button(
+        override val source: Source,
+        val confirm: Boolean? = null,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("toggle")
+    data class Toggle(
+        override val source: Source,
+        val shapeOn: Int? = null,
+        val confirm: Boolean? = null,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("slider")
+    data class Slider(
+        override val source: Source,
+        val style: SliderLook = SliderLook.FILL,
+        val alwaysShowValue: Boolean = false,
+        val absoluteValue: Boolean = false,
+        val iconTap: IconTapMode = IconTapMode.AUTO,
+        val showMeter: Boolean = true,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("meter")
+    data class Meter(
+        override val source: Source,
+        val style: ProgressLook = ProgressLook.FILL,
+        val fillDir: FillDir = FillDir.AUTO,
+        val wave: Boolean = false,
+        val showPace: Boolean = true,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("value")
+    data class Value(
+        override val source: Source,
+        val size: TextSize = TextSize.MEDIUM,
+        val align: TextAlignMode = TextAlignMode.START,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("media")
+    data class Media(
+        override val source: Source,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("picture")
+    data class Picture(
+        override val source: Source.Picture,
+        val fit: PictureFit = PictureFit.CROP,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("drawing")
+    data class Drawing(
+        override val source: Source.Web,
+    ) : SingleVisual
+
+    @Serializable
+    @SerialName("clock")
+    data class Clock(
+        val showDate: Boolean = false,
+        val showAmPm: Boolean = false,
+    ) : Visual
+
+    @Serializable
+    @SerialName("text")
+    data class Text(
+        val text: String = "Text",
+        val size: TextSize = TextSize.MEDIUM,
+        val align: TextAlignMode = TextAlignMode.START,
+    ) : Visual
+
+    @Serializable
+    @SerialName("icon")
+    data object Icon : Visual
+
+    /**
+     * Curated control + quick items card: one optional primary control ([main], drawn as a
+     * vertical Side slider when h >= 2 or horizontal Strip when h == 1) alongside concrete,
+     * editable [items] ([Item.Preset] swatches/pills and [Item.Slot] live bindings).
+     */
+    @Serializable
+    @SerialName("panel")
+    data class Panel(
+        val main: Source? = null,
+        val mainStyle: SliderLook = SliderLook.TRACK,
+        val items: List<Item> = emptyList(),
+        val arrange: PanelArrange = PanelArrange.AUTO,
+        val alwaysShowValue: Boolean = true,
+    ) : Visual
+
+    /**
+     * Curated multi-source meter card combining any readable [items] (AI limits, HA sensors,
+     * battery, web endpoints, or mixed sources) as stacked bars, rings, or a multi-line graph.
+     */
+    @Serializable
+    @SerialName("meters")
+    data class Meters(
+        val items: List<Item.Slot> = emptyList(),
+        val style: MetersStyle = MetersStyle.BARS,
+        val showPace: Boolean = true,
+    ) : Visual
+}
+
+val Visual.kind: VisualKind
+    get() = when (this) {
+        is Visual.Button -> VisualKind.BUTTON
+        is Visual.Toggle -> VisualKind.TOGGLE
+        is Visual.Slider -> VisualKind.SLIDER
+        is Visual.Meter -> VisualKind.METER
+        is Visual.Value -> VisualKind.VALUE
+        is Visual.Media -> VisualKind.MEDIA
+        is Visual.Picture -> VisualKind.PICTURE
+        is Visual.Drawing -> VisualKind.DRAWING
+        is Visual.Clock -> VisualKind.CLOCK
+        is Visual.Text -> VisualKind.TEXT
+        Visual.Icon -> VisualKind.ICON
+        is Visual.Panel -> VisualKind.PANEL
+        is Visual.Meters -> VisualKind.METERS
+    }
+
+val Visual.primarySource: Source?
+    get() = when (this) {
+        is SingleVisual -> source
+        is Visual.Panel -> main
+        is Visual.Meters -> items.firstOrNull()?.source
+        is Visual.Clock, is Visual.Text, Visual.Icon -> null
+    }
+
+/** Every [Source] referenced by this visual (main source + composite slots + preset targets). */
+fun Visual.allSources(): List<Source> = when (this) {
+    is SingleVisual -> listOf(source)
+    is Visual.Panel -> buildList {
+        main?.let(::add)
+        items.forEach { item ->
+            when (item) {
+                is Item.Slot -> add(item.source)
+                is Item.Preset -> item.target?.let(::add)
+            }
+        }
+    }
+    is Visual.Meters -> items.map { it.source }
+    is Visual.Clock, is Visual.Text, Visual.Icon -> emptyList()
+}
+
+/** Replaces the primary source on single-source visuals or [Visual.Panel.main]. */
+fun Visual.withPrimarySource(source: Source): Visual = when (this) {
+    is Visual.Button -> copy(source = source)
+    is Visual.Toggle -> copy(source = source)
+    is Visual.Slider -> copy(source = source)
+    is Visual.Meter -> copy(source = source)
+    is Visual.Value -> copy(source = source)
+    is Visual.Media -> copy(source = source)
+    is Visual.Picture -> if (source is Source.Picture) copy(source = source) else this
+    is Visual.Drawing -> if (source is Source.Web) copy(source = source) else this
+    is Visual.Panel -> copy(main = source)
+    is Visual.Meters -> copy(
+        items = if (items.isEmpty()) listOf(Item.Slot("s:0", source))
+        else listOf(items.first().copy(source = source)) + items.drop(1),
+    )
+    is Visual.Clock, is Visual.Text, Visual.Icon -> this
+}
+
+/** Rebinds any desktop-backed source(s) to [desk]. */
+fun Visual.withDesktop(desk: String?): Visual = when (this) {
+    is Visual.Button -> copy(source = source.withDesktop(desk))
+    is Visual.Toggle -> copy(source = source.withDesktop(desk))
+    is Visual.Slider -> copy(source = source.withDesktop(desk))
+    is Visual.Meter -> copy(source = source.withDesktop(desk))
+    is Visual.Value -> copy(source = source.withDesktop(desk))
+    is Visual.Media -> copy(source = source.withDesktop(desk))
+    is Visual.Panel -> copy(
+        main = main?.withDesktop(desk),
+        items = items.map {
+            when (it) {
+                is Item.Slot -> it.copy(source = it.source.withDesktop(desk))
+                is Item.Preset -> it.copy(target = it.target?.withDesktop(desk))
+            }
+        },
+    )
+    is Visual.Meters -> copy(items = items.map { it.copy(source = it.source.withDesktop(desk)) })
+    is Visual.Picture, is Visual.Drawing, is Visual.Clock, is Visual.Text, Visual.Icon -> this
+}
+
+// --- Size bounds per Visual ----------------------------------------------------------------------
+
+val Visual.minW: Int
+    get() = when (this) {
+        is Visual.Slider -> if (source.staticCaps().horizontalSlider) 2 else 1
+        is Visual.Panel -> 2
+        is Visual.Meters -> 2
+        else -> 1
+    }
+
+val Visual.minH: Int
+    get() = when (this) {
+        is Visual.Slider -> when {
+            source.staticCaps().horizontalSlider -> 1
+            source is Source.Ha || source is Source.Web -> 1
+            else -> 2
+        }
+        else -> 1
+    }
+
+val Visual.maxW: Int
+    get() = when (this) {
+        is Visual.Slider -> when {
+            source.staticCaps().horizontalSlider -> ANY
+            source is Source.Ha || source is Source.Web -> ANY
+            else -> 2
+        }
+        else -> ANY
+    }
+
+val Visual.maxH: Int
+    get() = when (this) {
+        is Visual.Slider -> if (source.staticCaps().horizontalSlider) 2 else ANY
+        else -> ANY
+    }
+
+val Visual.defW: Int
+    get() = when (this) {
+        is Visual.Slider -> if (source.staticCaps().horizontalSlider) 3 else 1
+        is Visual.Meter -> if (source is Source.Deck && source.what == DeckControl.BATTERY) 1 else 2
+        is Visual.Value -> 2
+        is Visual.Media -> 2
+        is Visual.Picture -> 2
+        is Visual.Drawing -> 2
+        is Visual.Clock -> 2
+        is Visual.Text -> 3
+        is Visual.Panel -> 3
+        is Visual.Meters -> 2
+        else -> 1
+    }
+
+val Visual.defH: Int
+    get() = when (this) {
+        is Visual.Slider -> if (source.staticCaps().horizontalSlider) 1 else 3
+        is Visual.Picture -> 2
+        is Visual.Drawing -> 2
+        is Visual.Panel -> 2
+        is Visual.Meters -> 2
+        else -> 1
+    }
+
+/** True if this slider runs horizontally at grid size [w] × [h]. */
+fun Visual.Slider.isHorizontal(w: Int, h: Int): Boolean =
+    source.staticCaps().horizontalSlider || ((source is Source.Ha || source is Source.Web) && w > h)
+
+val Visual.hasShape: Boolean
+    get() = this is Visual.Button || this is Visual.Toggle
+
+val Visual.hasLabel: Boolean
+    get() = when (this) {
+        is Visual.Button, is Visual.Toggle, is Visual.Slider, is Visual.Meter,
+        Visual.Icon, is Visual.Panel, is Visual.Meters -> true
+        else -> false
+    }
+
+val Visual.hasIcon: Boolean
+    get() = when (this) {
+        is Visual.Button, is Visual.Toggle, is Visual.Slider, is Visual.Meter,
+        is Visual.Value, is Visual.Text, Visual.Icon, is Visual.Panel -> true
+        else -> false
+    }
+
+val Visual.hasColor: Boolean
+    get() = this !is Visual.Picture
+
+/** Effective progress style for [Visual.Meter], respecting graph capability and source default. */
+fun Visual.Meter.effectiveStyle(sourceLook: ProgressLook? = null): ProgressLook {
+    val raw = if (style == ProgressLook.FILL && source is Source.Web && sourceLook != null) sourceLook else style
+    return if (raw == ProgressLook.GRAPH && !source.staticCaps().history) ProgressLook.FILL else raw
+}
+
+/** Effective fill direction for Fill-style [Visual.Meter]. */
+fun Visual.Meter.effectiveFillDir(sourceDir: FillDir? = null): FillDir = when {
+    fillDir != FillDir.AUTO -> fillDir
+    sourceDir != null && sourceDir != FillDir.AUTO -> sourceDir
+    source is Source.Deck && source.what == DeckControl.BATTERY -> FillDir.UP
+    else -> FillDir.RIGHT
+}
+
+/** Whether this visual supports widget Tone (Bright, Dim, Flat). */
+fun Visual.supportsTone(sourceLook: ProgressLook? = null): Boolean = when (this) {
+    is Visual.Button, is Visual.Value, is Visual.Text, Visual.Icon,
+    is Visual.Drawing, is Visual.Clock, is Visual.Panel, is Visual.Meters -> true
+    is Visual.Meter -> effectiveStyle(sourceLook).framed
+    is Visual.Slider -> style == SliderLook.TRACK
+    is Visual.Toggle, is Visual.Media, is Visual.Picture -> false
+}
+
+/** Whether taps on this visual can require a second-tap confirmation. */
+val Visual.canConfirm: Boolean
+    get() = when (this) {
+        is Visual.Button -> source.staticCaps().canConfirm
+        is Visual.Toggle -> source.staticCaps().canConfirm
+        else -> false
+    }
+
+/** Human-readable fallback title for any [Visual]. */
+fun Visual.defaultTitle(): String = when (this) {
+    is Visual.Clock -> "Clock"
+    is Visual.Text -> text.ifBlank { "Text" }
+    Visual.Icon -> "Icon"
+    is Visual.Panel -> main?.defaultTitle() ?: "Panel"
+    is Visual.Meters -> if (items.size == 1) items.first().source.defaultTitle() else "Meters"
+    is Visual.Toggle -> when (val s = source) {
+        is Source.Desktop -> when (s.what) {
+            DesktopControl.VOLUME -> "Mute"
+            DesktopControl.MIC -> "Mic mute"
+            DesktopControl.MEDIA -> "Play / pause"
+            else -> s.defaultTitle()
+        }
+        is Source.Deck -> if (s.what == DeckControl.MEDIA) "Play / pause" else s.defaultTitle()
+        else -> s.defaultTitle()
+    }
+    is Visual.Slider -> when (val s = source) {
+        is Source.Deck -> if (s.what == DeckControl.MEDIA) "Playback" else s.defaultTitle()
+        is Source.Desktop -> if (s.what == DesktopControl.MEDIA) "Playback" else s.defaultTitle()
+        else -> s.defaultTitle()
+    }
+    is SingleVisual -> source.defaultTitle()
+}
+
+/** Short title used inside the Inspector's `Display as` view switcher for [target] on [source]. */
+fun viewSwitchTitle(source: Source?, target: VisualKind): String = when (target) {
+    VisualKind.TOGGLE -> when (source) {
+        is Source.Desktop -> when (source.what) {
+            DesktopControl.VOLUME, DesktopControl.MIC -> "Mute"
+            DesktopControl.MEDIA -> "Play / pause"
+            else -> "Toggle"
+        }
+        is Source.Deck -> if (source.what == DeckControl.MEDIA) "Play / pause" else "Toggle"
+        is Source.Obs -> if (source.what == ObsControl.INPUT) "Mute" else "Toggle"
+        is Source.Ha -> "Button"
+        else -> "Toggle"
+    }
+    VisualKind.SLIDER -> when (source) {
+        is Source.Deck -> if (source.what == DeckControl.MEDIA) "Scrubber" else "Slider"
+        is Source.Desktop -> if (source.what == DesktopControl.MEDIA) "Scrubber" else "Slider"
+        else -> "Slider"
+    }
+    VisualKind.METER -> if (source is Source.Ai) "Single" else "Meter"
+    VisualKind.METERS -> if (source is Source.Ai) "Overview" else "Meters"
+    else -> target.title
+}
+
+// --- Widget Look & Widget ------------------------------------------------------------------------
+
+/** User-owned visual customization that always wins over source defaults once set. */
+@Serializable
+data class WidgetLook(
+    val label: String = "",
+    val showLabel: Boolean = false,
+    /** Custom glyph key ("lightbulb", "ic_home", etc.), or null for default. */
+    val glyph: String? = null,
+    val showIcon: Boolean = true,
+    /** Material You role ("primary"…), "white", "#RRGGBB", or [AUTO_COLOR] (""). */
+    val color: String = "primary",
+    /** Null = default (Dim for built-ins, or source's style for web widgets). */
+    val tone: Tone? = null,
+    val shape: Int = 0,
+    val showBadge: Boolean = false,
+    val badgeGlyph: String? = null,
 )
 
+@Serializable
 data class Widget(
     val id: Long,
-    val type: WidgetType,
     val page: Int,
-    val x: Int, val y: Int,
-    val w: Int, val h: Int,
-    val label: String = "",
-    val color: String = "primary",
-    val shape: Int = 0,
-    val showLabel: Boolean = false,
-    val opts: Map<String, String> = emptyMap(),
+    val x: Int,
+    val y: Int,
+    val w: Int,
+    val h: Int,
+    val visual: Visual,
+    val look: WidgetLook = WidgetLook(),
 ) {
     fun overlaps(o: Widget) =
         page == o.page && x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h
 
-    val displayLabel: String get() = label.ifBlank { type.title }
+    val displayLabel: String get() = look.label.ifBlank { visual.defaultTitle() }
+    val tone: Tone get() = look.tone ?: Tone.DIM
+    val desktopId: String? get() = visual.primarySource?.desktopId
 
-    /** Toned widgets only: bright fill with dark content, dim container with light content, or flat. */
-    val tone: Tone get() = Tone.of(opts["tone"])
+    fun sources(): List<Source> = visual.allSources()
 
-    /**
-     * Sets the tone. Web widgets store dim explicitly: no value there means "the endpoint's style",
-     * and the user's choice must win over it.
-     */
-    fun withTone(t: Tone) = withOpt("tone", t.key ?: if (type.web) "dim" else null)
-
-    /** Toggles only: shape while on (defaults to the off [shape]). */
-    val shapeOn: Int get() = opts["shapeOn"]?.toIntOrNull()?.coerceIn(0, SHAPE_COUNT - 1) ?: shape
-
-    private val iconOptIn get() = type == WidgetType.TEXT
-
-    /** Icon visibility. Text's icon is opt-in ("icon" = "1"); everyone else's is opt-out ("icon" = "0"). */
-    val showIcon: Boolean get() = if (iconOptIn) opts["icon"] == "1" else opts["icon"] != "0"
-    fun withShowIcon(on: Boolean) = withOpt(
-        "icon",
-        when {
-            iconOptIn -> if (on) "1" else null
-            on -> null
-            else -> "0"
-        },
-    )
-
-    /** Small secondary icon in the bottom-right corner to distinguish sources (off by default). */
-    val showBadge: Boolean get() = opts["badge"] == "1"
-    fun withShowBadge(on: Boolean) = withOpt("badge", if (on) "1" else null)
-
-    /** Sliders: show the value all the time, not just while touched. */
-    val alwaysShowValue: Boolean get() = opts["value"] == "1"
-
-    /** Sliders: show the raw value (backlight level, volume step) instead of a percentage. */
-    val absoluteValue: Boolean get() = opts["fmt"] == "abs"
-
-    /** Progress widgets: chosen visual style, clamped to Fill when Graph isn't supported. */
-    fun progressLook(viewLook: String? = null): ProgressLook {
-        if (type.isMultiProgress) {
-            val look = ProgressLook.of(opt("look") ?: viewLook?.takeIf { type.web })
-            return if (look == ProgressLook.GRAPH) ProgressLook.GRAPH else ProgressLook.BAR
+    /** Effective confirmation behavior (Power always confirms; otherwise user override, else source). */
+    fun confirms(sourceConfirm: Boolean?): Boolean {
+        val src = visual.primarySource
+        if (src is Source.Deck && src.what == DeckControl.POWER) return true
+        val user = when (visual) {
+            is Visual.Button -> visual.confirm
+            is Visual.Toggle -> visual.confirm
+            else -> null
         }
-        val look = ProgressLook.of(opt("look") ?: viewLook?.takeIf { type.web })
-        return if (look == ProgressLook.GRAPH && !type.hasGraph) ProgressLook.FILL else look
+        return user ?: sourceConfirm ?: false
     }
 
-    /** Sliders: Fill (chunky boxed slider) or Track (frameless expressive track slider). */
-    val sliderLook: SliderLook get() = SliderLook.of(opt("look"))
-
-    /** Whether this widget currently supports Tone (Bright, Dim, Flat). */
-    fun supportsTone(viewLook: String? = null): Boolean =
-        type.toned || type.isMultiProgress || (type.kind == Kind.PROGRESS && progressLook(viewLook).framed)
-
-    /** Sliders: whether tapping the icon triggers its built-in or configured icon action. */
-    val iconTapEnabled: Boolean get() = opts["iconTap"] != "0"
-    fun withIconTap(on: Boolean) = withOpt("iconTap", if (on) null else "0")
+    /**
+     * Compatible [VisualKind]s for this widget's primary source, derived purely from [Caps].
+     * Returns empty if switching doesn't apply.
+     */
+    fun compatibleVisuals(runtimeCaps: Caps? = null): List<VisualKind> {
+        val src = visual.primarySource ?: return emptyList()
+        val caps = runtimeCaps ?: src.staticCaps()
+        return buildList {
+            if (caps.media) add(VisualKind.MEDIA)
+            if (caps.press && (caps.toggle == null || src is Source.Web)) add(VisualKind.BUTTON)
+            if (caps.toggle != null) add(VisualKind.TOGGLE)
+            if (caps.level) add(VisualKind.SLIDER)
+            if (caps.meter) add(VisualKind.METER)
+            if (caps.value) add(VisualKind.VALUE)
+            if (caps.drawing) add(VisualKind.DRAWING)
+            val panelable = (src is Source.Ha && (caps.level || caps.toggle != null || caps.press)) ||
+                (src is Source.Desktop && (src.what == DesktopControl.VOLUME || src.what == DesktopControl.MIC)) ||
+                (src is Source.Obs && src.what == ObsControl.INPUT) ||
+                src is Source.Web
+            if (panelable) add(VisualKind.PANEL)
+            if (caps.meter) add(VisualKind.METERS)
+            if (visual.kind !in this) add(visual.kind)
+        }.takeIf { it.size > 1 }.orEmpty()
+    }
 
     /**
-     * Switches this widget to a compatible [target] view while preserving its source/target
-     * bindings, color and label, and clamping size/position into the grid.
+     * Generic in-place view switch (`Display as`): converts between any compatible single visual
+     * and curated composite ([Visual.Panel], [Visual.Meters]) while keeping source, color, label,
+     * and clamping grid bounds safely.
      */
-    fun switchView(target: WidgetType, cols: Int, rows: Int): Widget {
-        if (target == type) return this
-        var nextOpts = opts
-        if (target.kind != type.kind || target.isMultiProgress != type.isMultiProgress) {
-            nextOpts = nextOpts - "look"
-        }
-        // Carry over AI limit selection between single and overview views.
-        if (type == WidgetType.AI_USAGE && target == WidgetType.AI_MULTI) {
-            if (nextOpts["items"].isNullOrBlank()) {
-                val p = nextOpts["ai"]
-                val win = nextOpts["win"]
-                if (!p.isNullOrBlank() && !win.isNullOrBlank()) {
-                    val acct = nextOpts["acct"].orEmpty()
-                    val title = nextOpts["title"].orEmpty()
-                    nextOpts = nextOpts + ("items" to "$p|$win|$acct|$title")
-                }
+    fun switchVisual(target: VisualKind, cols: Int, rows: Int): Widget {
+        if (visual.kind == target) return this
+        val src = visual.primarySource ?: return this
+        val nextVisual: Visual = when (target) {
+            VisualKind.BUTTON -> Visual.Button(src)
+            VisualKind.TOGGLE -> Visual.Toggle(src)
+            VisualKind.SLIDER -> Visual.Slider(
+                source = src,
+                style = if (visual is Visual.Panel) visual.mainStyle else SliderLook.TRACK,
+                alwaysShowValue = (visual as? Visual.Panel)?.alwaysShowValue ?: false,
+            )
+            VisualKind.METER -> Visual.Meter(src)
+            VisualKind.VALUE -> Visual.Value(src)
+            VisualKind.MEDIA -> Visual.Media(src)
+            VisualKind.DRAWING -> if (src is Source.Web) Visual.Drawing(src) else return this
+            VisualKind.PANEL -> Visual.Panel(
+                main = src,
+                mainStyle = (visual as? Visual.Slider)?.style ?: SliderLook.TRACK,
+                items = emptyList(),
+            )
+            VisualKind.METERS -> {
+                val initial = if (visual is Visual.Meters) visual.items else listOf(Item.Slot("s:0", src))
+                Visual.Meters(items = initial)
             }
-        } else if (type == WidgetType.AI_MULTI && target == WidgetType.AI_USAGE) {
-            if (nextOpts["ai"].isNullOrBlank()) {
-                val first = nextOpts["items"]?.lines()?.firstOrNull { it.isNotBlank() }?.split('|')
-                if (first != null && first.size >= 2) {
-                    nextOpts = nextOpts + mapOf("ai" to first[0], "win" to first[1]) +
-                        (first.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { mapOf("acct" to it) } ?: emptyMap()) +
-                        (first.getOrNull(3)?.takeIf { it.isNotBlank() }?.let { mapOf("title" to it) } ?: emptyMap())
-                }
-            }
+            else -> return this
         }
-        val newW = w.coerceIn(target.minW, min(target.maxW, cols))
-        val newH = h.coerceIn(target.minH, min(target.maxH, rows))
+        val newW = w.coerceIn(nextVisual.minW, min(nextVisual.maxW, cols))
+        val newH = h.coerceIn(nextVisual.minH, min(nextVisual.maxH, rows))
         val newX = x.coerceIn(0, (cols - newW).coerceAtLeast(0))
         val newY = y.coerceIn(0, (rows - newH).coerceAtLeast(0))
+        val nextShowLabel = when (target) {
+            VisualKind.PANEL, VisualKind.METERS, VisualKind.METER -> true
+            else -> look.showLabel
+        }
         return copy(
-            type = target,
             x = newX,
             y = newY,
             w = newW,
             h = newH,
-            opts = nextOpts,
+            visual = nextVisual,
+            look = look.copy(showLabel = nextShowLabel),
         )
     }
 
-    /**
-     * Resets appearance and content customizations back to the type's defaults while keeping
-     * position, size, and source/target/action bindings intact.
-     */
+    /** Resets look and visual style options back to defaults while keeping geometry, source & items. */
     fun resetAppearance(): Widget {
-        val def = newWidget(type, id, page)
-        val drop = setOf(
-            "tone", "look", "dir", "wave", "glyph", "icon", "badge", "badgeGlyph",
-            "shapeOn", "value", "fmt", "size", "align", "date", "ampm", "pace",
-            "meter", "iconTap", "confirm",
-        )
+        val src = visual.primarySource
+        val defColor = when {
+            src?.isWebLike == true -> AUTO_COLOR
+            visual is Visual.Text || visual is Visual.Value || visual is Visual.Icon -> "white"
+            src is Source.Obs && src.what == ObsControl.RECORD -> "error"
+            else -> "primary"
+        }
+        val defShowLabel = when {
+            visual is Visual.Panel || visual is Visual.Meters -> true
+            src is Source.Ha || src is Source.Web -> visual !is Visual.Value && visual !is Visual.Drawing
+            src is Source.Obs -> src.what == ObsControl.SCENE || src.what == ObsControl.SOURCE
+            src is Source.Ai -> true
+            else -> false
+        }
+        val defShowIcon = visual !is Visual.Text
+        val defTone = if (visual is Visual.Text || visual is Visual.Icon || (visual is Visual.Value && src?.isWebLike != true)) Tone.FLAT else null
+        val cleanVisual = when (visual) {
+            is Visual.Button -> visual.copy(confirm = null)
+            is Visual.Toggle -> visual.copy(shapeOn = null, confirm = null)
+            is Visual.Slider -> visual.copy(style = SliderLook.FILL, alwaysShowValue = false, absoluteValue = false, iconTap = IconTapMode.AUTO, showMeter = true)
+            is Visual.Meter -> visual.copy(style = ProgressLook.FILL, fillDir = FillDir.AUTO, wave = false, showPace = true)
+            is Visual.Value -> visual.copy(size = TextSize.MEDIUM, align = TextAlignMode.START)
+            is Visual.Clock -> Visual.Clock()
+            is Visual.Text -> visual.copy(size = TextSize.MEDIUM, align = TextAlignMode.START)
+            is Visual.Panel -> visual.copy(mainStyle = SliderLook.TRACK, arrange = PanelArrange.AUTO, alwaysShowValue = true)
+            is Visual.Meters -> visual.copy(style = MetersStyle.BARS, showPace = true)
+            is Visual.Picture -> visual.copy(fit = PictureFit.CROP)
+            is Visual.Media, is Visual.Drawing, Visual.Icon -> visual
+        }
         return copy(
-            label = if (type == WidgetType.TEXT) label else "",
-            color = def.color,
-            shape = def.shape,
-            showLabel = def.showLabel,
-            opts = (opts - drop) + def.opts,
+            visual = cleanVisual,
+            look = WidgetLook(
+                label = "",
+                showLabel = defShowLabel,
+                glyph = null,
+                showIcon = defShowIcon,
+                color = defColor,
+                tone = defTone,
+                shape = 0,
+                showBadge = false,
+                badgeGlyph = null,
+            ),
         )
     }
+}
 
-    fun opt(key: String) = opts[key]
-    fun withOpt(key: String, value: String?) = copy(opts = if (value == null) opts - key else opts + (key to value))
+/** Helper to construct a new widget with sensible defaults for [visual]. */
+fun newWidget(
+    visual: Visual,
+    id: Long = 0L,
+    page: Int = 0,
+    w: Int = visual.defW,
+    h: Int = visual.defH,
+    color: String? = null,
+    shape: Int = 0,
+    label: String = "",
+    showLabel: Boolean? = null,
+    tone: Tone? = null,
+): Widget {
+    val src = visual.primarySource
+    val c = color ?: when {
+        src?.isWebLike == true -> AUTO_COLOR
+        visual is Visual.Text || visual is Visual.Icon || visual is Visual.Value -> "white"
+        src is Source.Obs && src.what == ObsControl.RECORD -> "error"
+        else -> "primary"
+    }
+    val sl = showLabel ?: when {
+        visual is Visual.Panel || visual is Visual.Meters -> true
+        src is Source.Ha || src is Source.Web -> visual !is Visual.Value && visual !is Visual.Drawing
+        src is Source.Obs -> src.what == ObsControl.SCENE || src.what == ObsControl.SOURCE
+        src is Source.Ai -> true
+        else -> false
+    }
+    val t = tone ?: if (visual is Visual.Text || visual is Visual.Icon || (visual is Visual.Value && src?.isWebLike != true)) Tone.FLAT else null
+    val si = visual !is Visual.Text
+    return Widget(
+        id = id,
+        page = page,
+        x = 0,
+        y = 0,
+        w = w,
+        h = h,
+        visual = visual,
+        look = WidgetLook(
+            label = label,
+            showLabel = sl,
+            showIcon = si,
+            color = c,
+            tone = t,
+            shape = shape,
+        ),
+    )
 }
 
 /** Per-page settings. [id] keeps a page's identity when pages move; [look] null = inherit the Home colors. */
+@Serializable
 data class PageInfo(val id: Long = newPageId(), val look: Look? = null)
 
 private var lastPageId = 0L
@@ -432,9 +760,9 @@ data class Plan(val layout: DeckLayout, val parked: List<Widget>)
 
 /**
  * The deck: its pages, grid size and widgets. [parked] holds widgets that were removed or set
- * aside to make room for another ("Recently removed"); they wait at the top of the Add widget
- * panel with their settings intact. [parkedAt] is when each was parked, so they can expire.
+ * aside to make room for another ("Recently removed").
  */
+@Serializable
 data class DeckLayout(
     val pageInfo: List<PageInfo>,
     val cols: Int,
@@ -445,12 +773,12 @@ data class DeckLayout(
 ) {
     val pages: Int get() = pageInfo.size
 
-    fun maxW(t: WidgetType) = min(t.maxW, cols)
-    fun maxH(t: WidgetType) = min(t.maxH, rows)
+    fun maxW(v: Visual) = min(v.maxW, cols)
+    fun maxH(v: Visual) = min(v.maxH, rows)
 
     fun onPage(page: Int) = widgets.filter { it.page == page }
 
-    /** True if [c] is inside the grid, respects its type limits, and overlaps nothing else. */
+    /** True if [c] is inside the grid, respects its visual limits, and overlaps nothing else. */
     fun fits(c: Widget): Boolean =
         c.inGrid() && c.sizeOk() && widgets.none { it.id != c.id && it.overlaps(c) }
 
@@ -484,9 +812,8 @@ data class DeckLayout(
     }
 
     private fun Widget.inGrid() = page in 0 until pages && x >= 0 && y >= 0 && x + this.w <= cols && y + h <= rows
-    private fun Widget.sizeOk() = this.w in type.minW..maxW(type) && h in type.minH..maxH(type)
+    private fun Widget.sizeOk() = this.w in visual.minW..maxW(visual) && h in visual.minH..maxH(visual)
 
-    /** [placed] in the original order (new ones last), with [moved] taken off the parked list. */
     private fun rebuilt(placed: List<Widget>, moved: Widget, newlyParked: List<Widget> = emptyList()): DeckLayout {
         val byId = placed.associateBy { it.id }
         return copy(widgets = widgets.map { byId[it.id] ?: it } + placed.filter { p -> widgets.none { it.id == p.id } })
@@ -496,9 +823,7 @@ data class DeckLayout(
 
     /**
      * Puts [moved] at its new geometry (or adds it, if it's new or parked) and makes room for it,
-     * trying in order: push the widgets it covers to the nearest free cells, swap them into the
-     * spot [moved] came from, shrink widgets, and finally park whatever still doesn't fit.
-     * Null only if [moved] itself can't be on the grid there.
+     * trying in order: A* rearrange, push, swap, shrink/squeeze, and finally parking what doesn't fit.
      */
     fun place(moved: Widget): Plan? {
         if (!moved.inGrid() || !moved.sizeOk()) return null
@@ -508,11 +833,6 @@ data class DeckLayout(
         return squeeze(moved)
     }
 
-    /**
-     * Finds a minimum-displacement full-size rearrangement on [moved]'s page using bounded A*
-     * over conflicting widgets. Handles cascading pushes and swaps (e.g. a 1x1 swapping with a
-     * 1x2 and its neighbor) without shrinking or teleporting unrelated widgets.
-     */
     private fun rearrange(moved: Widget): DeckLayout? {
         if (cols * rows > 64) return null
         val page = moved.page
@@ -530,12 +850,11 @@ data class DeckLayout(
         class State(
             val lockedWidgets: Long,
             val lockedMask: Long,
-            val pos: IntArray, // y * cols + x for locked widgets; -1 if unmoved
+            val pos: IntArray,
             val g: Int,
             val f: Int,
         )
 
-        // Binary min-heap ordered by f (tie-break by g).
         val heap = ArrayList<State>(64)
         fun pushHeap(s: State) {
             heap.add(s)
@@ -590,7 +909,6 @@ data class DeckLayout(
             if ((bestG[key] ?: Int.MAX_VALUE) < cur.g) continue
             expanded++
 
-            // Pick the largest conflicting unlocked widget to place next.
             var pick = -1
             var pickArea = -1
             for (i in 0 until n) {
@@ -641,12 +959,10 @@ data class DeckLayout(
         return m
     }
 
-    /** Pushes covered widgets to the nearest free cells on their page, at full size. */
     private fun push(moved: Widget): DeckLayout? {
         val others = widgets.filter { it.id != moved.id }
         val (hit, keep) = others.partition { it.overlaps(moved) }
         val placed = (keep + moved).toMutableList()
-        // Closest to where the moved widget came from first, so swaps feel natural.
         val ref = widgets.find { it.id == moved.id } ?: moved
         for (o in hit.sortedBy { dist2(it.x - ref.x, it.y - ref.y) }) {
             placed += spot(o, placed, shrink = false) ?: return null
@@ -654,7 +970,6 @@ data class DeckLayout(
         return rebuilt(placed, moved)
     }
 
-    /** Moves the covered widgets, as a group, into the spot [moved] left. */
     private fun swap(moved: Widget): DeckLayout? {
         val origin = widgets.find { it.id == moved.id } ?: return null
         val (hit, keep) = widgets.filter { it.id != moved.id }.partition { it.overlaps(moved) }
@@ -662,9 +977,7 @@ data class DeckLayout(
         val dx = origin.x - moved.x
         val dy = origin.y - moved.y
         val candidates = buildList {
-            // Same relative arrangement, shifted into the old spot.
             add(hit.map { it.copy(page = origin.page, x = it.x + dx, y = it.y + dy) })
-            // A single bigger widget: anchor it at the old spot's corner instead.
             if (hit.size == 1) {
                 val o = hit[0]
                 add(listOf(o.copy(page = origin.page, x = origin.x.coerceAtMost(cols - o.w), y = origin.y.coerceAtMost(rows - o.h))))
@@ -679,22 +992,18 @@ data class DeckLayout(
         return null
     }
 
-    /** Shrinks the covered widgets, then the rest of the page, and parks what still doesn't fit. */
     private fun squeeze(moved: Widget): Plan {
         val (hit, keep) = widgets.filter { it.id != moved.id }.partition { it.overlaps(moved) }
         val order = hit.sortedByDescending { it.w * it.h }
 
-        // Pass 1: only the covered widgets give way (smaller if they must).
         run {
             val placed = (keep + moved).toMutableList()
             for (o in order) placed += spot(o, placed, shrink = true) ?: return@run
             return Plan(rebuilt(placed, moved), emptyList())
         }
 
-        // Pass 2: everything else on the page shrinks to its minimum, the covered widgets go in,
-        // then the shrunk ones grow back as far as the space allows.
         val page = moved.page
-        val shrunk = keep.map { if (it.page == page) it.copy(w = it.type.minW, h = it.type.minH) else it }
+        val shrunk = keep.map { if (it.page == page) it.copy(w = it.visual.minW, h = it.visual.minH) else it }
         val placed = (shrunk + moved).toMutableList()
         val parkedNow = mutableListOf<Widget>()
         for (o in order) {
@@ -711,7 +1020,6 @@ data class DeckLayout(
         return Plan(rebuilt(placed, moved, parkedNow), parkedNow)
     }
 
-    /** Largest size up to [full]'s, anchored at [p]'s corner, that overlaps nothing in [placed]. */
     private fun regrow(p: Widget, full: Widget, placed: List<Widget>): Widget? {
         var best: Widget? = null
         for (h in p.h..full.h) for (w in p.w..full.w) {
@@ -722,17 +1030,13 @@ data class DeckLayout(
         return best
     }
 
-    /**
-     * Nearest free spot for [o] on its page among [placed]. With [shrink], smaller sizes down to
-     * the type's minimum are allowed; the biggest size that fits wins, then the closest spot.
-     */
     private fun spot(o: Widget, placed: List<Widget>, shrink: Boolean): Widget? {
         var best: Widget? = null
         var bestArea = -1
         var bestD = Int.MAX_VALUE
-        val hs = if (shrink) (o.h.coerceAtMost(maxH(o.type)) downTo o.type.minH) else listOf(o.h)
+        val hs = if (shrink) (o.h.coerceAtMost(maxH(o.visual)) downTo o.visual.minH) else listOf(o.h)
         for (h in hs) {
-            val ws = if (shrink) (o.w.coerceAtMost(maxW(o.type)) downTo o.type.minW) else listOf(o.w)
+            val ws = if (shrink) (o.w.coerceAtMost(maxW(o.visual)) downTo o.visual.minW) else listOf(o.w)
             for (w in ws) {
                 val area = w * h
                 if (area < bestArea) continue
@@ -754,8 +1058,8 @@ data class DeckLayout(
         var out = copy(cols = c, rows = r, widgets = emptyList())
         for (w in widgets.sortedWith(compareBy({ it.page }, { it.y }, { it.x }))) {
             val sized = w.copy(
-                w = w.w.coerceIn(w.type.minW, out.maxW(w.type)),
-                h = w.h.coerceIn(w.type.minH, out.maxH(w.type)),
+                w = w.w.coerceIn(w.visual.minW, out.maxW(w.visual)),
+                h = w.h.coerceIn(w.visual.minH, out.maxH(w.visual)),
             )
             var placed = sized.takeIf { out.fits(it) }
             var page = 0
@@ -764,50 +1068,57 @@ data class DeckLayout(
                 out.firstFree(page, sized.w, sized.h, sized)?.let { (x, y) -> placed = sized.copy(page = page, x = x, y = y) }
                 page++
             }
-            out = out.copy(widgets = out.widgets + placed!!)
+            out = out.copy(widgets = out.widgets + placed)
         }
-        return out.copy(parked = parked.map { it.copy(w = it.w.coerceIn(it.type.minW, out.maxW(it.type)), h = it.h.coerceIn(it.type.minH, out.maxH(it.type))) })
+        return out.copy(parked = parked.map { it.copy(w = it.w.coerceIn(it.visual.minW, out.maxW(it.visual)), h = it.h.coerceIn(it.visual.minH, out.maxH(it.visual))) })
     }
 
     companion object {
-        /** The grid sizes Deck mode allows, everywhere it can be changed. */
         val COLS = 2..12
         val ROWS = 2..8
 
         val DEFAULT = DeckLayout(
-            // Pure black monochrome: the deck sits on all day, on an OLED.
-            pageInfo = listOf(PageInfo(look = Look(seed = SEED_WHITE, theme = ThemeMode.DARK, pureBlack = true))), cols = 6, rows = 3,
+            pageInfo = listOf(PageInfo(look = Look(seed = SEED_WHITE, theme = ThemeMode.DARK, pureBlack = true))),
+            cols = 6,
+            rows = 3,
             widgets = listOf(
-                Widget(1, WidgetType.BRIGHTNESS, 0, 0, 0, 1, 3),
-                Widget(2, WidgetType.VOLUME, 0, 1, 0, 1, 3, color = "secondary"),
-                Widget(3, WidgetType.SCREEN_OFF, 0, 2, 0, 2, 2, color = "tertiary", shape = 2),
-                Widget(4, WidgetType.LAUNCHER, 0, 2, 2, 2, 1, color = "neutral"),
-                Widget(5, WidgetType.CLOCK, 0, 4, 0, 2, 1, color = "neutral"),
-                Widget(6, WidgetType.MEDIA, 0, 4, 1, 2, 1, color = "primary"),
-                Widget(7, WidgetType.BATTERY, 0, 4, 2, 1, 1, color = "neutral"),
-                Widget(8, WidgetType.POWER, 0, 5, 2, 1, 1, color = "error", shape = 1),
+                Widget(1, 0, 0, 0, 1, 3, Visual.Slider(Source.Deck(DeckControl.BRIGHTNESS), style = SliderLook.TRACK), WidgetLook(color = "primary")),
+                Widget(2, 0, 1, 0, 1, 3, Visual.Slider(Source.Deck(DeckControl.VOLUME), style = SliderLook.TRACK), WidgetLook(color = "secondary")),
+                Widget(3, 0, 2, 0, 2, 2, Visual.Button(Source.Deck(DeckControl.SCREEN_OFF)), WidgetLook(color = "tertiary", shape = 2)),
+                Widget(4, 0, 2, 2, 2, 1, Visual.Button(Source.Deck(DeckControl.LAUNCHER)), WidgetLook(color = "neutral")),
+                Widget(5, 0, 4, 0, 2, 1, Visual.Clock(), WidgetLook(color = "neutral")),
+                Widget(6, 0, 4, 1, 2, 1, Visual.Media(Source.Deck(DeckControl.MEDIA)), WidgetLook(color = "primary")),
+                Widget(7, 0, 4, 2, 1, 1, Visual.Meter(Source.Deck(DeckControl.BATTERY), fillDir = FillDir.UP), WidgetLook(color = "neutral")),
+                Widget(8, 0, 5, 2, 1, 1, Visual.Button(Source.Deck(DeckControl.POWER)), WidgetLook(color = "error", shape = 1)),
             ),
         )
 
-        /**
-         * A fresh install's layout on a [cols] × [rows] grid: [DEFAULT] without its Power widget,
-         * spread onto it, plus a centered [hint] Text widget in the free cell nearest the bottom
-         * right, 2 × 1 when the cell to its left is free too. A grid with no free cell on the first page gives
-         * up the Battery widget for it. Without [home] (Deck used without its Home screen), the
-         * Home widget is left out.
-         */
         fun starter(cols: Int, rows: Int, hint: String, home: Boolean = true): DeckLayout {
-            val drop = setOfNotNull(WidgetType.POWER, WidgetType.LAUNCHER.takeIf { !home })
-            val l = DEFAULT.copy(widgets = DEFAULT.widgets.filter { it.type !in drop }).withGrid(cols, rows)
-            val probe = Widget(9, WidgetType.TEXT, 0, 0, 0, 1, 1, label = hint, color = "neutral", opts = mapOf("align" to "center"))
-            val cell = (rows - 1 downTo 0).firstNotNullOfOrNull { y ->
-                (cols - 1 downTo 0).firstOrNull { x -> l.fits(probe.copy(x = x, y = y)) }?.let { probe.copy(x = it, y = y) }
+            val base = DEFAULT.copy(
+                widgets = DEFAULT.widgets.filter { w ->
+                    val d = (w.visual.primarySource as? Source.Deck)?.what
+                    d != DeckControl.POWER && (home || d != DeckControl.LAUNCHER)
+                },
+            )
+            var laid = base.withGrid(cols, rows)
+            val id = (laid.widgets.maxOfOrNull { it.id } ?: 0L) + 1
+            val textVisual = Visual.Text(text = hint, size = TextSize.SMALL, align = TextAlignMode.CENTER)
+            val proto = Widget(id, 0, 0, 0, 1, 1, textVisual, WidgetLook(color = "white", tone = Tone.FLAT, showIcon = false))
+            var cell: Pair<Int, Int>? = null
+            for (y in rows - 1 downTo 0) for (x in cols - 1 downTo 0) {
+                if (cell == null && laid.fits(proto.copy(x = x, y = y))) cell = x to y
             }
-            val free = cell?.let { c -> c.copy(x = c.x - 1, w = 2).takeIf { c.x > 0 && l.fits(it) } ?: c }
-            if (free != null) return l.copy(widgets = l.widgets + free)
-            val battery = l.widgets.firstOrNull { it.type == WidgetType.BATTERY && it.page == 0 } ?: return l
-            return l.copy(widgets = l.widgets.map { if (it.id == battery.id) probe.copy(x = it.x, y = it.y) else it })
+            if (cell == null) {
+                val bat = laid.widgets.firstOrNull { (it.visual.primarySource as? Source.Deck)?.what == DeckControl.BATTERY && it.page == 0 }
+                if (bat != null) {
+                    laid = laid.copy(widgets = laid.widgets - bat)
+                    cell = bat.x to bat.y
+                }
+            }
+            val (x, y) = cell ?: return laid
+            val wide = x > 0 && laid.fits(proto.copy(x = x - 1, y = y, w = 2))
+            val text = proto.copy(x = if (wide) x - 1 else x, y = y, w = if (wide) 2 else 1)
+            return laid.copy(widgets = laid.widgets + text)
         }
     }
 }
-

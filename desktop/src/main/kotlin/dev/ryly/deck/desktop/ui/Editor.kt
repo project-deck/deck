@@ -83,13 +83,23 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dev.ryly.deck.data.DeckControl
 import dev.ryly.deck.data.DeckLayout
+import dev.ryly.deck.data.DesktopControl
+import dev.ryly.deck.data.LiveState
 import dev.ryly.deck.data.Look
+import dev.ryly.deck.data.ObsControl
 import dev.ryly.deck.data.Plan
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.SourceAction
+import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.minH
+import dev.ryly.deck.data.minW
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.stateKey
+import dev.ryly.deck.data.toLiveState
 import dev.ryly.deck.web.withPlugin
-import dev.ryly.deck.data.WidgetType
-import dev.ryly.deck.data.src
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.DeckInfo
@@ -106,15 +116,14 @@ import dev.ryly.deck.ui.common.FlipTab
 import dev.ryly.deck.ui.common.Ico
 import dev.ryly.deck.ui.common.LiftedWidget
 import dev.ryly.deck.ui.common.PageDots
-import dev.ryly.deck.ui.common.WidgetAction
 import dev.ryly.deck.ui.common.WidgetContent
 import dev.ryly.deck.ui.common.WidgetEnv
-import dev.ryly.deck.ui.common.WidgetLive
 import dev.ryly.deck.ui.common.focusBrush
 import dev.ryly.deck.ui.common.isDark
 import dev.ryly.deck.ui.common.isFlat
 import dev.ryly.deck.ui.common.rememberScheme
 import dev.ryly.deck.ui.common.ring
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.delay
 import java.awt.Cursor
 import java.text.SimpleDateFormat
@@ -128,7 +137,10 @@ import kotlin.math.roundToInt
 val LocalDryRun = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** Where a carried widget comes from. */
-enum class Source { DECK, PARKED, NEW }
+enum class CarryOrigin { DECK, PARKED, NEW }
+
+/** Pending entity-pick metadata when an HA template is dropped/added. */
+data class PendingHaPick(val domainFilter: String? = null, val autoPickVisual: Boolean = false)
 
 /** Id of a new widget while it's carried; the deck gives it a real one when it adds it. */
 const val NEW_ID = -1L
@@ -137,7 +149,7 @@ const val NEW_ID = -1L
  * A widget being dragged: off the deck, out of Recently removed, or a new one from Add widget.
  * [grab] is where it's held, as a fraction of its size, so it stays under the pointer as grabbed.
  */
-class Carry(val widget: Widget, val source: Source, val grab: Offset) {
+class Carry(val widget: Widget, val origin: CarryOrigin, val grab: Offset, val haPick: PendingHaPick? = null) {
     /** The pointer, in window px. */
     var pointer by mutableStateOf(Offset.Unspecified)
 }
@@ -174,8 +186,8 @@ class EditorState {
     var nextPage: Int? = null
 
     /** An HA widget was just added: once it shows up, select it and open its entity picker ([pickEntity]). */
-    var awaitHa = false
-    var pickEntity by mutableStateOf<Long?>(null)
+    var awaitHa: PendingHaPick? = null
+    var pickEntity by mutableStateOf<Pair<Long, PendingHaPick>?>(null)
 
     /** Applies the carry or resize being let go; set by the editor. */
     var release: () -> Unit = {}
@@ -202,10 +214,10 @@ class EditorState {
         val g = grid ?: return null
         resize?.let { r ->
             val w = r.widget
-            val t = w.type
+            val v = w.visual
             return w.copy(
-                w = ((g.span(w.w) + r.delta.x + g.gap) / g.pitch).roundToInt().coerceIn(t.minW, min(current.maxW(t), current.cols - w.x)),
-                h = ((g.span(w.h) + r.delta.y + g.gap) / g.pitch).roundToInt().coerceIn(t.minH, min(current.maxH(t), current.rows - w.y)),
+                w = ((g.span(w.w) + r.delta.x + g.gap) / g.pitch).roundToInt().coerceIn(v.minW, min(current.maxW(v), current.cols - w.x)),
+                h = ((g.span(w.h) + r.delta.y + g.gap) / g.pitch).roundToInt().coerceIn(v.minH, min(current.maxH(v), current.rows - w.y)),
             )
         }
         val c = carry ?: return null
@@ -226,6 +238,12 @@ private fun DeckLayout.withPending(pending: Map<Long, Widget>): DeckLayout =
 
 @Composable
 fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
+    if (deck.incompatibleVersion) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyState("Update the deck app to edit this layout")
+        }
+        return
+    }
     val info = deck.info
     val msg = deck.layout
     if (info == null || msg == null) {
@@ -258,8 +276,15 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
     LaunchedEffect(ids) {
         val before = seenIds[0]
         seenIds[0] = ids
-        if (before == null || !st.awaitHa) return@LaunchedEffect
-        layout.widgets.firstOrNull { it.id !in before && it.type.ha }?.let { st.awaitHa = false; st.selected = it.id; st.pickEntity = it.id }
+        val pendingHa = st.awaitHa ?: return@LaunchedEffect
+        if (before == null) return@LaunchedEffect
+        layout.widgets.firstOrNull { w ->
+            w.id !in before && (w.visual.primarySource is Source.Ha || w.visual is Visual.Panel || w.visual is Visual.Meters)
+        }?.let {
+            st.awaitHa = null
+            st.selected = it.id
+            st.pickEntity = it.id to pendingHa
+        }
     }
     val selected = layout.widgets.find { it.id == st.selected }
     LaunchedEffect(selected == null) {
@@ -352,10 +377,10 @@ private fun release(st: EditorState, current: DeckLayout, op: (EditOp) -> Unit) 
     val plan = current.place(t)
     // Show the deck's result right away; its layout echo replaces it.
     plan?.layout?.widgets?.forEach { st.pending[it.id] = it }
-    if (c?.source == Source.NEW) st.awaitHa = t.type.ha
-    when (c?.source) {
-        Source.NEW -> op(EditOp.Add(t.type.name, t.page, t.x, t.y, t.opts, w = t.w.takeIf { it != t.type.defW }, h = t.h.takeIf { it != t.type.defH }))
-        else -> if (plan != null) op(EditOp.Place(t.toDto()))
+    if (c?.origin == CarryOrigin.NEW && c.haPick != null) st.awaitHa = c.haPick
+    when (c?.origin) {
+        CarryOrigin.NEW -> op(EditOp.Add(t, t.page, t.x, t.y))
+        else -> if (plan != null) op(EditOp.Place(t))
     }
 }
 
@@ -364,18 +389,19 @@ private fun release(st: EditorState, current: DeckLayout, op: (EditOp) -> Unit) 
  * center); dropping it on the deck screen puts it there.
  */
 @Composable
-fun Modifier.dragToDeck(st: EditorState, make: () -> Pair<Widget, Source>): Modifier {
+fun Modifier.dragToDeck(st: EditorState, haPick: PendingHaPick? = null, make: () -> Pair<Widget, CarryOrigin>): Modifier {
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val makeNow by rememberUpdatedState(make)
+    val haPickNow by rememberUpdatedState(haPick)
     return onGloballyPositioned { coords[0] = it }.pointerInput(Unit) {
         detectDragGestures(
             onDragStart = { at ->
                 val lc = coords[0]
                 if (lc != null && lc.isAttached) {
-                    val (w, src) = makeNow()
+                    val (w, origin) = makeNow()
                     st.selected = null
                     st.settle.clear()
-                    st.carry = Carry(w, src, Offset(0.5f, 0.5f)).also { it.pointer = lc.localToWindow(at) }
+                    st.carry = Carry(w, origin, Offset(0.5f, 0.5f), haPickNow).also { it.pointer = lc.localToWindow(at) }
                 }
             },
             onDragEnd = { st.release() },
@@ -448,7 +474,7 @@ private class PreviewEnv(
     override val clock24: Boolean,
     val now: Long,
     val web: dev.ryly.deck.protocol.DeckMsg.Web,
-    val images: Map<Long, String>,
+    val images: Map<String, String>,
     val obs: dev.ryly.deck.protocol.ObsState,
     val obsLevels: androidx.compose.runtime.State<Map<String, List<Float>>>,
     val ai: dev.ryly.deck.protocol.AiState,
@@ -459,72 +485,96 @@ private class PreviewEnv(
     override fun resolve(w: Widget): Widget = w.withPlugin(plugins)
 
     @Composable
-    override fun live(w: Widget): WidgetLive {
-        val mine = w.src == pcId
-        if (w.type.web) return dev.ryly.deck.ui.common.viewLive(w, web.states[w.id], online = w.id !in web.offline, problem = !web.problems[w.id].isNullOrEmpty())
-        // This desktop's OBS (another desktop's widgets show as idle).
-        if (w.type.obs) return dev.ryly.deck.ui.common.obsLive(w, if (mine) obs else null, { obsLevels.value[it] }, online = true, failedAt = null)
-        if (w.type.ai) {
-            return if (w.type == WidgetType.AI_MULTI) {
-                dev.ryly.deck.ui.common.aiMultiLive(w, if (mine) ai else null, online = true)
-            } else {
-                dev.ryly.deck.ui.common.aiLive(w, if (mine) ai else null, online = true)
+    override fun clockLive(): LiveState {
+        val d = Date(now)
+        return LiveState(
+            online = true,
+            time = SimpleDateFormat(if (clock24) "H:mm" else "h:mm", Locale.getDefault()).format(d),
+            ampm = if (clock24) "" else SimpleDateFormat("a", Locale.US).format(d),
+            date = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(d),
+        )
+    }
+
+    @Composable
+    override fun live(source: Source): LiveState {
+        val key = source.stateKey()
+        return when (source) {
+            is Source.Web, is Source.Ha -> {
+                val vs = web.states[key]
+                val online = key !in web.offline
+                val problem = !web.problems[key].isNullOrEmpty()
+                vs?.toLiveState(source, online = online, problem = problem) ?: LiveState(online = online, problem = problem)
             }
-        }
-        return when (w.type) {
-            WidgetType.PICTURE -> {
-                val data = images[w.id]
-                val bmp = remember(data) {
-                    data?.let { runCatching { org.jetbrains.skia.Image.makeFromEncoded(java.util.Base64.getDecoder().decode(it)).toComposeImageBitmap() }.getOrNull() }
-                }
-                WidgetLive(image = bmp)
+            is Source.Obs -> {
+                val mine = source.desk == pcId
+                dev.ryly.deck.ui.common.obsLiveFor(source, if (mine) obs else null, online = true)
             }
-            WidgetType.BRIGHTNESS -> WidgetLive(level = deck.brightness, absolute = { (it * it * 255).roundToInt().coerceIn(1, 255) })
-            WidgetType.VOLUME -> WidgetLive(level = deck.volume, absolute = { (it * deck.volumeMax).roundToInt() })
-            WidgetType.WIFI -> WidgetLive(on = deck.wifi)
-            WidgetType.BLUETOOTH -> WidgetLive(on = deck.bluetooth)
-            WidgetType.DND -> WidgetLive(on = deck.dnd)
-            WidgetType.TAP_SOUND -> WidgetLive(on = deck.tapSounds)
-            WidgetType.MEDIA, WidgetType.PLAY_PAUSE -> WidgetLive(on = deck.playing)
-            WidgetType.MEDIA_SCRUBBER -> WidgetLive(
-                level = deck.mediaProgress,
-                on = deck.playing,
-                format = if (deck.mediaDurationMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * deck.mediaDurationMs).toLong()) } else null,
-            )
-            WidgetType.BATTERY -> WidgetLive(level = deck.battery / 100f, battery = deck.battery, plugged = deck.plugged)
-            WidgetType.CLOCK -> {
-                val d = Date(now)
-                WidgetLive(
-                    time = SimpleDateFormat(if (clock24) "H:mm" else "h:mm", Locale.getDefault()).format(d),
-                    ampm = if (clock24) "" else SimpleDateFormat("a", Locale.US).format(d),
-                    date = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(d),
+            is Source.Ai -> {
+                val mine = source.desk == pcId
+                dev.ryly.deck.ui.common.aiLiveFor(source, if (mine) ai else null, online = true)
+            }
+            is Source.Deck -> when (source.what) {
+                DeckControl.BRIGHTNESS -> LiveState(level = deck.brightness, levelCurve = dev.ryly.deck.data.LevelCurve.BACKLIGHT_255)
+                DeckControl.VOLUME -> LiveState(level = deck.volume, levelCurve = dev.ryly.deck.data.LevelCurve.VOLUME_STEPS, curveScale = deck.volumeMax.toLong())
+                DeckControl.WIFI -> LiveState(on = deck.wifi)
+                DeckControl.BLUETOOTH -> LiveState(on = deck.bluetooth)
+                DeckControl.DND -> LiveState(on = deck.dnd)
+                DeckControl.TAP_SOUND -> LiveState(on = deck.tapSounds)
+                DeckControl.MEDIA -> LiveState(
+                    level = deck.mediaProgress,
+                    on = deck.playing,
+                    levelCurve = if (deck.mediaDurationMs > 0L) dev.ryly.deck.data.LevelCurve.DURATION_MS else dev.ryly.deck.data.LevelCurve.LINEAR,
+                    curveScale = deck.mediaDurationMs,
                 )
+                DeckControl.BATTERY -> LiveState(level = deck.battery / 100f, battery = deck.battery, plugged = deck.plugged)
+                else -> LiveState()
             }
-            WidgetType.APP -> WidgetLive(label = deck.apps[w.opt("app")]?.label)
-            WidgetType.PC_VOLUME, WidgetType.PC_MUTE -> WidgetLive(level = sink?.first ?: 0.5f, on = mine && sink?.second == true, muted = mine && sink?.second == true)
-            WidgetType.PC_MIC -> WidgetLive(level = source?.first ?: 0.5f, on = mine && source?.second == true, muted = mine && source?.second == true)
-            WidgetType.PC_MIC_MUTE -> WidgetLive(on = mine && source?.second == false, muted = mine && source?.second == true)
-            WidgetType.PC_COMMAND -> WidgetLive(label = if (mine) commands[w.opt("cmd")] else null)
-            WidgetType.PC_MEDIA, WidgetType.PC_PLAY_PAUSE -> WidgetLive(on = mine && media.playing)
-            WidgetType.PC_SCRUBBER -> WidgetLive(
-                level = if (mine) media.progress else 0f,
-                on = mine && media.playing,
-                format = if (mine && media.durationMs > 0L) { f -> dev.ryly.deck.ui.common.formatDuration((f * media.durationMs).toLong()) } else null,
-            )
-            else -> WidgetLive()
+            is Source.App -> LiveState(label = deck.apps[source.component]?.label)
+            is Source.Desktop -> {
+                val mine = source.desk == pcId
+                when (source.what) {
+                    DesktopControl.VOLUME -> LiveState(level = sink?.first ?: 0.5f, on = mine && sink?.second == true, muted = mine && sink?.second == true)
+                    DesktopControl.MIC -> LiveState(level = this.source?.first ?: 0.5f, on = mine && this.source?.second == true, muted = mine && this.source?.second == true)
+                    DesktopControl.COMMAND -> LiveState(label = if (mine) commands[source.arg] else null)
+                    DesktopControl.MEDIA -> LiveState(
+                        level = if (mine) media.progress else 0f,
+                        on = mine && media.playing,
+                        levelCurve = if (mine && media.durationMs > 0L) dev.ryly.deck.data.LevelCurve.DURATION_MS else dev.ryly.deck.data.LevelCurve.LINEAR,
+                        curveScale = if (mine) media.durationMs else 0L,
+                    )
+                    else -> LiveState()
+                }
+            }
+            is Source.Picture -> LiveState(online = key !in web.offline, problem = !web.problems[key].isNullOrEmpty())
+        }
+    }
+
+    override fun meter(source: Source): (() -> List<Float>?)? {
+        if (source is Source.Obs && source.desk == pcId && source.what == ObsControl.INPUT) {
+            val input = source.name ?: return null
+            return { obsLevels.value[input] }
+        }
+        return null
+    }
+
+    @Composable
+    override fun image(source: Source.Picture): ImageBitmap? {
+        val data = images[source.stateKey()] ?: return null
+        return remember(data) {
+            runCatching { org.jetbrains.skia.Image.makeFromEncoded(java.util.Base64.getDecoder().decode(data)).toComposeImageBitmap() }.getOrNull()
         }
     }
 
     @Composable
-    override fun appIcon(w: Widget): (@Composable (Modifier) -> Unit)? {
-        val png = deck.apps[w.opt("app")]?.icon ?: return null
+    override fun appIcon(source: Source.App): (@Composable (Modifier) -> Unit)? {
+        val png = deck.apps[source.component]?.icon ?: return null
         val bmp = remember(png) {
             runCatching { org.jetbrains.skia.Image.makeFromEncoded(java.util.Base64.getDecoder().decode(png)).toComposeImageBitmap() }.getOrNull()
         } ?: return null
         return { m -> Image(bmp, null, m, contentScale = ContentScale.Crop) }
     }
 
-    override fun act(w: Widget, a: WidgetAction) {}
+    override fun act(widgetId: Long, source: Source?, action: SourceAction) {}
 }
 
 /** The deck screen at its real proportions, scaled to fit, drawn with the deck's own code. */
@@ -674,7 +724,7 @@ private fun DeckScreen(env: WidgetEnv, info: DeckInfo, layout: DeckLayout, curre
                                 else {
                                     val tl = g.topLeft(w.x, w.y)
                                     st.settle.clear()
-                                    st.carry = Carry(w, Source.DECK, Offset((down.position.x - tl.x) / g.span(w.w), (down.position.y - tl.y) / g.span(w.h)))
+                                    st.carry = Carry(w, CarryOrigin.DECK, Offset((down.position.x - tl.x) / g.span(w.w), (down.position.y - tl.y) / g.span(w.h)))
                                 }
                             }
                             if (started) {
@@ -687,7 +737,7 @@ private fun DeckScreen(env: WidgetEnv, info: DeckInfo, layout: DeckLayout, curre
                         if (started && dropped) st.release()
                     } finally {
                         // Interrupted (focus lost, window hidden): nothing stays lifted.
-                        if (st.carry?.widget?.id == w.id && st.carry?.source == Source.DECK) st.carry = null
+                        if (st.carry?.widget?.id == w.id && st.carry?.origin == CarryOrigin.DECK) st.carry = null
                         if (st.resize?.widget?.id == w.id) st.resize = null
                     }
                 }
@@ -778,8 +828,8 @@ private fun Slot(env: WidgetEnv, w: Widget, grid: DeckGrid, st: EditorState, sel
     val live = resizing?.let {
         val from = it.widget
         Offset(
-            ((grid.span(from.w) + it.delta.x + grid.gap) / pitch).coerceAtLeast(w.type.minW.toFloat()),
-            ((grid.span(from.h) + it.delta.y + grid.gap) / pitch).coerceAtLeast(w.type.minH.toFloat()),
+            ((grid.span(from.w) + it.delta.x + grid.gap) / pitch).coerceAtLeast(w.visual.minW.toFloat()),
+            ((grid.span(from.h) + it.delta.y + grid.gap) / pitch).coerceAtLeast(w.visual.minH.toFloat()),
         )
     }
     LaunchedEffect(w.w, w.h, live == null) {

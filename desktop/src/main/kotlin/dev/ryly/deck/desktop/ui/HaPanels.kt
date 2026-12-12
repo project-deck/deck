@@ -38,28 +38,37 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.DeckControl
+import dev.ryly.deck.data.DeckLayout
+import dev.ryly.deck.data.DesktopControl
+import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.LiveState
+import dev.ryly.deck.data.ObsControl
+import dev.ryly.deck.data.SlotOp
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.minH
+import dev.ryly.deck.data.minW
+import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.stateKey
+import dev.ryly.deck.data.toLiveState
+import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Field
-import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.GLYPHS
 import dev.ryly.deck.ui.common.Ico
-import dev.ryly.deck.ui.common.iconRes
+import dev.ryly.deck.ui.common.PresetEditorContent
+import dev.ryly.deck.ui.common.aiProviderIcon
 import dev.ryly.deck.web.HaEntity
-import dev.ryly.deck.web.QuickChip
-import dev.ryly.deck.web.encodeQuickChips
+import dev.ryly.deck.web.bestVisualForHa
 import dev.ryly.deck.web.haAuthorizeUrl
 import dev.ryly.deck.web.haBaseUrl
-import dev.ryly.deck.web.haEntity
 import dev.ryly.deck.web.haIcon
-import dev.ryly.deck.web.haInstance
-import dev.ryly.deck.web.haView
-import dev.ryly.deck.web.parseQuickChips
+import dev.ryly.deck.web.suggestItems
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -294,34 +303,50 @@ private fun openBrowser(url: String) = dev.ryly.deck.desktop.sys.Platform.open(u
 
 // --- widget settings ---------------------------------------------------------------------------
 
-/** An HA widget's settings: its entity (with a picker), a meter's range, and advanced overrides. */
+/** An HA widget's settings: its entity (with a picker). */
 @Composable
-fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget) -> Unit) {
-    fun opt(key: String, v: String?) = set(w.withOpt(key, v?.takeIf { it.isNotBlank() }))
+fun HaFields(
+    hub: Hub,
+    deck: DeckConn,
+    layout: DeckLayout,
+    w: Widget,
+    st: EditorState,
+    set: (Widget) -> Unit,
+    place: (Widget) -> Unit,
+) {
+    val src = w.visual.primarySource as? Source.Ha ?: return
     val c = MaterialTheme.colorScheme
-    val view = w.type.haView ?: return
     val nav = LocalAppNav.current
-    var picking by remember(w.id) { mutableStateOf(false) }
-    LaunchedEffect(st.pickEntity) { if (st.pickEntity == w.id) { st.pickEntity = null; if (deck.ha.configured) picking = true } }
+    var picking by remember(w.id) { mutableStateOf<PendingHaPick?>(null) }
+    LaunchedEffect(st.pickEntity) {
+        val req = st.pickEntity
+        if (req != null && req.first == w.id) {
+            st.pickEntity = null
+            if (deck.ha.configured) picking = req.second
+        }
+    }
     if (!deck.ha.configured) {
         FilledTonalButton({ nav.open(Integration.HA) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
             Ico(Res.drawable.ic_home, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("Connect Home Assistant")
         }
     } else {
-        val inst = deck.ha.instance(w.haInstance)
-        val entity = w.haEntity
-        val known = deck.haEntitiesFor(inst?.id).entities.find { it.id == entity }
-        // Until the entity list arrives, the name HA sent with the widget's state.
-        val name = known?.name ?: deck.web.states[w.id]?.label?.takeIf { view != dev.ryly.deck.web.HaView.VALUE && entity != null }
+        val inst = deck.ha.instance(src.instance)
+        val entity = src.entity.takeIf { it.isNotBlank() }
+        val entities = deck.haEntitiesFor(inst?.id).entities
+        val known = entities.find { it.id == entity }
+        val stateKey = src.stateKey()
+        val name = known?.name ?: deck.web.states[stateKey]?.label?.takeIf { w.visual !is Visual.Value && entity != null }
         LaunchedEffect(entity, inst?.id, inst?.connected) {
             if (entity != null && known == null && inst?.connected == true) hub.send(deck, PcMsg.HaListEntities(inst.id))
         }
         Field("Entity") {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh).clickable { picking = true }.padding(12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
+                    .clickable { picking = PendingHaPick(domainFilter = if (w.visual is Visual.Panel && entity == null) "light" else null) }
+                    .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Ico(entity?.let { GLYPHS[haIcon(it, view)] } ?: Res.drawable.ic_add, tint = c.onSurface)
+                Ico(entity?.let { GLYPHS[haIcon(it)] } ?: Res.drawable.ic_add, tint = c.onSurface)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(name ?: entity ?: "Choose entity", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -334,7 +359,7 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
                 Ico(Res.drawable.ic_g_expand_more, tint = c.onSurfaceVariant)
             }
         }
-        if (w.id in deck.web.offline) {
+        if (entity != null && stateKey in deck.web.offline) {
             Text(
                 when {
                     inst == null -> "Home Assistant instance removed"
@@ -345,219 +370,73 @@ fun HaFields(hub: Hub, deck: DeckConn, w: Widget, st: EditorState, set: (Widget)
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        if (w.type == WidgetType.HA_CONTROL) {
-            HaQuickChipsRow(hub, deck, w, set)
+    }
+    picking?.let { req ->
+        HaEntityPickerDialog(
+            hub = hub,
+            deck = deck,
+            initialInstance = src.instance,
+            currentEntity = src.entity,
+            domainFilter = req.domainFilter,
+            onDismiss = { picking = null },
+        ) { instanceId, e ->
+            val updatedSrc = src.copy(instance = instanceId, entity = e.id)
+            val catalog = deck.haEntitiesFor(instanceId).entities
+            val next = when {
+                req.autoPickVisual -> {
+                    val best = bestVisualForHa(e, instanceId)
+                    val nw = w.w.coerceIn(best.minW, layout.maxW(best))
+                    val nh = w.h.coerceIn(best.minH, layout.maxH(best))
+                    w.copy(visual = best, w = nw, h = nh)
+                }
+                w.visual is Visual.Panel -> {
+                    val p = w.visual as Visual.Panel
+                    val items = if (p.items.isEmpty()) suggestItems(updatedSrc, emptyList(), catalog, null) else p.items
+                    w.copy(visual = p.copy(main = updatedSrc, items = items))
+                }
+                else -> w.copy(visual = w.visual.withPrimarySource(updatedSrc))
+            }
+            if (next.w != w.w || next.h != w.h) place(next) else set(next)
+            picking = null
         }
     }
-    if (picking) EntityPickerDialog(hub, deck, w, onDismiss = { picking = false }) { instanceId, e ->
-        val updated = w.let { if (instanceId != null) it.withOpt("ha", instanceId) else it }
-            .withOpt("entity", e.id)
-            .withOpt("defIcon", haIcon(e.id, view))
-        set(updated)
-        picking = false
-    }
-}
-
-/** Quick actions summary row + dialog for HA_CONTROL cards. */
-@Composable
-private fun HaQuickChipsRow(hub: Hub, deck: DeckConn, w: Widget, set: (Widget) -> Unit) {
-    val chips = parseQuickChips(w.opt("chips"))
-    var open by remember(w.id) { mutableStateOf(false) }
-    val summary = if (chips.isEmpty()) "Auto" else if (chips.size == 1) "1 action" else "${chips.size} actions"
-    InspectorNavRow("Quick actions", summary) { open = true }
-    if (open) {
-        HaQuickChipsDialog(hub, deck, w, onDismiss = { open = false }, set = set)
-    }
-}
-
-@Composable
-private fun HaQuickChipsDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: () -> Unit, set: (Widget) -> Unit) {
-    val c = MaterialTheme.colorScheme
-    val chips = parseQuickChips(w.opt("chips"))
-    var addingEntity by remember { mutableStateOf(false) }
-    var addingPreset by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var presetLabel by remember { mutableStateOf("Warm") }
-    var presetBri by remember { mutableStateOf("80") }
-    var presetKelvin by remember { mutableStateOf("2700") }
-    val inst = deck.ha.instance(w.haInstance)
-    val entities = deck.haEntitiesFor(inst?.id).entities
-    LaunchedEffect(addingEntity, inst?.id, inst?.connected) {
-        if (addingEntity && entities.isEmpty() && inst?.connected == true) hub.send(deck, PcMsg.HaListEntities(inst.id))
-    }
-    fun save(next: List<QuickChip>) = set(w.withOpt("chips", encodeQuickChips(next)))
-
-    if (addingEntity) {
-        val q = query.trim()
-        val results = entities.filter {
-            "button" in it.views && (q.isEmpty() || q.split(' ').all { p -> "${it.name} ${it.id} ${it.area.orEmpty()}".contains(p, ignoreCase = true) })
-        }
-        AlertDialog(
-            onDismissRequest = { addingEntity = false },
-            title = { Text("Add entity or scene") },
-            text = {
-                Column(Modifier.width(480.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        query, { query = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
-                        placeholder = { Text("Search") }, leadingIcon = { Ico(Res.drawable.ic_search) }, shape = CircleShape,
-                    )
-                    LazyColumn(Modifier.fillMaxWidth().height(360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(results, key = { it.id }) { e ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surfaceContainerHigh)
-                                    .clickable {
-                                        val id = "e:${System.nanoTime()}"
-                                        save(chips + QuickChip(id = id, label = e.name.take(18), kind = "entity", entity = e.id))
-                                        addingEntity = false
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(e.id, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Text(e.state, color = c.onSurfaceVariant, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton({ addingEntity = false }) { Text("Back") } },
-        )
-        return
-    }
-
-    if (addingPreset) {
-        FormDialog(
-            title = "Add light preset",
-            onDismiss = { addingPreset = false },
-            action = "Add",
-            enabled = presetLabel.isNotBlank(),
-            onAction = {
-                val bri = presetBri.trim().toIntOrNull()?.coerceIn(0, 100)
-                val kelvin = presetKelvin.trim().toIntOrNull()?.coerceIn(1500, 9000)
-                save(chips + QuickChip("p:${System.nanoTime()}", presetLabel.trim().take(18), kind = "preset", brightness = bri, kelvin = kelvin))
-                addingPreset = false
-            },
-        ) {
-            Field("Label") {
-                OutlinedTextField(presetLabel, { presetLabel = it.take(18) }, Modifier.fillMaxWidth().autoFocus(), singleLine = true, shape = RoundedCornerShape(20.dp))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Field("Brightness %", small = true) {
-                        OutlinedTextField(presetBri, { presetBri = it.filter(Char::isDigit).take(3) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp))
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Field("Kelvin (optional)", small = true) {
-                        OutlinedTextField(presetKelvin, { presetKelvin = it.filter(Char::isDigit).take(4) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(20.dp))
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Quick actions") },
-        text = {
-            Column(Modifier.width(480.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (chips.isEmpty()) {
-                    Text(
-                        "Using automatic presets for this device. Add an action below to customize the chips.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = c.onSurfaceVariant,
-                    )
-                } else {
-                    LazyColumn(Modifier.fillMaxWidth().height(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(chips.size, key = { chips[it].id }) { idx ->
-                            val ch = chips[idx]
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
-                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(ch.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val sub = when (ch.kind) {
-                                        "entity" -> ch.entity.orEmpty()
-                                        "preset" -> listOfNotNull(ch.brightness?.let { "$it%" }, ch.kelvin?.let { "${it}K" }).joinToString(" · ")
-                                        else -> ch.service.orEmpty()
-                                    }
-                                    if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (idx > 0) {
-                                    IconAction(Res.drawable.ic_g_arrow_upward, "Move up") {
-                                        val m = chips.toMutableList()
-                                        m.add(idx - 1, m.removeAt(idx))
-                                        save(m)
-                                    }
-                                }
-                                IconAction(Res.drawable.ic_delete, "Remove") {
-                                    save(chips.filterNot { it.id == ch.id })
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton({ addingEntity = true }, shapes = ButtonDefaults.shapes()) {
-                        Ico(Res.drawable.ic_add, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Entity / scene")
-                    }
-                    if (w.haEntity?.startsWith("light.") == true) {
-                        FilledTonalButton({ addingPreset = true }, shapes = ButtonDefaults.shapes()) {
-                            Ico(Res.drawable.ic_g_lightbulb, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Light preset")
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (chips.isNotEmpty()) TextButton({ save(emptyList()) }) { Text("Use auto") }
-                TextButton(onDismiss) { Text("Done") }
-            }
-        },
-    )
 }
 
 /** Summary row inside Behavior that opens a centered popup for custom HA service/data/template overrides. */
 @Composable
 fun HaAdvancedRow(w: Widget, set: (Widget) -> Unit) {
-    val view = w.type.haView ?: return
+    val src = w.visual.primarySource as? Source.Ha ?: return
     var open by remember(w.id) { mutableStateOf(false) }
     val summary = buildList {
-        w.opt("service")?.let { add(it) }
-        if (w.opt("template") != null) add("Template")
+        src.service?.let { add(it) }
+        if (src.template != null) add("Template")
     }.ifEmpty { listOf("Default") }.joinToString(" · ")
 
     InspectorNavRow("Advanced", summary) { open = true }
 
     if (open) {
-        var service by remember(w.id) { mutableStateOf(w.opt("service").orEmpty()) }
-        var data by remember(w.id) { mutableStateOf(w.opt("data").orEmpty()) }
-        var template by remember(w.id) { mutableStateOf(w.opt("template").orEmpty()) }
-        val hasService = view.type.kind != Kind.LABEL && view.type.kind != Kind.PROGRESS
+        var service by remember(w.id) { mutableStateOf(src.service.orEmpty()) }
+        var data by remember(w.id) { mutableStateOf(src.data.orEmpty()) }
+        var template by remember(w.id) { mutableStateOf(src.template.orEmpty()) }
+        val hasService = w.visual !is Visual.Value && w.visual !is Visual.Meter
         FormDialog(
             title = "Advanced",
             onDismiss = { open = false },
             action = "Save",
             enterSubmits = false,
             onAction = {
-                val next = w
-                    .withOpt("service", if (hasService) service.trim().takeIf { it.isNotEmpty() } else null)
-                    .withOpt("data", if (hasService && service.isNotBlank()) data.takeIf { it.isNotBlank() } else null)
-                    .withOpt("template", template.takeIf { it.isNotBlank() })
-                set(next)
+                val nextSrc = src.copy(
+                    service = if (hasService) service.trim().takeIf { it.isNotEmpty() } else null,
+                    data = if (hasService && service.isNotBlank()) data.takeIf { it.isNotBlank() } else null,
+                    template = template.takeIf { it.isNotBlank() },
+                )
+                set(w.copy(visual = w.visual.withPrimarySource(nextSrc)))
                 open = false
             },
             secondary = {
-                if (w.opt("service") != null || w.opt("template") != null) {
+                if (src.service != null || src.template != null) {
                     TextButton({
-                        set(w.withOpt("service", null).withOpt("data", null).withOpt("template", null))
+                        set(w.copy(visual = w.visual.withPrimarySource(src.copy(service = null, data = null, template = null))))
                         open = false
                     }) { Text("Clear") }
                 }
@@ -571,7 +450,7 @@ fun HaAdvancedRow(w: Widget, set: (Widget) -> Unit) {
                     )
                 }
                 if (service.isNotBlank()) {
-                    Field("Data", note = "JSON, like {\"entity_id\": \"${w.haEntity ?: "light.x"}\"}") {
+                    Field("Data", note = "JSON, like {\"entity_id\": \"${src.entity.ifBlank { "light.x" }}\"}") {
                         OutlinedTextField(
                             data, { data = it.take(4000) }, Modifier.fillMaxWidth(),
                             singleLine = false, maxLines = 4, shape = RoundedCornerShape(20.dp),
@@ -590,14 +469,22 @@ fun HaAdvancedRow(w: Widget, set: (Widget) -> Unit) {
     }
 }
 
-/** The entities that suit [w]'s type, by area, with search (and instance selector when >1 HA). */
+/** Searchable HA entity picker dialog, grouped by area (with instance selector when >1 HA). */
 @Composable
-private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: () -> Unit, onPick: (String?, HaEntity) -> Unit) {
-    val view = w.type.haView ?: return
+fun HaEntityPickerDialog(
+    hub: Hub,
+    deck: DeckConn,
+    initialInstance: String? = null,
+    currentEntity: String? = null,
+    domainFilter: String? = null,
+    requiredView: String? = null,
+    onDismiss: () -> Unit,
+    onPick: (String?, HaEntity) -> Unit,
+) {
     val c = MaterialTheme.colorScheme
     val instances = deck.ha.allInstances
-    var activeId by remember(w.id) {
-        mutableStateOf(w.haInstance?.takeIf { id -> instances.any { it.id == id } } ?: instances.firstOrNull()?.id)
+    var activeId by remember(initialInstance) {
+        mutableStateOf(initialInstance?.takeIf { id -> instances.any { it.id == id } } ?: instances.firstOrNull()?.id)
     }
     var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
@@ -609,10 +496,15 @@ private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: (
     LaunchedEffect(list, activeId) { if (list.entities.isNotEmpty() || list.error != null) loading = false }
     LaunchedEffect(activeId) { kotlinx.coroutines.delay(15_000); loading = false }
     val q = query.trim()
-    val results = list.entities.filter { view.key in it.views && (q.isEmpty() || q.split(' ').all { p -> "${it.name} ${it.id} ${it.area.orEmpty()}".contains(p, ignoreCase = true) }) }
+    val results = list.entities.filter { e ->
+        val domainOk = domainFilter == null || e.id.startsWith("$domainFilter.")
+        val viewOk = requiredView == null || requiredView in e.views
+        val match = q.isEmpty() || q.split(' ').all { p -> "${e.name} ${e.id} ${e.area.orEmpty()}".contains(p, ignoreCase = true) }
+        domainOk && viewOk && match
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose entity") },
+        title = { Text(if (domainFilter == "light") "Choose light" else "Choose entity") },
         text = {
             Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (instances.size > 1) {
@@ -627,20 +519,19 @@ private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: (
                         results.isEmpty() && loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         results.isEmpty() && list.error != null -> Text(list.error!!, color = c.error, modifier = Modifier.align(Alignment.Center))
                         results.isEmpty() -> Ico(Res.drawable.ic_search, Modifier.align(Alignment.Center), tint = c.onSurfaceVariant, size = 48.dp)
-                        // One header per area, even if the deck's list isn't sorted by it (keys must be unique).
                         else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             results.groupBy { it.area }.forEach { (area, entities) ->
                                 item(key = "area:$area") {
                                     Text(area ?: "No area", style = MaterialTheme.typography.labelLarge, color = c.primary, modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp))
                                 }
                                 items(entities, key = { e -> "${activeId}:${e.id}" }) { e ->
-                                    val sel = e.id == w.haEntity && (w.haInstance == null || w.haInstance == activeId)
+                                    val sel = e.id == currentEntity && (initialInstance == null || initialInstance == activeId)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (sel) c.secondaryContainer else c.surfaceContainerHigh)
                                             .clickable { onPick(activeId, e) }.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Ico(GLYPHS[haIcon(e.id, view)] ?: view.type.iconRes, tint = c.onSurfaceVariant)
+                                        Ico(GLYPHS[haIcon(e.id)] ?: Res.drawable.ic_home, tint = c.onSurfaceVariant)
                                         Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -657,4 +548,206 @@ private fun EntityPickerDialog(hub: Hub, deck: DeckConn, w: Widget, onDismiss: (
         },
         confirmButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Shared Preset editor dialog for Desktop, backed by shared/ui [PresetEditorContent]. */
+@Composable
+fun PresetEditorDialog(
+    initial: Item.Preset,
+    target: Source?,
+    currentLive: LiveState?,
+    onDismiss: () -> Unit,
+    onSave: (Item.Preset) -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    val caps = target?.let { dev.ryly.deck.data.Caps(
+        level = true,
+        color = it is Source.Ha && it.entity.startsWith("light."),
+        kelvin = it is Source.Ha && it.entity.startsWith("light."),
+    ) } ?: dev.ryly.deck.data.Caps(level = true)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = null,
+        text = {
+            Box(Modifier.width(440.dp)) {
+                PresetEditorContent(
+                    initial = initial,
+                    targetCaps = caps,
+                    liveState = currentLive,
+                    onSave = onSave,
+                    onCancel = onDismiss,
+                    onDelete = onDelete,
+                )
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+/** Centered dialog to add an item to a Panel or Meters composite widget on Desktop. */
+@Composable
+fun AddCompositeItemDialog(
+    hub: Hub,
+    deck: DeckConn,
+    w: Widget,
+    onDismiss: () -> Unit,
+    onAddItem: (Item) -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val isMeters = w.visual is Visual.Meters
+    var sub by remember { mutableStateOf<String?>(null) }
+
+    when (sub) {
+        "ha" -> {
+            HaEntityPickerDialog(
+                hub = hub,
+                deck = deck,
+                requiredView = if (isMeters) "meter" else null,
+                onDismiss = { sub = null },
+            ) { instanceId, e ->
+                val src = Source.Ha(instance = instanceId, entity = e.id)
+                onAddItem(Item.Slot("slot:${System.nanoTime()}", src, SlotOp.DEFAULT, e.name.take(18), haIcon(e.id)))
+                onDismiss()
+            }
+            return
+        }
+        "ai" -> {
+            val ai = hub.ai.state.value
+            val providers = ai.accounts.groupingBy { it.provider }.eachCount()
+            val all = ai.accounts.flatMap { a ->
+                val multi = (providers[a.provider] ?: 0) > 1
+                a.windows.map { win -> Triple(a, win, multi) }
+            }
+            AlertDialog(
+                onDismissRequest = { sub = null },
+                title = { Text("Add AI limit") },
+                text = {
+                    LazyColumn(Modifier.width(440.dp).height(360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(all, key = { (a, win, _) -> "${a.provider}:${a.email}:${win.id}" }) { (a, win, multi) ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
+                                    .clickable {
+                                        val src = Source.Ai(hub.config.pcId, a.provider, win.id, if (multi) a.email else null, fallbackTitle = win.title)
+                                        onAddItem(Item.Slot("ai:${System.nanoTime()}", src, SlotOp.DEFAULT, win.title.take(18), a.provider))
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Ico(aiProviderIcon(a.provider), tint = c.onSurfaceVariant)
+                                Spacer(Modifier.width(12.dp))
+                                Text(win.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton({ sub = null }) { Text("Back") } },
+            )
+            return
+        }
+        "obs" -> {
+            val obs = hub.obs.state.value
+            AlertDialog(
+                onDismissRequest = { sub = null },
+                title = { Text("Add OBS scene") },
+                text = {
+                    LazyColumn(Modifier.width(440.dp).height(340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(obs.scenes, key = { it.name }) { s ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
+                                    .clickable {
+                                        val src = Source.Obs(hub.config.pcId, ObsControl.SCENE, scene = s.name)
+                                        onAddItem(Item.Slot("obs:${System.nanoTime()}", src, SlotOp.DEFAULT, s.name.take(18), "slideshow"))
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Ico(Res.drawable.ic_g_slideshow, tint = c.onSurfaceVariant)
+                                Spacer(Modifier.width(12.dp))
+                                Text(s.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton({ sub = null }) { Text("Back") } },
+            )
+            return
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isMeters) "Add meter" else "Add item") },
+        text = {
+            Column(Modifier.width(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isMeters) {
+                    val panel = w.visual as? Visual.Panel
+                    if (panel?.main != null) {
+                        val isLight = panel.main is Source.Ha && (panel.main as Source.Ha).entity.startsWith("light.")
+                        AddItemOption(Res.drawable.ic_g_lightbulb, "Preset", if (isLight) "Brightness, warmth, or color" else "Jump to a target level") {
+                            onAddItem(
+                                Item.Preset(
+                                    id = "p:${System.nanoTime()}",
+                                    label = if (isLight) "Warm" else "50%",
+                                    level = if (isLight) 0.8f else 0.5f,
+                                    kelvin = if (isLight) 2700 else null,
+                                ),
+                            )
+                            onDismiss()
+                        }
+                    }
+                    if (deck.ha.configured) {
+                        AddItemOption(Res.drawable.ic_home, "Home Assistant", "Entity, toggle, scene, or script") { sub = "ha" }
+                    }
+                    if (hub.obs.state.value.scenes.isNotEmpty()) {
+                        AddItemOption(Res.drawable.ic_g_slideshow, "OBS scene", "Switch to an OBS scene") { sub = "obs" }
+                    }
+                    AddItemOption(Res.drawable.ic_volume_off, "Mute desktop", "Toggle this desktop's mute") {
+                        onAddItem(Item.Slot("pc:${System.nanoTime()}", Source.Desktop(hub.config.pcId, DesktopControl.VOLUME), SlotOp.TOGGLE, "Mute", "volume_off"))
+                        onDismiss()
+                    }
+                    AddItemOption(Res.drawable.ic_g_mic_off, "Mute mic", "Toggle this desktop's microphone") {
+                        onAddItem(Item.Slot("mic:${System.nanoTime()}", Source.Desktop(hub.config.pcId, DesktopControl.MIC), SlotOp.TOGGLE, "Mic", "mic_off"))
+                        onDismiss()
+                    }
+                } else {
+                    if (hub.ai.state.value.accounts.any { it.windows.isNotEmpty() }) {
+                        AddItemOption(Res.drawable.ic_g_auto_awesome, "AI limit", "Claude, Codex, or Gemini window") { sub = "ai" }
+                    }
+                    if (deck.ha.configured) {
+                        AddItemOption(Res.drawable.ic_home, "Home Assistant sensor", "Numeric entity or meter") { sub = "ha" }
+                    }
+                    AddItemOption(Res.drawable.ic_battery_full, "Deck battery", "Battery percentage") {
+                        onAddItem(Item.Slot("bat:${System.nanoTime()}", Source.Deck(DeckControl.BATTERY), SlotOp.DEFAULT, "Battery", "battery_full"))
+                        onDismiss()
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun AddItemOption(
+    icon: org.jetbrains.compose.resources.DrawableResource,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.surfaceContainerHigh)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ico(icon, tint = c.primary, size = 22.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant, size = 18.dp)
+    }
 }

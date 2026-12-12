@@ -1,6 +1,5 @@
 package dev.ryly.deck.desktop.link
 
-import dev.ryly.deck.data.WidgetType
 import dev.ryly.deck.desktop.sys.Platform
 import dev.ryly.deck.protocol.SetupNeed
 
@@ -20,10 +19,10 @@ fun neededSetup(keyProblem: String?, mediaMissing: Boolean): List<SetupNeed> = b
     val mac = Platform.os == "macos"
     if (keyProblem != null && (mac || Platform.os == "linux")) {
         // Without media-control, macOS media widgets press media keys, which need the same access.
-        val mediaKeys = if (mac && mediaMissing) listOf(WidgetType.PC_MEDIA, WidgetType.PC_PLAY_PAUSE, WidgetType.PC_NEXT, WidgetType.PC_PREV) else emptyList()
-        add(SetupNeed(SetupIds.KEYS, "Keyboard control", (listOf(WidgetType.PC_KEYS) + mediaKeys).map { it.name }))
+        val mediaKeys = if (mac && mediaMissing) listOf("PC_MEDIA", "PC_PLAY_PAUSE", "PC_NEXT", "PC_PREV") else emptyList()
+        add(SetupNeed(SetupIds.KEYS, "Keyboard control", listOf("PC_KEYS") + mediaKeys))
     }
-    if (mac && mediaMissing) add(SetupNeed(SetupIds.MEDIA, "Now playing", listOf(WidgetType.PC_SCRUBBER.name)))
+    if (mac && mediaMissing) add(SetupNeed(SetupIds.MEDIA, "Now playing", listOf("PC_SCRUBBER")))
 }
 
 /**

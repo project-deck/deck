@@ -18,27 +18,32 @@ import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.AppSort
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.DeckStore
-import dev.ryly.deck.data.Kind
+import dev.ryly.deck.data.Item
 import androidx.compose.ui.geometry.Offset
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.PageInfo
 import dev.ryly.deck.data.Plan
 import dev.ryly.deck.data.Settings
 import dev.ryly.deck.data.SettingsStore
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.Visual
+import dev.ryly.deck.data.VisualKind
 import dev.ryly.deck.data.Widget
-import dev.ryly.deck.data.WidgetType
+import dev.ryly.deck.data.defH
+import dev.ryly.deck.data.defW
+import dev.ryly.deck.data.kind
+import dev.ryly.deck.data.minH
+import dev.ryly.deck.data.minW
 import dev.ryly.deck.sys.DeviceState
 import androidx.compose.runtime.snapshotFlow
 import dev.ryly.deck.link.DeckLink
 import dev.ryly.deck.link.deckInfo
 import dev.ryly.deck.protocol.toDto
 import dev.ryly.deck.protocol.toLook
-import dev.ryly.deck.protocol.toWidget
 import dev.ryly.deck.protocol.DeckMsg
 import dev.ryly.deck.protocol.EditOp
 import dev.ryly.deck.protocol.PcMsg
 import dev.ryly.deck.web.withPlugin
-import dev.ryly.deck.web.haView
 import dev.ryly.deck.web.ImageStore
 import dev.ryly.deck.web.PluginRegistry
 import dev.ryly.deck.web.SecretStore
@@ -80,14 +85,19 @@ sealed interface Panel {
     /** Icon / app choosers for the widget editor. */
     data class PickIcon(val widget: Long, val badge: Boolean = false) : Panel
     data class PickApp(val widget: Long) : Panel
-    /** Home Assistant entity chooser for an HA widget. */
-    data class PickEntity(val widget: Long) : Panel
-    /** AI usage limit chooser for an AI usage widget. */
-    data class PickAiLimit(val widget: Long) : Panel
-    /** Multi-limit chooser for an AI overview widget. */
-    data class PickAiLimits(val widget: Long) : Panel
-    /** Quick action chips editor for an HA control card. */
-    data class EditQuickChips(val widget: Long) : Panel
+    /** Home Assistant entity chooser (for a widget, composite item addition, or auto-pick template). */
+    data class PickEntity(
+        val widget: Long,
+        val addToComposite: Boolean = false,
+        val domainFilter: String? = null,
+        val autoPickVisual: Boolean = false,
+    ) : Panel
+    /** AI usage limit chooser (for a single Meter or adding an item to Meters). */
+    data class PickAiLimit(val widget: Long, val addToComposite: Boolean = false) : Panel
+    /** Preset editor for creating or editing an [Item.Preset] inside a [Visual.Panel]. */
+    data class EditPreset(val widget: Long, val itemId: String? = null) : Panel
+    /** Add item picker for [Visual.Panel] or [Visual.Meters]. */
+    data class AddCompositeItem(val widget: Long) : Panel
     /** Wizard for pairing a desktop companion. */
     data object AddDesktop : Panel
     /** Connecting a Home Assistant instance (new, or re-authenticating [instanceId]). */
@@ -398,7 +408,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 Triple(
                     if (settings.deckBrightnessOn) settings.deckBrightness else null,
                     settings.tapSounds,
-                    layout.widgets.filter { it.type == WidgetType.APP }.mapNotNull { it.opt("app") }.toSet() to appList,
+                    layout.widgets.flatMap { it.sources() }.filterIsInstance<Source.App>().mapNotNull { it.component.takeIf { c -> c.isNotBlank() } }.toSet() to appList,
                 )
             }
             // Per component: the icon it was made from, so a renamed app or a new icon is sent again.
@@ -848,54 +858,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val old = layout.widgets.find { it.id == w.id } ?: return false
         val geometryChanged = old.x != w.x || old.y != w.y || old.w != w.w || old.h != w.h || old.page != w.page
         if (geometryChanged && !layout.fits(w)) return false
-        val labelOnly = old.copy(label = w.label) == w
+        val labelOnly = old.copy(look = old.look.copy(label = w.look.label)) == w
         commit(layout.replace(w), coalesceLabelId = if (labelOnly) w.id else null)
         return true
     }
 
-    /** Switches widget [w] to a compatible [target] view, adjusting size and shifting neighbors if needed. */
-    fun switchWidgetView(w: Widget, target: WidgetType): Boolean {
-        if (target == w.type) return true
-        var switched = w.switchView(target, layout.cols, layout.rows)
-        val haView = target.haView
-        val entity = switched.opt("entity")
-        if (haView != null && !entity.isNullOrBlank()) {
-            switched = switched.withOpt("defIcon", dev.ryly.deck.web.haIcon(entity, haView))
-        }
+    /** Switches widget [w] to a compatible [target] visual, adjusting size and shifting neighbors if needed. */
+    fun switchWidgetVisual(w: Widget, target: VisualKind): Boolean {
+        if (target == w.visual.kind) return true
+        val switched = w.switchVisual(target, layout.cols, layout.rows)
         return if (layout.fits(switched)) updateWidget(switched) else placeWidget(switched)
     }
 
     /** Commits the result of a drag or a placement (including any widgets it parked). */
     fun applyPlan(plan: Plan) = commit(plan.layout)
 
-    /** A new widget of [type] with its default size and colors (labels start as flat white text). */
-    fun newWidget(type: WidgetType) = dev.ryly.deck.data.newWidget(type, System.nanoTime(), deckPage)
-
-    /** Adds a new widget; see [insert]. */
-    fun addWidget(type: WidgetType, cell: Pair<Int, Int>? = null): Widget? = insert(newWidget(type), cell)
-
-    /** Adds [w] (a fresh widget, e.g. one already pointed at a desktop); see [insert]. */
-    fun addWidget(w: Widget, cell: Pair<Int, Int>? = null): Widget? = insert(w, cell)
+    /** Adds [w] (assigning a fresh id if id == 0L); see [insert]. */
+    fun addWidget(w: Widget, cell: Pair<Int, Int>? = null): Widget? =
+        insert(if (w.id == 0L) w.copy(id = System.nanoTime()) else w, cell)
 
     /** Brings a parked widget back with its settings; see [insert]. */
     fun addParked(w: Widget, cell: Pair<Int, Int>? = null): Widget? = insert(w, cell)
 
-    /**
-     * Puts [probe] on the current page: at [cell] if one was tapped, otherwise the first free
-     * spot, at its own size, then its default size, then its smallest. If the page is full it
-     * becomes [pending] instead (overflow mode) and this returns null.
-     */
     private fun insert(probe: Widget, cell: Pair<Int, Int>?, record: Boolean = true): Widget? {
         var shouldRecord = record
         if (layout.pages == 0) {
             if (shouldRecord) { pushUndo(); shouldRecord = false }
             addPage(record = false)
         }
-        val t = probe.type
+        val v = probe.visual
         val sizes = listOf(
-            probe.w.coerceIn(t.minW, layout.maxW(t)) to probe.h.coerceIn(t.minH, layout.maxH(t)),
-            t.defW.coerceIn(t.minW, layout.maxW(t)) to t.defH.coerceIn(t.minH, layout.maxH(t)),
-            t.minW to t.minH,
+            probe.w.coerceIn(v.minW, layout.maxW(v)) to probe.h.coerceIn(v.minH, layout.maxH(v)),
+            v.defW.coerceIn(v.minW, layout.maxW(v)) to v.defH.coerceIn(v.minH, layout.maxH(v)),
+            v.minW to v.minH,
         ).distinct()
         val base = probe.copy(page = deckPage)
         fun put(w: Widget): Widget {
@@ -953,10 +948,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Starts dragging [w] (new or parked) out of the Add widget panel, which hides meanwhile. */
     fun startCarry(w: Widget, at: Offset) {
         if (layout.pages == 0) addPage()
-        val t = w.type
+        val v = w.visual
         editingWidget = null
+        val withId = if (w.id == 0L) w.copy(id = System.nanoTime()) else w
         carry = Carry(
-            w.copy(page = deckPage, w = w.w.coerceIn(t.minW, layout.maxW(t)), h = w.h.coerceIn(t.minH, layout.maxH(t))),
+            withId.copy(page = deckPage, w = withId.w.coerceIn(v.minW, layout.maxW(v)), h = withId.h.coerceIn(v.minH, layout.maxH(v))),
             at,
         )
     }
@@ -1041,15 +1037,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // --- web widgets, pictures, plugins -------------------------------------------------
 
     private fun startWeb() {
-        // Images no widget refers to any more (removed, or replaced) go at start, so undo keeps them for a session.
-        images.gc((layout.widgets + layout.parked).mapNotNull { it.opt("src") }.filter { it.startsWith("file:") }.toSet())
+        images.gc((layout.widgets + layout.parked).flatMap { it.sources() }.filterIsInstance<Source.Picture>().map { it.src }.filter { it.startsWith("file:") }.toSet())
         plugins.refresh()
         web.ha.start()
-        // Plugin widgets run as their plugin's current manifest describes them.
         viewModelScope.launch {
             snapshotFlow { layout.widgets to plugins.all }.collect { (widgets, ps) -> web.sync(widgets.map { it.withPlugin(ps) }) }
         }
-        // Deck mode's widgets refresh only while they're live (see deckLive).
         viewModelScope.launch {
             snapshotFlow { (foreground && idle != Idle.OFF && (screen == Screen.DECK || settingsOpen)) to link.watched }
                 .collectLatest { (shown, watched) ->
@@ -1062,13 +1055,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             snapshotFlow { deckLive }.collect { live ->
                 web.setActive(live)
                 web.ha.setActive(live)
-                // A plugin may have changed while Deck mode was away.
                 if (live) plugins.refreshIfOld()
                 device.setMediaPolling(live)
                 link.retain("active", DeckMsg.Active(live))
             }
         }
-        // Looking for desktops and Home Assistant on the network is only for while Deck is on screen.
         viewModelScope.launch {
             snapshotFlow { foreground }.collect {
                 link.setForeground(it)
@@ -1076,14 +1067,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (it) web.restorePictures()
             }
         }
-        // What desktops need to draw web widgets and pictures, and to offer plugins and secrets.
         viewModelScope.launch {
             snapshotFlow { DeckMsg.Web(web.views.toMap(), web.offline.filterValues { it }.keys, web.problems.toMap()) }.collect { link.retain("web", it) }
         }
         viewModelScope.launch {
-            var sent = emptyMap<Long, String>()
+            var sent = emptyMap<String, String>()
             snapshotFlow { web.thumbs.toMap() }.collect { now ->
-                now.forEach { (id, data) -> link.retain("img:$id", DeckMsg.Image(id, data)) }
+                now.forEach { (key, data) -> link.retain("img:$key", DeckMsg.Image(key, data)) }
                 (sent.keys - now.keys).forEach { link.drop("img:$it", DeckMsg.Image(it, null)) }
                 sent = now
             }
@@ -1100,7 +1090,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is PcMsg.RemovePlugin -> plugins.remove(m.url)
             PcMsg.RefreshPlugins -> plugins.refresh()
             is PcMsg.SetImage -> setPicture(m.id, runCatching { java.util.Base64.getDecoder().decode(m.data) }.getOrNull())
-            is PcMsg.RefreshWidget -> web.refresh(m.id)
+            is PcMsg.RefreshWidget -> {
+                val sk = m.sourceKey
+                if (sk != null) web.refreshKey(sk)
+                else layout.widgets.find { it.id == m.id }?.let { web.refresh(it) }
+            }
             is PcMsg.SetHa -> {
                 val url = dev.ryly.deck.web.haBaseUrl(m.url)
                 val token = m.token
@@ -1122,31 +1116,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         bytes ?: return
         viewModelScope.launch {
             val src = withContext(Dispatchers.IO) { images.save(bytes) } ?: return@launch
-            layout.widgets.find { it.id == id && it.type == WidgetType.PICTURE }?.let { updateWidget(it.withOpt("src", src)) }
+            layout.widgets.find { it.id == id }?.let { w ->
+                val pic = w.visual as? Visual.Picture ?: return@let
+                updateWidget(w.copy(visual = pic.copy(source = pic.source.copy(src = src))))
+            }
         }
     }
 
     // --- remote editing (desktop companion) ---------------------------------------------
 
-    /** Applies a change asked for by a desktop editor; the new layout goes back to it through [link]. */
     private fun applyRemote(op: EditOp) {
         when (op) {
-            is EditOp.Place -> op.widget.toWidget()?.let { placeWidget(it) }
+            is EditOp.Place -> placeWidget(op.widget)
             is EditOp.Add -> {
-                val t = runCatching { WidgetType.valueOf(op.type) }.getOrNull() ?: return
                 if (layout.pages == 0) addPageAt(0)
                 val page = op.page.coerceIn(0, layout.pages - 1)
-                val base = newWidget(t).let { it.copy(page = page, opts = it.opts + op.opts) }
-                // A size from the editor (plugin widgets say theirs), within the type's limits.
-                val w = (op.w ?: base.w).coerceIn(t.minW, layout.maxW(t))
-                val h = (op.h ?: base.h).coerceIn(t.minH, layout.maxH(t))
-                val (x, y) = if (op.x != null && op.y != null) op.x!! to op.y!! else layout.firstFree(page, w, h, base) ?: (0 to 0)
+                val v = op.widget.visual
+                val base = op.widget.copy(id = System.nanoTime(), page = page)
+                val w = base.w.coerceIn(v.minW, layout.maxW(v))
+                val h = base.h.coerceIn(v.minH, layout.maxH(v))
+                val ox = op.x
+                val oy = op.y
+                val (x, y) = if (ox != null && oy != null) ox to oy else layout.firstFree(page, w, h, base) ?: (0 to 0)
                 placeWidget(base.copy(x = x.coerceIn(0, layout.cols - w), y = y.coerceIn(0, layout.rows - h), w = w, h = h))
             }
             is EditOp.Update -> {
                 val old = layout.widgets.find { it.id == op.widget.id } ?: return
                 val n = op.widget
-                updateWidget(old.copy(label = n.label.take(if (old.type.kind == Kind.LABEL) 40 else 24), color = n.color, shape = n.shape, showLabel = n.showLabel, opts = n.opts))
+                val maxLen = if (n.visual is Visual.Text || n.visual is Visual.Value) 40 else 24
+                val cleanLook = n.look.copy(label = n.look.label.take(maxLen))
+                val updated = old.copy(visual = n.visual, look = cleanLook)
+                if (layout.fits(updated)) updateWidget(updated) else placeWidget(updated)
             }
             is EditOp.Remove -> removeWidget(op.id)
             is EditOp.Duplicate -> duplicateWidget(op.id)

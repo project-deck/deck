@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.ryly.deck.data.LiveState
+import dev.ryly.deck.data.SourceAction
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.web.COLOR_NAMES
 import dev.ryly.deck.web.DArc
@@ -89,18 +91,21 @@ private const val HIT_SLOP = 8f
  */
 @Composable
 internal fun DrawingWidget(
-    live: WidgetLive, w: Widget, colors: AccentColors, enabled: Boolean, hold: Boolean,
-    edit: () -> Unit, onTouch: (WidgetAction.Touch) -> Unit,
+    live: LiveState,
+    failedAt: Long?,
+    w: Widget,
+    colors: AccentColors,
+    enabled: Boolean,
+    hold: Boolean,
+    edit: () -> Unit,
+    onTouch: (SourceAction.Touch) -> Unit,
 ) {
-    val draw = live.view?.draw
-    val drawing = remember(draw) { draw?.let { parseDrawing(it, mutableListOf()) } }
+    val drawing = live.drawing
     val measurer = rememberTextMeasurer()
     val palette = drawPalette(colors)
-    // Filled in while drawing: where each tap area ended up, for hit testing.
     val scene = remember { SceneRef() }
     var lit by remember { mutableStateOf<String?>(null) }
-    // A new answer (or a failure) ends the wait; so does a few seconds of silence.
-    LaunchedEffect(draw, live.failedAt) { lit = null }
+    LaunchedEffect(drawing, failedAt) { lit = null }
     LaunchedEffect(lit) { if (lit != null) { delay(WAIT_MS); lit = null } }
     val touch by rememberUpdatedState(onTouch)
     val onEdit by rememberUpdatedState(edit)
@@ -116,14 +121,21 @@ internal fun DrawingWidget(
                                 val hit = at(p)
                                 lit = hit?.hit ?: ""
                                 if (hold) {
-                                    touch(WidgetAction.Touch(hit?.hit, scene.boxPoint(p), WidgetAction.Touch.Phase.DOWN))
+                                    val pt = scene.boxPoint(p)
+                                    touch(SourceAction.Touch(SourceAction.Touch.Phase.DOWN, pt.x, pt.y, hit?.hit))
                                     tryAwaitRelease()
-                                    touch(WidgetAction.Touch(hit?.hit, scene.boxPoint(p), WidgetAction.Touch.Phase.UP))
+                                    val upPt = scene.boxPoint(p)
+                                    touch(SourceAction.Touch(SourceAction.Touch.Phase.UP, upPt.x, upPt.y, hit?.hit))
                                 } else if (!tryAwaitRelease()) {
                                     lit = null
                                 }
                             },
-                            onTap = { p -> if (!hold) touch(WidgetAction.Touch(at(p)?.hit, scene.boxPoint(p), WidgetAction.Touch.Phase.TAP)) },
+                            onTap = { p ->
+                                if (!hold) {
+                                    val pt = scene.boxPoint(p)
+                                    touch(SourceAction.Touch(SourceAction.Touch.Phase.MOVE, pt.x, pt.y, at(p)?.hit))
+                                }
+                            },
                             onLongPress = if (hold) null else { _ -> lit = null; onEdit() },
                         )
                     },
@@ -133,16 +145,13 @@ internal fun DrawingWidget(
                     scene.value = s
                     onDrawBehind {
                         s?.draw(this, lit)
-                        // A tap outside every area lights the whole drawing, faintly.
                         if (lit == "") drawRect(palette.content.copy(alpha = 0.08f))
                     }
                 },
         )
-        // Nothing to draw yet (no source, or a preview in Add widget): the type's icon, faintly,
-        // with the preview's name, so a plugin's drawings can be told apart.
         if (drawing == null) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Ico(w.iconOr(w.type.iconRes.glyph), tint = colors.onContainer.copy(alpha = 0.4f), size = 40.dp)
+                Ico(w.iconOr(defaultGlyph(w)), tint = colors.onContainer.copy(alpha = 0.4f), size = 40.dp)
                 live.previewLabel?.let { PreviewLabel(it, colors.onContainer, Modifier.padding(top = 6.dp)) }
             }
         }

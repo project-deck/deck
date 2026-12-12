@@ -1,33 +1,17 @@
 package dev.ryly.deck.web
 
-import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.WebAction
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-// A web widget's own settings live in its opts (so the layout format and the protocol don't change):
-//
-//   url          state endpoint: http(s) (JSON, or an SSE stream) or ws(s) (WebSocket, JSON messages)
-//   key          this widget's part of the answer; widgets with the same url and headers share one request
-//   poll         refetch interval when the endpoint doesn't say ("30s"); empty = only on wake and after actions
-//   headers      "Name: value" lines, sent with every request to the url's origin
-//   pressUrl / pressMethod / pressBody    what a tap does (when the endpoint doesn't send onPress)
-//   releaseUrl / …Method / …Body          buttons: when the finger lifts (press is then on the way down)
-//   valueUrl / valueMethod / valueBody    what a slider or seek does ({value})
-//   iconUrl / iconMethod / iconBody       sliders: a tap on the icon
-//   min / max / unit / step               defaults for sliders and progress
-//   confirm      "1" / "0": taps need a second tap (the user's choice, over the source's)
-//   defIcon / pconfirm                    a plugin manifest's icon and confirm, under the endpoint's
-//   plugin / pw / o.<key>                 plugin widgets: manifest URL, widget id, option values
-//
-// Pictures use src (a URL, or "file:<name>" for an image stored on the deck), fit and poll.
-//
+// Web sources & HTTP action helpers (v2).
 // Templates: {value} {fraction} {on} anywhere; {<option>} for plugin options; {secret:<name>} only
-// in what the user configured (never in actions an endpoint sends, so it can't ask for secrets; a
-// plugin manifest's are dropped when the widget is added, see pluginOpts).
+// in what the user configured (never in actions an endpoint sends or installed plugin desktop:// URLs).
 
-/** An HTTP request a widget makes. [trusted]: configured by the user, so secrets may be expanded. */
+/** An HTTP request a source makes. [trusted]: configured by the user, so secrets may be expanded. */
 data class HttpAction(
     val method: String,
     val url: String,
@@ -36,9 +20,9 @@ data class HttpAction(
     val trusted: Boolean = false,
 )
 
-private val METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE")
+val HTTP_METHODS = listOf("GET", "POST", "PUT", "PATCH", "DELETE")
+private val METHODS = HTTP_METHODS.toSet()
 
-/** Actions without a method are POSTs: they change something. */
 const val DEFAULT_ACTION_METHOD = "POST"
 
 /**
@@ -75,13 +59,13 @@ private fun shorthand(s: String, base: String?): HttpAction? {
     }
 }
 
-/** The action the user configured under [prefix] ("press" or "value"), or null. */
-fun Widget.configuredAction(prefix: String): HttpAction? {
-    val url = opt("${prefix}Url")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+/** Converts a user-configured [WebAction] on a [Source.Web] into a trusted [HttpAction]. */
+fun WebAction?.toHttpAction(baseUrl: String?): HttpAction? {
+    val u = this?.url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     return HttpAction(
-        method = opt("${prefix}Method")?.uppercase()?.takeIf { it in METHODS } ?: DEFAULT_ACTION_METHOD,
-        url = resolveUrl(opt("url"), url),
-        body = opt("${prefix}Body")?.takeIf { it.isNotEmpty() },
+        method = method.uppercase().takeIf { it in METHODS } ?: DEFAULT_ACTION_METHOD,
+        url = resolveUrl(baseUrl?.takeIf { it.isNotBlank() }, u),
+        body = body?.takeIf { it.isNotEmpty() },
         trusted = true,
     )
 }
@@ -104,7 +88,6 @@ fun expandJson(body: String, vars: (String) -> String?): String {
                 else -> JsonPrimitive(whole)
             }
         }
-        else -> e
     }
     return walk(root).toString()
 }
@@ -116,18 +99,10 @@ fun parseHeaders(s: String?): Map<String, String> =
         if (i <= 0) null else line.substring(0, i).trim().takeIf { it.isNotEmpty() }?.let { it to line.substring(i + 1).trim() }
     }.toMap()
 
-/** The state URL template, or null for widgets without one (plain buttons). */
-val Widget.stateUrl: String? get() = opt("url")?.trim()?.takeIf { it.isNotEmpty() }
-
-/** Plugin option values (opts "o.<key>"). */
-val Widget.options: Map<String, String> get() = opts.filterKeys { it.startsWith("o.") }.mapKeys { it.key.removePrefix("o.") }
+val Source.Web.stateUrl: String? get() = url.trim().takeIf { it.isNotEmpty() }
 
 private val TEMPLATE = Regex("""\{([A-Za-z][A-Za-z0-9_.:-]*)\}""")
 
-/**
- * Replaces `{name}` with [vars] (names it doesn't know stay as they are, so JSON bodies are safe).
- * [encode] URL-encodes the values (for URLs).
- */
 fun expand(template: String, encode: Boolean, vars: (String) -> String?): String =
     TEMPLATE.replace(template) { m -> vars(m.groupValues[1])?.let { if (encode) urlEncode(it) else it } ?: m.value }
 
@@ -140,7 +115,6 @@ fun urlEncode(s: String): String = buildString {
 
 private const val HEXDIGITS = "0123456789ABCDEF"
 
-/** "https://host:port" in lower case, or null. */
 fun originOf(url: String?): String? {
     val u = url?.trim() ?: return null
     val i = u.indexOf("://").takeIf { it > 0 } ?: return null
@@ -148,7 +122,6 @@ fun originOf(url: String?): String? {
     return u.substring(0, end).lowercase()
 }
 
-/** [url] against [base]: absolute URLs stay, "/x" is on base's origin, "x" is next to base's path. */
 fun resolveUrl(base: String?, url: String): String {
     val u = url.trim()
     if ("://" in u || base == null) return u
@@ -159,15 +132,8 @@ fun resolveUrl(base: String?, url: String): String {
     return "$origin$dir/$u"
 }
 
-// Installed plugins run on a desktop, listening only on that PC, and the deck reaches them through
-// the desktop's own connection (Wi-Fi or USB). Their URLs name the plugin and the desktop instead of
-// an address: desktop://<plugin>.<desktop id>/path, and desktop-ws:// for WebSockets. The deck
-// turns them into requests to that desktop's relay (RELAY_PATH, RELAY_WS_PATH in Protocol.kt).
-
-/** The base URL of installed plugin [plugin] on desktop [pcId]; its manifest's relative URLs resolve against it. */
 fun relayBase(pcId: String, plugin: String) = "desktop://$plugin.$pcId/"
 
-/** An installed plugin's URL, taken apart: [path] starts with "/" and keeps the query. */
 data class RelayTarget(val pcId: String, val plugin: String, val ws: Boolean, val path: String)
 
 fun parseRelay(url: String?): RelayTarget? {
@@ -188,9 +154,7 @@ fun parseRelay(url: String?): RelayTarget? {
 
 fun isRelayed(url: String?) = parseRelay(url) != null
 
-/** Plugin ids: what an installed plugin's URLs and folder are named after. */
 val PLUGIN_ID = Regex("^[a-z0-9][a-z0-9-]{0,39}$")
 
-/** True for http(s) URLs (WebSockets and files aren't fetched with plain requests). */
 fun isHttp(url: String?) = url != null && (url.startsWith("http://", true) || url.startsWith("https://", true))
 fun isWebSocket(url: String?) = url != null && (url.startsWith("ws://", true) || url.startsWith("wss://", true))

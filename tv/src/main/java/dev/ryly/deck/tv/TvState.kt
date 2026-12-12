@@ -61,6 +61,12 @@ class TvState(
     /** The popup that says where the Home button service is in Accessibility, before opening it. */
     var homeButtonHelp by mutableStateOf(false)
 
+    /** The update popup is open (TvUpdates.kt). */
+    var updatePopup by mutableStateOf(false)
+
+    /** The What's new popup's notes: once after an update, or this version's from About. */
+    var whatsNew by mutableStateOf<List<dev.ryly.deck.update.AppRelease>?>(null)
+
     /** Settings' "Press a button" capture popup for adding a remapped remote button. */
     var capturingButton by mutableStateOf(false)
 
