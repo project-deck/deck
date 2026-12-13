@@ -2,15 +2,17 @@ package dev.ryly.deck.web
 
 import dev.ryly.deck.data.Caps
 import dev.ryly.deck.data.DesktopControl
-import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.ObsControl
 import dev.ryly.deck.data.SliderLook
 import dev.ryly.deck.data.SlotOp
 import dev.ryly.deck.data.Source
 import dev.ryly.deck.data.SourceAction
+import dev.ryly.deck.data.StackAxis
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.ToggleKind
 import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.VisualKind
+import dev.ryly.deck.data.flattenStackItems
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -274,21 +276,22 @@ fun haViewStateFor(source: Source.Ha, s: HaState): JsonObject = buildJsonObject 
     }
 }
 
-// --- Materialized item suggestions (used by Light panel template & "Suggest items" button) -------
+// --- Materialized item suggestions (used by Light card template & "Suggest" button) --------------
 
 /**
- * Suggests concrete, editable [Item]s for [source] without duplicating anything already in [existing].
+ * Suggests concrete, editable [StackItem]s for [source] without duplicating anything already in [existing].
  * Idempotent: calling it twice produces no duplicate entries.
  */
 fun suggestItems(
     source: Source,
-    existing: List<Item>,
+    existing: List<StackItem>,
     catalog: List<HaEntity> = emptyList(),
     haState: HaState? = null,
-): List<Item> = buildList {
-    val existingEntities = existing.filterIsInstance<Item.Slot>()
+): List<StackItem> = buildList {
+    val flat = existing.flattenStackItems()
+    val existingEntities = flat.filterIsInstance<StackItem.Button>()
         .mapNotNull { (it.source as? Source.Ha)?.entity }.toSet()
-    val existingPresets = existing.filterIsInstance<Item.Preset>()
+    val existingPresets = flat.filterIsInstance<StackItem.Preset>()
 
     when (source) {
         is Source.Ha -> {
@@ -298,7 +301,26 @@ fun suggestItems(
             val area = entityMeta?.area
             when (domain) {
                 "light" -> {
-                    // 1. Detect a matching Adaptive Lighting switch in the same area or matching slug.
+                    // 1. Materialized color-temp swatches (content-driven: no label/level -> sleek circular dots)
+                    //    or brightness pills when dimmable-only.
+                    val supportsTemp = haState?.let { haLightSupportsColor(it).first } ?: true
+                    if (supportsTemp) {
+                        val kelvins = listOf(2200, 2700, 4000, 5500)
+                        for (k in kelvins) {
+                            if (existingPresets.none { it.kelvin != null && abs(it.kelvin - k) <= 250 && it.level == null }) {
+                                add(StackItem.Preset(id = "p:k$k", kelvin = k))
+                            }
+                        }
+                    } else {
+                        for (pct in listOf(25, 50, 75, 100)) {
+                            val lv = pct / 100f
+                            if (existingPresets.none { it.level != null && abs(it.level - lv) < 0.06f }) {
+                                add(StackItem.Preset(id = "p:b$pct", label = "$pct%", level = lv))
+                            }
+                        }
+                    }
+
+                    // 2. Detect a matching Adaptive Lighting switch in the same area or matching slug.
                     val slug = eid.substringAfter('.').lowercase()
                     val adaptive = catalog.filter { it.id.startsWith("switch.adaptive_lighting_") && !it.id.contains("sleep_mode") && !it.id.contains("adapt_") }
                     val matchedAdaptive = adaptive.firstOrNull { area != null && it.area == area }
@@ -309,8 +331,8 @@ fun suggestItems(
                         ?: adaptive.singleOrNull()
                     if (matchedAdaptive != null && matchedAdaptive.id !in existingEntities) {
                         add(
-                            Item.Slot(
-                                id = "slot:${matchedAdaptive.id}",
+                            StackItem.Button(
+                                id = "btn:${matchedAdaptive.id}",
                                 source = Source.Ha(instance = source.instance, entity = matchedAdaptive.id),
                                 op = SlotOp.TOGGLE,
                                 label = "Adaptive",
@@ -319,33 +341,14 @@ fun suggestItems(
                         )
                     }
 
-                    // 2. Materialized color-temp swatches (content-driven: no label/level -> sleek circular dots)
-                    //    or brightness pills when dimmable-only.
-                    val supportsTemp = haState?.let { haLightSupportsColor(it).first } ?: true
-                    if (supportsTemp) {
-                        val kelvins = listOf(2200, 2700, 4000, 5500)
-                        for (k in kelvins) {
-                            if (existingPresets.none { it.kelvin != null && abs(it.kelvin - k) <= 250 && it.level == null }) {
-                                add(Item.Preset(id = "p:k$k", kelvin = k))
-                            }
-                        }
-                    } else {
-                        for (pct in listOf(25, 50, 75, 100)) {
-                            val lv = pct / 100f
-                            if (existingPresets.none { it.level != null && abs(it.level - lv) < 0.06f }) {
-                                add(Item.Preset(id = "p:b$pct", label = "$pct%", level = lv))
-                            }
-                        }
-                    }
-
                     // 3. Up to 2 scenes from the same area.
                     if (area != null) {
                         catalog.filter { haDomain(it.id) == "scene" && it.area == area && it.id !in existingEntities }
                             .take(2)
                             .forEach { sc ->
                                 add(
-                                    Item.Slot(
-                                        id = "slot:${sc.id}",
+                                    StackItem.Button(
+                                        id = "btn:${sc.id}",
                                         source = Source.Ha(instance = source.instance, entity = sc.id),
                                         op = SlotOp.DEFAULT,
                                         label = sc.name.ifBlank { sc.id.substringAfter('.') },
@@ -367,7 +370,7 @@ fun suggestItems(
                                 "off" -> "Off"
                                 else -> mode.replace('_', ' ').replaceFirstChar { it.uppercase() }
                             }
-                            add(Item.Preset(id = "p:hvac:$mode", label = label, mode = mode, off = mode == "off"))
+                            add(StackItem.Preset(id = "p:hvac:$mode", label = label, mode = mode, off = mode == "off"))
                         }
                     }
                 }
@@ -380,7 +383,7 @@ fun suggestItems(
                     ).forEach { (label, lv, off) ->
                         val dup = if (off) existingPresets.any { it.off }
                         else existingPresets.any { it.level != null && lv != null && abs(it.level - lv) < 0.08f }
-                        if (!dup) add(Item.Preset(id = "p:fan:${label.lowercase()}", label = label, level = lv, off = off))
+                        if (!dup) add(StackItem.Preset(id = "p:fan:${label.lowercase()}", label = label, level = lv, off = off))
                     }
                 }
             }
@@ -390,7 +393,7 @@ fun suggestItems(
                 for (pct in listOf(25, 50, 75, 100)) {
                     val lv = pct / 100f
                     if (existingPresets.none { it.level != null && abs(it.level - lv) < 0.06f }) {
-                        add(Item.Preset(id = "p:lv$pct", label = "$pct%", level = lv))
+                        add(StackItem.Preset(id = "p:lv$pct", label = "$pct%", level = lv))
                     }
                 }
             }
@@ -399,13 +402,30 @@ fun suggestItems(
             if (source.what == ObsControl.INPUT) {
                 for ((label, lv) in listOf("-24 dB" to 0.35f, "-12 dB" to 0.6f, "-6 dB" to 0.78f, "0 dB" to 1.0f)) {
                     if (existingPresets.none { it.level != null && abs(it.level - lv) < 0.06f }) {
-                        add(Item.Preset(id = "p:db:${label.filter { it.isDigit() }}", label = label, level = lv))
+                        add(StackItem.Preset(id = "p:db:${label.filter { it.isDigit() }}", label = label, level = lv))
                     }
                 }
             }
         }
         else -> {}
     }
+}
+
+/** Builds a clean Light card [Visual.Stack]: vertical slider + 1-level column group of controls (reorderable to left or right). */
+fun buildLightCardStack(
+    source: Source.Ha,
+    catalog: List<HaEntity> = emptyList(),
+    haState: HaState? = null,
+): Visual.Stack {
+    val slider = StackItem.Slider(id = "s:main", source = source, style = SliderLook.TRACK, showValue = false)
+    val controls = suggestItems(source, emptyList(), catalog, haState)
+    val items = buildList<StackItem> {
+        add(slider)
+        if (controls.isNotEmpty()) {
+            add(StackItem.Group(id = "g:controls", axis = StackAxis.COLUMN, items = controls))
+        }
+    }
+    return Visual.Stack(axis = StackAxis.ROW, items = items)
 }
 
 // --- Service calls -------------------------------------------------------------------------------
@@ -460,7 +480,7 @@ fun haSetValue(id: String, value: Double): HaCall? {
     }
 }
 
-fun haPresetCall(id: String, preset: Item.Preset, s: HaState?): HaCall? {
+fun haPresetCall(id: String, preset: StackItem.Preset, s: HaState?): HaCall? {
     if (id.isBlank()) return null
     val d = haDomain(id)
     if (preset.mode != null && d == "climate") {

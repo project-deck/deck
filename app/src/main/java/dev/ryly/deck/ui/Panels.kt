@@ -141,8 +141,9 @@ fun BoxScope.Panels(vm: MainViewModel) {
             is Panel.PickApp -> vm.layout.widgets.find { it.id == p.widget }?.let { AppPickerPanel(vm, it) }
             is Panel.PickEntity -> vm.layout.widgets.find { it.id == p.widget }?.let { EntityPickerPanel(vm, it, p) }
             is Panel.PickAiLimit -> vm.layout.widgets.find { it.id == p.widget }?.let { AiLimitPickerPanel(vm, it, addToComposite = p.addToComposite) }
-            is Panel.EditPreset -> vm.layout.widgets.find { it.id == p.widget }?.let { PresetEditorPanel(vm, it, p.itemId) }
-            is Panel.AddCompositeItem -> vm.layout.widgets.find { it.id == p.widget }?.let { AddCompositeItemPanel(vm, it) }
+            is Panel.EditPreset -> vm.layout.widgets.find { it.id == p.widget }?.let { PresetEditorPanel(vm, it, p.itemId, p.groupId) }
+            is Panel.EditStackItem -> vm.layout.widgets.find { it.id == p.widget }?.let { StackItemEditorPanel(vm, it, p.itemId) }
+            is Panel.AddCompositeItem -> vm.layout.widgets.find { it.id == p.widget }?.let { AddCompositeItemPanel(vm, it, p.groupId) }
             Panel.AddDesktop -> AddDesktopPanel(vm)
             is Panel.HaSetup -> HaSetupPanel(vm, p)
             is Panel.AddPlugin -> AddPluginPanel(vm, p)
@@ -166,6 +167,7 @@ private fun SliderPanel(value: Float, onChange: (Float) -> Unit, icon: DrawableR
         Modifier.size(width = 560.dp, height = 112.dp).focusRequester(autoFocus()),
         vertical = false,
         corner = 32.dp,
+        showValueOnTouch = true,
         handle = true,
     )
 }

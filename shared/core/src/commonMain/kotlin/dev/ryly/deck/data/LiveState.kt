@@ -20,6 +20,7 @@ data class LiveSeries(
     val level: Float,
     val valueText: String,
     val caption: String? = null,
+    val captionIcon: String? = null,
     val icon: String? = null,
     val color: String? = null,
     val marker: Float? = null,

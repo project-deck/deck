@@ -198,12 +198,14 @@ private fun SidebarContent(
                     slider.focusRequester(brightnessFocus).onFocusChanged { if (it.hasFocus) focused(QuickSidebar.Slider.BRIGHTNESS) },
                     enabled = canBrightness,
                     corner = 28.dp,
+                    showValueOnTouch = true,
                     track = c.surfaceContainerHighest,
                 )
                 BigSlider(
                     volume, device::setVolume, (if (volume <= 0f) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up).glyph, colors,
                     slider.focusRequester(volumeFocus).onFocusChanged { if (it.hasFocus) focused(QuickSidebar.Slider.VOLUME) },
                     corner = 28.dp,
+                    showValueOnTouch = true,
                     track = c.surfaceContainerHighest,
                 )
             }

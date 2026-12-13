@@ -18,7 +18,7 @@ import dev.ryly.deck.data.AppRepository
 import dev.ryly.deck.data.AppSort
 import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.DeckStore
-import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.StackItem
 import androidx.compose.ui.geometry.Offset
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.PageInfo
@@ -94,10 +94,12 @@ sealed interface Panel {
     ) : Panel
     /** AI usage limit chooser (for a single Meter or adding an item to Meters). */
     data class PickAiLimit(val widget: Long, val addToComposite: Boolean = false) : Panel
-    /** Preset editor for creating or editing an [Item.Preset] inside a [Visual.Panel]. */
-    data class EditPreset(val widget: Long, val itemId: String? = null) : Panel
-    /** Add item picker for [Visual.Panel] or [Visual.Meters]. */
-    data class AddCompositeItem(val widget: Long) : Panel
+    /** Preset editor for creating or editing a [StackItem.Preset] inside a [Visual.Stack]. */
+    data class EditPreset(val widget: Long, val itemId: String? = null, val groupId: String? = null) : Panel
+    /** Editor for a [StackItem.Slider], [StackItem.Button], or [StackItem.Meter] inside a [Visual.Stack]. */
+    data class EditStackItem(val widget: Long, val itemId: String) : Panel
+    /** Source picker for adding an item to a [Visual.Stack] (or a 1-level [StackItem.Group]). */
+    data class AddCompositeItem(val widget: Long, val groupId: String? = null) : Panel
     /** Wizard for pairing a desktop companion. */
     data object AddDesktop : Panel
     /** Connecting a Home Assistant instance (new, or re-authenticating [instanceId]). */

@@ -5,8 +5,8 @@ import androidx.core.content.edit
 import dev.ryly.deck.protocol.DeckJson
 import org.json.JSONObject
 
-// The v2 model and layout rules live in shared/core (data/Model.kt); this is the deck's storage.
-// Stored as typed JSON under "layout_v2" (leaving any legacy v1 "layout" untouched).
+// The v3 model and layout rules live in shared/core (data/Model.kt); this is the deck's storage.
+// Stored as typed JSON under "layout_v3".
 
 fun Look.toJson(): JSONObject = JSONObject()
     .put("seed", seed).put("style", style).put("theme", theme.name).put("pureBlack", pureBlack)
@@ -36,6 +36,6 @@ class DeckStore(context: Context) {
     }
 
     private companion object {
-        const val KEY_V2 = "layout_v2"
+        const val KEY_V2 = "layout_v3"
     }
 }

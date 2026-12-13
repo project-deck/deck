@@ -171,8 +171,7 @@ fun defaultGlyph(w: Widget): Glyph {
         is Visual.Clock -> Res.drawable.ic_schedule.glyph
         is Visual.Text -> Res.drawable.ic_g_title.glyph
         Visual.Icon -> Res.drawable.ic_g_emoji_symbols.glyph
-        is Visual.Panel -> Res.drawable.ic_tune.glyph
-        is Visual.Meters -> Res.drawable.ic_g_auto_awesome.glyph
+        is Visual.Stack -> Res.drawable.ic_grid_view.glyph
         else -> Res.drawable.ic_widgets.glyph
     }
 }
@@ -328,7 +327,7 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
                             vertical = vertical,
                             enabled = active,
                             showIcon = w.look.showIcon,
-                            alwaysShowValue = v.alwaysShowValue,
+                            showValue = v.showValue,
                             format = fmt,
                             commitOnRelease = caps.horizontalSlider,
                             onIconTap = iconTap,
@@ -349,7 +348,7 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
                             enabled = active,
                             corner = 32.dp,
                             showIcon = w.look.showIcon,
-                            alwaysShowValue = v.alwaysShowValue,
+                            showValue = v.showValue,
                             handle = true,
                             commitOnRelease = caps.horizontalSlider,
                             format = fmt,
@@ -412,8 +411,7 @@ fun WidgetContent(env: WidgetEnv, layoutWidget: Widget, enabled: Boolean) {
                     TextWidget(w, text, v.size, v.align, colors, icon = icon, requireExplicitIcon = v.source is Source.Web)
                 }
                 Visual.Icon -> IconWidget(w, colors)
-                is Visual.Panel -> PanelWidget(env, w, v, colors, effectiveTone, active, edit)
-                is Visual.Meters -> MetersWidget(env, w, v, colors, effectiveTone, active, edit)
+                is Visual.Stack -> StackWidget(env, w, v, colors, effectiveTone, active, edit)
             }
 
             val badgeInTrack = w.visual is Visual.Slider && (w.visual as Visual.Slider).style == SliderLook.TRACK && w.look.showIcon

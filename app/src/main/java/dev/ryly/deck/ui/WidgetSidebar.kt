@@ -75,18 +75,16 @@ import dev.ryly.deck.data.DeckControl
 import dev.ryly.deck.data.DesktopControl
 import dev.ryly.deck.data.FillDir
 import dev.ryly.deck.data.IconTapMode
-import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.MetersStyle
 import dev.ryly.deck.data.ObsControl
-import dev.ryly.deck.data.kind
-import dev.ryly.deck.data.PanelArrange
 import dev.ryly.deck.data.PictureFit
 import dev.ryly.deck.data.ProgressLook
 import dev.ryly.deck.data.ROLE_COLORS
 import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.SliderLook
-import dev.ryly.deck.data.SlotOp
 import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.StackAxis
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.TextAlignMode
 import dev.ryly.deck.data.TextSize
 import dev.ryly.deck.data.Tone
@@ -94,6 +92,7 @@ import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.canConfirm
 import dev.ryly.deck.data.defaultTitle
+import dev.ryly.deck.data.displayTitle
 import dev.ryly.deck.data.effectiveFillDir
 import dev.ryly.deck.data.effectiveStyle
 import dev.ryly.deck.data.hasColor
@@ -103,11 +102,15 @@ import dev.ryly.deck.data.hasShape
 import dev.ryly.deck.data.isRemote
 import dev.ryly.deck.data.isWebLike
 import dev.ryly.deck.data.kelvinToHex
+import dev.ryly.deck.data.kind
+import dev.ryly.deck.data.moveStackItem
 import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.removeStackItem
 import dev.ryly.deck.data.setupNeedKey
 import dev.ryly.deck.data.stateKey
 import dev.ryly.deck.data.staticCaps
 import dev.ryly.deck.data.supportsTone
+import dev.ryly.deck.data.updateStackItem
 import dev.ryly.deck.data.viewSwitchTitle
 import dev.ryly.deck.data.withDesktop
 import dev.ryly.deck.data.withPrimarySource
@@ -314,17 +317,19 @@ private fun hasContentSection(w: Widget): Boolean =
 
 private fun hasAppearanceSection(w: Widget, haCaps: dev.ryly.deck.data.Caps?): Boolean =
     w.visual.hasColor || w.visual.hasShape || w.visual is Visual.Slider || w.visual is Visual.Meter ||
-        w.visual is Visual.Meters || w.visual is Visual.Panel || w.visual is Visual.Text ||
+        w.visual is Visual.Stack || w.visual is Visual.Text ||
         w.visual is Visual.Value || w.compatibleVisuals(haCaps).isNotEmpty()
 
 private fun hasBehaviorSection(w: Widget, view: dev.ryly.deck.web.ViewState?, haCaps: dev.ryly.deck.data.Caps?): Boolean {
     val v = w.visual
     val primary = v.primarySource
     val caps = haCaps ?: primary?.staticCaps()
-    return v is Visual.Slider || v is Visual.Panel || v is Visual.Meters ||
-        (v is Visual.Meter && caps?.history == true) ||
-        v.canConfirm ||
-        (view?.onIconPress != null)
+    return when (v) {
+        is Visual.Slider -> caps?.hasIconTap == true || view?.onIconPress != null || caps?.audioMeter == true
+        is Visual.Meter -> caps?.history == true
+        is Visual.Stack -> v.hasAiMeters || v.isPureMeters
+        else -> v.canConfirm || (view?.onIconPress != null)
+    }
 }
 
 @Composable
@@ -358,8 +363,8 @@ private fun RootPage(
         )
     }
 
-    // Source / Target specific controls.
-    when (primary) {
+    // Source / Target specific controls (skipped for Visual.Stack, whose items list IS its sources).
+    if (w.visual !is Visual.Stack) when (primary) {
         is Source.Deck -> if (primary.what == DeckControl.POWER) {
             FieldLabel("Action")
             Choice(
@@ -457,7 +462,7 @@ private fun RootPage(
             ) { Ico(aiProviderIcon(primary.provider), tint = c.onSurface) }
         }
         is Source.Ha -> {
-            FieldLabel(if (w.visual is Visual.Panel) "Primary device" else "Entity")
+            FieldLabel("Entity")
             HaEntityField(vm, w, primary)
         }
         is Source.Picture -> {
@@ -514,56 +519,87 @@ private fun RootPage(
         null -> {}
     }
 
-    // Composite items editor: Visual.Panel
-    if (w.visual is Visual.Panel) {
-        val panel = w.visual as Visual.Panel
-        val shown = panelVisibleItemCount(w.w, w.h, panel.items, panel.main != null, panel.arrange)
+    // Unified Stack items editor (drag-to-reorder with 1-level Group support)
+    if (w.visual is Visual.Stack) {
+        val stack = w.visual as Visual.Stack
+        if (!stack.isPureMeters) {
+            FieldLabel("Layout")
+            Choice(
+                options = StackAxis.entries.map { it to it.title },
+                selected = stack.axis,
+                onSelect = { set(w.copy(visual = stack.copy(axis = it))) },
+            )
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            FieldLabel("Items (${panel.items.size})", Modifier.weight(1f))
-            panel.main?.let { main ->
-                val catalog = if (main is Source.Ha) vm.web.ha.catalogFor(main.instance) else emptyList()
-                val haState = if (main is Source.Ha) vm.web.ha.stateOf(main.instance, main.entity) else null
-                val suggested = suggestItems(main, panel.items, catalog, haState)
+            FieldLabel("Items (${stack.items.size})", Modifier.weight(1f))
+            stack.primaryTarget?.let { target ->
+                val catalog = if (target is Source.Ha) vm.web.ha.catalogFor(target.instance) else emptyList()
+                val haState = if (target is Source.Ha) vm.web.ha.stateOf(target.instance, target.entity) else null
+                val suggested = suggestItems(target, stack.items, catalog, haState)
                 if (suggested.isNotEmpty()) {
                     FilledTonalButton(
-                        onClick = { set(w.copy(visual = panel.copy(items = panel.items + suggested))) },
+                        onClick = {
+                            val existingGroup = stack.items.filterIsInstance<StackItem.Group>().firstOrNull()
+                            val nextItems = if (existingGroup != null) {
+                                stack.items.updateStackItem(existingGroup.id) { g ->
+                                    (g as StackItem.Group).copy(items = g.items + suggested)
+                                }
+                            } else if (stack.items.size == 1 && stack.items.first() is StackItem.Slider) {
+                                stack.items + StackItem.Group("g:${System.nanoTime()}", StackAxis.COLUMN, suggested)
+                            } else {
+                                stack.items + suggested
+                            }
+                            set(w.copy(visual = stack.copy(items = nextItems)))
+                        },
                         shapes = ButtonDefaults.shapes(),
                     ) { Text("Suggest") }
                 }
             }
         }
-        if (shown < panel.items.size) {
-            Text(
-                "Shows $shown of ${panel.items.size} at this size (rest open from +${panel.items.size - shown}).",
-                style = MaterialTheme.typography.bodySmall,
-                color = c.onSurfaceVariant,
-            )
-        }
-        panel.items.forEachIndexed { idx, item ->
-            CompositeItemRow(
-                item = item,
-                canMoveUp = idx > 0,
-                canMoveDown = idx < panel.items.lastIndex,
-                onEdit = {
-                    when (item) {
-                        is Item.Preset -> vm.panel = Panel.EditPreset(w.id, item.id)
-                        is Item.Slot -> {
-                            val ops = SlotOp.entries
-                            val nextOp = ops[(ops.indexOf(item.op) + 1) % ops.size]
-                            set(w.copy(visual = panel.copy(items = panel.items.map { if (it.id == item.id) item.copy(op = nextOp) else it })))
+        var expandedGroupId by remember(w.id) { mutableStateOf<String?>(null) }
+        ReorderableColumn(
+            items = stack.items,
+            itemKey = { it.id },
+            onMove = { from, to -> set(w.copy(visual = stack.copy(items = stack.items.moveStackItem(from, to)))) },
+            onHaptic = { if (vm.settings.haptics) vm.haptic() },
+        ) { _, item, isDragging, handleMod ->
+            if (item is StackItem.Group) {
+                val expanded = expandedGroupId == item.id
+                StackGroupCard(
+                    group = item,
+                    expanded = expanded,
+                    isDragging = isDragging,
+                    handleMod = handleMod,
+                    canReorder = stack.items.size > 1,
+                    onToggleExpand = { expandedGroupId = if (expanded) null else item.id },
+                    onAxis = { ax -> set(w.copy(visual = stack.copy(items = stack.items.updateStackItem(item.id) { item.copy(axis = ax) }))) },
+                    onDeleteGroup = { set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(item.id)))) },
+                    onMoveChild = { from, to -> set(w.copy(visual = stack.copy(items = stack.items.moveStackItem(from, to, groupId = item.id)))) },
+                    onEditChild = { child ->
+                        when (child) {
+                            is StackItem.Preset -> vm.panel = Panel.EditPreset(w.id, child.id, groupId = item.id)
+                            else -> vm.panel = Panel.EditStackItem(w.id, child.id)
                         }
-                    }
-                },
-                onMove = { delta ->
-                    val list = panel.items.toMutableList()
-                    val moved = list.removeAt(idx)
-                    list.add((idx + delta).coerceIn(0, list.size), moved)
-                    set(w.copy(visual = panel.copy(items = list)))
-                },
-                onDelete = {
-                    set(w.copy(visual = panel.copy(items = panel.items.filterNot { it.id == item.id })))
-                },
-            )
+                    },
+                    onDeleteChild = { child -> set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(child.id)))) },
+                    onAddChild = { vm.panel = Panel.AddCompositeItem(w.id, groupId = item.id) },
+                    onHaptic = { if (vm.settings.haptics) vm.haptic() },
+                )
+            } else {
+                StackItemRow(
+                    item = item,
+                    isDragging = isDragging,
+                    handleMod = handleMod,
+                    canReorder = stack.items.size > 1,
+                    onEdit = {
+                        when (item) {
+                            is StackItem.Preset -> vm.panel = Panel.EditPreset(w.id, item.id)
+                            else -> vm.panel = Panel.EditStackItem(w.id, item.id)
+                        }
+                    },
+                    onDelete = { set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(item.id)))) },
+                )
+            }
         }
         FilledTonalButton(
             onClick = { vm.panel = Panel.AddCompositeItem(w.id) },
@@ -576,44 +612,13 @@ private fun RootPage(
         }
     }
 
-    // Composite items editor: Visual.Meters
-    if (w.visual is Visual.Meters) {
-        val meters = w.visual as Visual.Meters
-        FieldLabel("Meters (${meters.items.size})")
-        meters.items.forEachIndexed { idx, slot ->
-            CompositeItemRow(
-                item = slot,
-                canMoveUp = idx > 0,
-                canMoveDown = idx < meters.items.lastIndex,
-                onEdit = {},
-                onMove = { delta ->
-                    val list = meters.items.toMutableList()
-                    val moved = list.removeAt(idx)
-                    list.add((idx + delta).coerceIn(0, list.size), moved)
-                    set(w.copy(visual = meters.copy(items = list)))
-                },
-                onDelete = {
-                    set(w.copy(visual = meters.copy(items = meters.items.filterNot { it.id == slot.id })))
-                },
-            )
-        }
-        FilledTonalButton(
-            onClick = { vm.panel = Panel.AddCompositeItem(w.id) },
-            shapes = ButtonDefaults.shapes(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Ico(Res.drawable.ic_add, size = 18.dp)
-            Spacer(Modifier.width(6.dp))
-            Text("Add meter")
-        }
-    }
-
     // Submenu navigation rows
     if (hasContentSection(w)) {
         val sub = buildList {
             if (w.look.showLabel && w.look.label.isNotBlank()) add(w.look.label)
             if (w.look.glyph != null) add("Custom icon")
             if (w.look.showBadge) add("Badge")
+            if (w.visual is Visual.Slider && (w.visual as Visual.Slider).showValue) add("Value")
         }.joinToString(" · ").ifEmpty { "Label, icon" }
         NavRow(Res.drawable.ic_g_text_fields, "Content", sub) { navigate(SidebarPage.CONTENT) }
     }
@@ -622,8 +627,7 @@ private fun RootPage(
             when (val v = w.visual) {
                 is Visual.Slider -> add(v.style.title)
                 is Visual.Meter -> add(v.effectiveStyle().title)
-                is Visual.Meters -> add(v.style.title)
-                is Visual.Panel -> add(v.arrange.title)
+                is Visual.Stack -> add(if (v.isPureMeters) v.metersStyle.title else v.axis.title)
                 else -> {}
             }
             if (w.visual.hasColor) add(if (w.look.color == AUTO_COLOR) "Auto" else w.look.color.replaceFirstChar { it.uppercase() })
@@ -632,54 +636,46 @@ private fun RootPage(
         NavRow(Res.drawable.ic_palette, "Appearance", sub) { navigate(SidebarPage.APPEARANCE) }
     }
     if (hasBehaviorSection(w, view, haCaps)) {
-        NavRow(Res.drawable.ic_tune, "Behavior", "Value, taps & options") { navigate(SidebarPage.BEHAVIOR) }
+        NavRow(Res.drawable.ic_tune, "Behavior", "Taps & options") { navigate(SidebarPage.BEHAVIOR) }
     }
 }
 
 @Composable
-private fun CompositeItemRow(
-    item: Item,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+private fun StackItemRow(
+    item: StackItem,
+    isDragging: Boolean,
+    handleMod: Modifier,
+    canReorder: Boolean,
     onEdit: () -> Unit,
-    onMove: (Int) -> Unit,
     onDelete: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
-    val title = item.label.ifBlank {
-        when (item) {
-            is Item.Slot -> item.source.defaultTitle()
-            is Item.Preset -> when {
-                item.off -> "Off"
-                item.mode != null -> item.mode!!.replaceFirstChar { it.uppercase() }
-                item.level != null -> "${(item.level!! * 100f).roundToInt()}%"
-                item.kelvin != null -> "${item.kelvin}K swatch"
-                item.rgb != null -> "Color swatch"
-                else -> "Preset"
-            }
-        }
-    }
+    val title = item.displayTitle()
     val sub = when (item) {
-        is Item.Slot -> "Tap: ${item.op.title}"
-        is Item.Preset -> buildList {
+        is StackItem.Slider -> "Slider · ${item.style.title}"
+        is StackItem.Button -> "Button · ${item.op.title}"
+        is StackItem.Meter -> "Meter"
+        is StackItem.Preset -> buildList {
             if (item.off) add("Turn off")
             item.level?.let { add("${(it * 100f).roundToInt()}%") }
             item.kelvin?.let { add("${it}K") }
             item.rgb?.let { add(it) }
             item.mode?.let { add(it) }
         }.joinToString(" · ")
+        is StackItem.Group -> "${item.items.size} items"
     }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(c.surfaceContainerHighest)
+            .background(if (isDragging) c.secondaryContainer else c.surfaceContainerHighest)
             .clickable(onClick = onEdit)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        DragHandle(handleMod, enabled = canReorder)
         when (item) {
-            is Item.Preset -> {
+            is StackItem.Preset -> {
                 val hex = item.rgb ?: item.kelvin?.let(::kelvinToHex)
                 if (hex != null) {
                     Box(Modifier.size(22.dp).clip(CircleShape).background(Color(parseHex(hex) ?: 0xFFFFF1E0.toInt())).border(1.dp, c.outlineVariant, CircleShape))
@@ -687,16 +683,97 @@ private fun CompositeItemRow(
                     Ico(Res.drawable.ic_g_lightbulb, tint = c.onSurfaceVariant, size = 20.dp)
                 }
             }
-            is Item.Slot -> Ico(sourceGlyph(item.source), tint = c.onSurfaceVariant, size = 20.dp)
+            is StackItem.Slider -> Ico(sourceGlyph(item.source), tint = c.onSurfaceVariant, size = 20.dp)
+            is StackItem.Button -> Ico(sourceGlyph(item.source), tint = c.onSurfaceVariant, size = 20.dp)
+            is StackItem.Meter -> Ico(sourceGlyph(item.source), tint = c.onSurfaceVariant, size = 20.dp)
+            is StackItem.Group -> Ico(Res.drawable.ic_grid_view, tint = c.onSurfaceVariant, size = 20.dp)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (canMoveUp) IconButton({ onMove(-1) }) { Ico(Res.drawable.ic_g_arrow_upward, tint = c.onSurfaceVariant, size = 18.dp) }
-        if (canMoveDown) IconButton({ onMove(1) }) { Ico(Res.drawable.ic_g_arrow_downward, tint = c.onSurfaceVariant, size = 18.dp) }
         IconButton(onDelete) { Ico(Res.drawable.ic_delete, tint = c.error, size = 18.dp) }
+    }
+}
+
+@Composable
+private fun StackGroupCard(
+    group: StackItem.Group,
+    expanded: Boolean,
+    isDragging: Boolean,
+    handleMod: Modifier,
+    canReorder: Boolean,
+    onToggleExpand: () -> Unit,
+    onAxis: (StackAxis) -> Unit,
+    onDeleteGroup: () -> Unit,
+    onMoveChild: (Int, Int) -> Unit,
+    onEditChild: (StackItem) -> Unit,
+    onDeleteChild: (StackItem) -> Unit,
+    onAddChild: () -> Unit,
+    onHaptic: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (isDragging) c.secondaryContainer else c.surfaceContainerHighest)
+            .padding(bottom = if (expanded) 10.dp else 0.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand)
+                .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DragHandle(handleMod, enabled = canReorder)
+            Ico(Res.drawable.ic_grid_view, tint = c.primary, size = 20.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Group · ${group.axis.title}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                Text(
+                    if (group.items.isEmpty()) "Empty group" else group.items.joinToString(" · ") { it.displayTitle() },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Ico(if (expanded) Res.drawable.ic_g_expand_less else Res.drawable.ic_g_expand_more, tint = c.onSurfaceVariant, size = 20.dp)
+            IconButton(onDeleteGroup) { Ico(Res.drawable.ic_delete, tint = c.error, size = 18.dp) }
+        }
+        if (expanded) {
+            Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choice(
+                    options = StackAxis.entries.map { it to it.title },
+                    selected = group.axis,
+                    onSelect = onAxis,
+                )
+                ReorderableColumn(
+                    items = group.items,
+                    itemKey = { it.id },
+                    onMove = onMoveChild,
+                    spacing = 6.dp,
+                    onHaptic = onHaptic,
+                ) { _, child, childDrag, childHandle ->
+                    StackItemRow(
+                        item = child,
+                        isDragging = childDrag,
+                        handleMod = childHandle,
+                        canReorder = group.items.size > 1,
+                        onEdit = { onEditChild(child) },
+                        onDelete = { onDeleteChild(child) },
+                    )
+                }
+                FilledTonalButton(onClick = onAddChild, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+                    Ico(Res.drawable.ic_add, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add to group")
+                }
+            }
+        }
     }
 }
 
@@ -759,6 +836,16 @@ private fun ContentPage(vm: MainViewModel, w: Widget, set: (Widget) -> Unit) {
         SidebarToggle("Show date", clk.showDate) { set(w.copy(visual = clk.copy(showDate = it))) }
         SidebarToggle("Show AM / PM", clk.showAmPm) { set(w.copy(visual = clk.copy(showAmPm = it))) }
     }
+
+    when (val v = w.visual) {
+        is Visual.Slider -> {
+            SidebarToggle("Show value", v.showValue) { set(w.copy(visual = v.copy(showValue = it))) }
+            if (v.showValue && v.source.staticCaps().absoluteFormat) {
+                SidebarToggle("Raw value", v.absoluteValue) { set(w.copy(visual = v.copy(absoluteValue = it))) }
+            }
+        }
+        else -> {}
+    }
 }
 
 @Composable
@@ -788,19 +875,13 @@ private fun AppearancePage(
                 onPick = { set(w.copy(visual = v.copy(style = it))) },
             )
         }
-        is Visual.Panel -> {
-            if (v.main != null) {
-                FieldLabel("Slider style")
+        is Visual.Stack -> {
+            if (v.isPureMeters) {
+                FieldLabel("Style")
                 OptionChips(
-                    options = SliderLook.entries.map { it to it.title },
-                    selected = v.mainStyle,
-                    onPick = { set(w.copy(visual = v.copy(mainStyle = it))) },
-                )
-                FieldLabel("Layout")
-                Choice(
-                    options = PanelArrange.entries.map { it to it.title },
-                    selected = v.arrange,
-                    onSelect = { set(w.copy(visual = v.copy(arrange = it))) },
+                    options = MetersStyle.entries.map { it to it.title },
+                    selected = v.metersStyle,
+                    onPick = { set(w.copy(visual = v.copy(metersStyle = it))) },
                 )
             }
         }
@@ -828,14 +909,6 @@ private fun AppearancePage(
                     onSelect = { set(w.copy(visual = v.copy(wave = it))) },
                 )
             }
-        }
-        is Visual.Meters -> {
-            FieldLabel("Style")
-            OptionChips(
-                options = MetersStyle.entries.map { it to it.title },
-                selected = v.style,
-                onPick = { set(w.copy(visual = v.copy(style = it))) },
-            )
         }
         is Visual.Text -> {
             FieldLabel("Size")
@@ -935,10 +1008,6 @@ private fun BehaviorPage(
     val caps = haCaps ?: w.visual.primarySource?.staticCaps()
     when (val v = w.visual) {
         is Visual.Slider -> {
-            SidebarToggle("Always show value", v.alwaysShowValue) { set(w.copy(visual = v.copy(alwaysShowValue = it))) }
-            if (caps?.absoluteFormat == true) {
-                SidebarToggle("Raw value", v.absoluteValue) { set(w.copy(visual = v.copy(absoluteValue = it))) }
-            }
             if (caps?.hasIconTap == true || view?.onIconPress != null) {
                 SidebarToggle(
                     "Tap icon (${caps?.iconTapDescription ?: "action"})",
@@ -949,18 +1018,15 @@ private fun BehaviorPage(
                 SidebarToggle("Show audio meter", v.showMeter) { set(w.copy(visual = v.copy(showMeter = it))) }
             }
         }
-        is Visual.Panel -> {
-            if (v.main != null) {
-                SidebarToggle("Always show value", v.alwaysShowValue) { set(w.copy(visual = v.copy(alwaysShowValue = it))) }
-            }
-        }
         is Visual.Meter -> {
             if (caps?.history == true) {
                 SidebarToggle("Show pace line", v.showPace) { set(w.copy(visual = v.copy(showPace = it))) }
             }
         }
-        is Visual.Meters -> {
-            SidebarToggle("Show pace line", v.showPace) { set(w.copy(visual = v.copy(showPace = it))) }
+        is Visual.Stack -> {
+            if (v.hasAiMeters || v.isPureMeters) {
+                SidebarToggle("Show pace line", v.showPace) { set(w.copy(visual = v.copy(showPace = it))) }
+            }
         }
         is Visual.Button -> if (v.canConfirm) {
             val confirmed = w.confirms(view?.confirm)

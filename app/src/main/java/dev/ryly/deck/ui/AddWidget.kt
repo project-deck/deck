@@ -66,7 +66,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
-import dev.ryly.deck.data.Item as CompositeItem
+import dev.ryly.deck.data.StackAxis
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.LOCAL_SOURCE
 import dev.ryly.deck.data.Packing
 import dev.ryly.deck.data.PackedCard
@@ -187,7 +188,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                 .flatMap { acct -> acct.windows.map { acct to it } }
                 .take(4)
                 .mapIndexed { idx, (acct, win) ->
-                    CompositeItem.Slot(
+                    StackItem.Meter(
                         id = "ai:$idx:${acct.provider}:${win.id}",
                         source = WidgetSource.Ai(desk, acct.provider, win.id, acct.email, win.title),
                         label = win.title,
@@ -195,7 +196,7 @@ fun AddWidgetPanel(vm: MainViewModel, p: Panel.AddWidget) {
                     )
                 }
             if (limits.isNotEmpty()) {
-                w = w.copy(visual = Visual.Meters(items = limits))
+                w = w.copy(visual = Visual.Stack(axis = StackAxis.COLUMN, items = limits))
             }
         }
         return w

@@ -65,7 +65,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.DeckLayout
-import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.StackAxis
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.LOCAL_SOURCE
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.PackedBlock
@@ -266,14 +267,14 @@ fun AddWidgetShelf(
                 val multi = (counts[a.provider] ?: 0) > 1
                 a.windows.map { win -> Triple(a, win, multi) }
             }.take(4).mapIndexed { idx, (a, win, multi) ->
-                Item.Slot(
+                StackItem.Meter(
                     id = "ai:${idx}:${a.provider}:${win.id}",
                     source = WidgetSource.Ai(desk, a.provider, win.id, if (multi) a.email else null, fallbackTitle = win.title),
                     label = win.title,
                     glyph = a.provider,
                 )
             }
-            if (limits.isNotEmpty()) w = w.copy(visual = Visual.Meters(items = limits))
+            if (limits.isNotEmpty()) w = w.copy(visual = Visual.Stack(axis = StackAxis.COLUMN, items = limits))
         }
         return w.copy(
             w = w.w.coerceIn(w.visual.minW, layout.maxW(w.visual)),

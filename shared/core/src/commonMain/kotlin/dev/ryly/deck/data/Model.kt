@@ -128,13 +128,6 @@ enum class IconTapMode(val title: String) {
 }
 
 @Serializable
-enum class PanelArrange(val title: String) {
-    @SerialName("auto") AUTO("Auto"),
-    @SerialName("side") SIDE("Side"),
-    @SerialName("below") BELOW("Below"),
-}
-
-@Serializable
 enum class MetersStyle(val title: String) {
     @SerialName("bars") BARS("Bars"),
     @SerialName("rings") RINGS("Rings"),
@@ -154,8 +147,7 @@ enum class VisualKind(val title: String) {
     CLOCK("Clock"),
     TEXT("Text"),
     ICON("Icon"),
-    PANEL("Panel"),
-    METERS("Meters"),
+    STACK("Stack"),
 }
 
 /** A visual bound to a single primary [Source]. */
@@ -188,7 +180,7 @@ sealed interface Visual {
     data class Slider(
         override val source: Source,
         val style: SliderLook = SliderLook.FILL,
-        val alwaysShowValue: Boolean = false,
+        @SerialName("alwaysShowValue") val showValue: Boolean = false,
         val absoluteValue: Boolean = false,
         val iconTap: IconTapMode = IconTapMode.AUTO,
         val showMeter: Boolean = true,
@@ -251,31 +243,28 @@ sealed interface Visual {
     data object Icon : Visual
 
     /**
-     * Curated control + quick items card: one optional primary control ([main], drawn as a
-     * vertical Side slider when h >= 2 or horizontal Strip when h == 1) alongside concrete,
-     * editable [items] ([Item.Preset] swatches/pills and [Item.Slot] live bindings).
+     * Unified composable card holding sliders, buttons/toggles, presets/swatches, meters, or
+     * 1-level [StackItem.Group] splits laid out as a [StackAxis.ROW], [StackAxis.COLUMN], or
+     * [StackAxis.GRID]. When every leaf item is a [StackItem.Meter], [metersStyle] switches
+     * between Bars, Rings, and Graph.
      */
     @Serializable
-    @SerialName("panel")
-    data class Panel(
-        val main: Source? = null,
-        val mainStyle: SliderLook = SliderLook.TRACK,
-        val items: List<Item> = emptyList(),
-        val arrange: PanelArrange = PanelArrange.AUTO,
-        val alwaysShowValue: Boolean = true,
-    ) : Visual
-
-    /**
-     * Curated multi-source meter card combining any readable [items] (AI limits, HA sensors,
-     * battery, web endpoints, or mixed sources) as stacked bars, rings, or a multi-line graph.
-     */
-    @Serializable
-    @SerialName("meters")
-    data class Meters(
-        val items: List<Item.Slot> = emptyList(),
-        val style: MetersStyle = MetersStyle.BARS,
+    @SerialName("stack")
+    data class Stack(
+        val axis: StackAxis = StackAxis.ROW,
+        val items: List<StackItem> = emptyList(),
+        val metersStyle: MetersStyle = MetersStyle.BARS,
         val showPace: Boolean = true,
-    ) : Visual
+    ) : Visual {
+        val leafItems: List<StackItem> get() = items.flattenStackItems()
+        val isPureMeters: Boolean get() = leafItems.isNotEmpty() && leafItems.all { it is StackItem.Meter }
+        val hasAiMeters: Boolean get() = leafItems.any { it is StackItem.Meter && it.source is Source.Ai }
+        val primaryTarget: Source?
+            get() = leafItems.filterIsInstance<StackItem.Slider>().firstOrNull()?.source
+                ?: leafItems.filterIsInstance<StackItem.Button>().firstOrNull()?.source
+                ?: leafItems.filterIsInstance<StackItem.Meter>().firstOrNull()?.source
+                ?: leafItems.filterIsInstance<StackItem.Preset>().firstOrNull()?.target
+    }
 }
 
 val Visual.kind: VisualKind
@@ -291,35 +280,24 @@ val Visual.kind: VisualKind
         is Visual.Clock -> VisualKind.CLOCK
         is Visual.Text -> VisualKind.TEXT
         Visual.Icon -> VisualKind.ICON
-        is Visual.Panel -> VisualKind.PANEL
-        is Visual.Meters -> VisualKind.METERS
+        is Visual.Stack -> VisualKind.STACK
     }
 
 val Visual.primarySource: Source?
     get() = when (this) {
         is SingleVisual -> source
-        is Visual.Panel -> main
-        is Visual.Meters -> items.firstOrNull()?.source
+        is Visual.Stack -> primaryTarget
         is Visual.Clock, is Visual.Text, Visual.Icon -> null
     }
 
-/** Every [Source] referenced by this visual (main source + composite slots + preset targets). */
+/** Every [Source] referenced by this visual (single source or all Stack leaf items). */
 fun Visual.allSources(): List<Source> = when (this) {
     is SingleVisual -> listOf(source)
-    is Visual.Panel -> buildList {
-        main?.let(::add)
-        items.forEach { item ->
-            when (item) {
-                is Item.Slot -> add(item.source)
-                is Item.Preset -> item.target?.let(::add)
-            }
-        }
-    }
-    is Visual.Meters -> items.map { it.source }
+    is Visual.Stack -> leafItems.mapNotNull { it.itemSource() }
     is Visual.Clock, is Visual.Text, Visual.Icon -> emptyList()
 }
 
-/** Replaces the primary source on single-source visuals or [Visual.Panel.main]. */
+/** Replaces the primary source on single-source visuals. */
 fun Visual.withPrimarySource(source: Source): Visual = when (this) {
     is Visual.Button -> copy(source = source)
     is Visual.Toggle -> copy(source = source)
@@ -329,12 +307,7 @@ fun Visual.withPrimarySource(source: Source): Visual = when (this) {
     is Visual.Media -> copy(source = source)
     is Visual.Picture -> if (source is Source.Picture) copy(source = source) else this
     is Visual.Drawing -> if (source is Source.Web) copy(source = source) else this
-    is Visual.Panel -> copy(main = source)
-    is Visual.Meters -> copy(
-        items = if (items.isEmpty()) listOf(Item.Slot("s:0", source))
-        else listOf(items.first().copy(source = source)) + items.drop(1),
-    )
-    is Visual.Clock, is Visual.Text, Visual.Icon -> this
+    is Visual.Stack, is Visual.Clock, is Visual.Text, Visual.Icon -> this
 }
 
 /** Rebinds any desktop-backed source(s) to [desk]. */
@@ -345,16 +318,7 @@ fun Visual.withDesktop(desk: String?): Visual = when (this) {
     is Visual.Meter -> copy(source = source.withDesktop(desk))
     is Visual.Value -> copy(source = source.withDesktop(desk))
     is Visual.Media -> copy(source = source.withDesktop(desk))
-    is Visual.Panel -> copy(
-        main = main?.withDesktop(desk),
-        items = items.map {
-            when (it) {
-                is Item.Slot -> it.copy(source = it.source.withDesktop(desk))
-                is Item.Preset -> it.copy(target = it.target?.withDesktop(desk))
-            }
-        },
-    )
-    is Visual.Meters -> copy(items = items.map { it.copy(source = it.source.withDesktop(desk)) })
+    is Visual.Stack -> copy(items = items.map { it.withDesktop(desk) })
     is Visual.Picture, is Visual.Drawing, is Visual.Clock, is Visual.Text, Visual.Icon -> this
 }
 
@@ -363,8 +327,7 @@ fun Visual.withDesktop(desk: String?): Visual = when (this) {
 val Visual.minW: Int
     get() = when (this) {
         is Visual.Slider -> if (source.staticCaps().horizontalSlider) 2 else 1
-        is Visual.Panel -> 2
-        is Visual.Meters -> 2
+        is Visual.Stack -> 2
         else -> 1
     }
 
@@ -404,8 +367,7 @@ val Visual.defW: Int
         is Visual.Drawing -> 2
         is Visual.Clock -> 2
         is Visual.Text -> 3
-        is Visual.Panel -> 3
-        is Visual.Meters -> 2
+        is Visual.Stack -> if (isPureMeters) 2 else 3
         else -> 1
     }
 
@@ -414,8 +376,7 @@ val Visual.defH: Int
         is Visual.Slider -> if (source.staticCaps().horizontalSlider) 1 else 3
         is Visual.Picture -> 2
         is Visual.Drawing -> 2
-        is Visual.Panel -> 2
-        is Visual.Meters -> 2
+        is Visual.Stack -> 2
         else -> 1
     }
 
@@ -429,14 +390,14 @@ val Visual.hasShape: Boolean
 val Visual.hasLabel: Boolean
     get() = when (this) {
         is Visual.Button, is Visual.Toggle, is Visual.Slider, is Visual.Meter,
-        Visual.Icon, is Visual.Panel, is Visual.Meters -> true
+        Visual.Icon, is Visual.Stack -> true
         else -> false
     }
 
 val Visual.hasIcon: Boolean
     get() = when (this) {
         is Visual.Button, is Visual.Toggle, is Visual.Slider, is Visual.Meter,
-        is Visual.Value, is Visual.Text, Visual.Icon, is Visual.Panel -> true
+        is Visual.Value, is Visual.Text, Visual.Icon -> true
         else -> false
     }
 
@@ -460,7 +421,7 @@ fun Visual.Meter.effectiveFillDir(sourceDir: FillDir? = null): FillDir = when {
 /** Whether this visual supports widget Tone (Bright, Dim, Flat). */
 fun Visual.supportsTone(sourceLook: ProgressLook? = null): Boolean = when (this) {
     is Visual.Button, is Visual.Value, is Visual.Text, Visual.Icon,
-    is Visual.Drawing, is Visual.Clock, is Visual.Panel, is Visual.Meters -> true
+    is Visual.Drawing, is Visual.Clock, is Visual.Stack -> true
     is Visual.Meter -> effectiveStyle(sourceLook).framed
     is Visual.Slider -> style == SliderLook.TRACK
     is Visual.Toggle, is Visual.Media, is Visual.Picture -> false
@@ -479,8 +440,11 @@ fun Visual.defaultTitle(): String = when (this) {
     is Visual.Clock -> "Clock"
     is Visual.Text -> text.ifBlank { "Text" }
     Visual.Icon -> "Icon"
-    is Visual.Panel -> main?.defaultTitle() ?: "Panel"
-    is Visual.Meters -> if (items.size == 1) items.first().source.defaultTitle() else "Meters"
+    is Visual.Stack -> when {
+        isPureMeters -> if (leafItems.size == 1) leafItems.first().displayTitle() else "Meters"
+        leafItems.isNotEmpty() && leafItems.all { it is StackItem.Slider } -> "Mixer"
+        else -> "Stack"
+    }
     is Visual.Toggle -> when (val s = source) {
         is Source.Desktop -> when (s.what) {
             DesktopControl.VOLUME -> "Mute"
@@ -518,7 +482,7 @@ fun viewSwitchTitle(source: Source?, target: VisualKind): String = when (target)
         else -> "Slider"
     }
     VisualKind.METER -> if (source is Source.Ai) "Single" else "Meter"
-    VisualKind.METERS -> if (source is Source.Ai) "Overview" else "Meters"
+    VisualKind.STACK -> if (source is Source.Ai) "Stack" else "Stack"
     else -> target.title
 }
 
@@ -588,20 +552,14 @@ data class Widget(
             if (caps.meter) add(VisualKind.METER)
             if (caps.value) add(VisualKind.VALUE)
             if (caps.drawing) add(VisualKind.DRAWING)
-            val panelable = (src is Source.Ha && (caps.level || caps.toggle != null || caps.press)) ||
-                (src is Source.Desktop && (src.what == DesktopControl.VOLUME || src.what == DesktopControl.MIC)) ||
-                (src is Source.Obs && src.what == ObsControl.INPUT) ||
-                src is Source.Web
-            if (panelable) add(VisualKind.PANEL)
-            if (caps.meter) add(VisualKind.METERS)
+            if (caps.level || caps.toggle != null || caps.press || caps.meter) add(VisualKind.STACK)
             if (visual.kind !in this) add(visual.kind)
         }.takeIf { it.size > 1 }.orEmpty()
     }
 
     /**
      * Generic in-place view switch (`Display as`): converts between any compatible single visual
-     * and curated composite ([Visual.Panel], [Visual.Meters]) while keeping source, color, label,
-     * and clamping grid bounds safely.
+     * and [Visual.Stack] while keeping source, color, label, and clamping grid bounds safely.
      */
     fun switchVisual(target: VisualKind, cols: Int, rows: Int): Widget {
         if (visual.kind == target) return this
@@ -609,23 +567,36 @@ data class Widget(
         val nextVisual: Visual = when (target) {
             VisualKind.BUTTON -> Visual.Button(src)
             VisualKind.TOGGLE -> Visual.Toggle(src)
-            VisualKind.SLIDER -> Visual.Slider(
-                source = src,
-                style = if (visual is Visual.Panel) visual.mainStyle else SliderLook.TRACK,
-                alwaysShowValue = (visual as? Visual.Panel)?.alwaysShowValue ?: false,
-            )
+            VisualKind.SLIDER -> {
+                val firstSlider = (visual as? Visual.Stack)?.leafItems?.filterIsInstance<StackItem.Slider>()?.firstOrNull()
+                Visual.Slider(
+                    source = src,
+                    style = firstSlider?.style ?: SliderLook.TRACK,
+                    showValue = firstSlider?.showValue ?: false,
+                )
+            }
             VisualKind.METER -> Visual.Meter(src)
             VisualKind.VALUE -> Visual.Value(src)
             VisualKind.MEDIA -> Visual.Media(src)
             VisualKind.DRAWING -> if (src is Source.Web) Visual.Drawing(src) else return this
-            VisualKind.PANEL -> Visual.Panel(
-                main = src,
-                mainStyle = (visual as? Visual.Slider)?.style ?: SliderLook.TRACK,
-                items = emptyList(),
-            )
-            VisualKind.METERS -> {
-                val initial = if (visual is Visual.Meters) visual.items else listOf(Item.Slot("s:0", src))
-                Visual.Meters(items = initial)
+            VisualKind.STACK -> when (val cur = visual) {
+                is Visual.Slider -> Visual.Stack(
+                    axis = StackAxis.ROW,
+                    items = listOf(StackItem.Slider("s:0", src, style = cur.style, showValue = cur.showValue, absoluteValue = cur.absoluteValue, iconTap = cur.iconTap, showMeter = cur.showMeter)),
+                )
+                is Visual.Meter -> Visual.Stack(
+                    axis = StackAxis.COLUMN,
+                    items = listOf(StackItem.Meter("m:0", src)),
+                    showPace = cur.showPace,
+                )
+                is Visual.Toggle -> Visual.Stack(
+                    axis = StackAxis.GRID,
+                    items = listOf(StackItem.Button("b:0", src, op = SlotOp.TOGGLE)),
+                )
+                else -> Visual.Stack(
+                    axis = StackAxis.GRID,
+                    items = listOf(StackItem.Button("b:0", src)),
+                )
             }
             else -> return this
         }
@@ -634,7 +605,8 @@ data class Widget(
         val newX = x.coerceIn(0, (cols - newW).coerceAtLeast(0))
         val newY = y.coerceIn(0, (rows - newH).coerceAtLeast(0))
         val nextShowLabel = when (target) {
-            VisualKind.PANEL, VisualKind.METERS, VisualKind.METER -> true
+            VisualKind.METER -> true
+            VisualKind.STACK -> false
             else -> look.showLabel
         }
         return copy(
@@ -657,24 +629,23 @@ data class Widget(
             else -> "primary"
         }
         val defShowLabel = when {
-            visual is Visual.Panel || visual is Visual.Meters -> true
+            visual is Visual.Stack -> false
             src is Source.Ha || src is Source.Web -> visual !is Visual.Value && visual !is Visual.Drawing
             src is Source.Obs -> src.what == ObsControl.SCENE || src.what == ObsControl.SOURCE
             src is Source.Ai -> true
             else -> false
         }
-        val defShowIcon = visual !is Visual.Text
+        val defShowIcon = visual !is Visual.Text && visual !is Visual.Stack
         val defTone = if (visual is Visual.Text || visual is Visual.Icon || (visual is Visual.Value && src?.isWebLike != true)) Tone.FLAT else null
         val cleanVisual = when (visual) {
             is Visual.Button -> visual.copy(confirm = null)
             is Visual.Toggle -> visual.copy(shapeOn = null, confirm = null)
-            is Visual.Slider -> visual.copy(style = SliderLook.FILL, alwaysShowValue = false, absoluteValue = false, iconTap = IconTapMode.AUTO, showMeter = true)
+            is Visual.Slider -> visual.copy(style = SliderLook.FILL, showValue = false, absoluteValue = false, iconTap = IconTapMode.AUTO, showMeter = true)
             is Visual.Meter -> visual.copy(style = ProgressLook.FILL, fillDir = FillDir.AUTO, wave = false, showPace = true)
             is Visual.Value -> visual.copy(size = TextSize.MEDIUM, align = TextAlignMode.START)
             is Visual.Clock -> Visual.Clock()
             is Visual.Text -> visual.copy(size = TextSize.MEDIUM, align = TextAlignMode.START)
-            is Visual.Panel -> visual.copy(mainStyle = SliderLook.TRACK, arrange = PanelArrange.AUTO, alwaysShowValue = true)
-            is Visual.Meters -> visual.copy(style = MetersStyle.BARS, showPace = true)
+            is Visual.Stack -> visual.copy(metersStyle = MetersStyle.BARS, showPace = true)
             is Visual.Picture -> visual.copy(fit = PictureFit.CROP)
             is Visual.Media, is Visual.Drawing, Visual.Icon -> visual
         }
@@ -716,14 +687,14 @@ fun newWidget(
         else -> "primary"
     }
     val sl = showLabel ?: when {
-        visual is Visual.Panel || visual is Visual.Meters -> true
+        visual is Visual.Stack -> false
         src is Source.Ha || src is Source.Web -> visual !is Visual.Value && visual !is Visual.Drawing
         src is Source.Obs -> src.what == ObsControl.SCENE || src.what == ObsControl.SOURCE
         src is Source.Ai -> true
         else -> false
     }
     val t = tone ?: if (visual is Visual.Text || visual is Visual.Icon || (visual is Visual.Value && src?.isWebLike != true)) Tone.FLAT else null
-    val si = visual !is Visual.Text
+    val si = visual !is Visual.Text && visual !is Visual.Stack
     return Widget(
         id = id,
         page = page,

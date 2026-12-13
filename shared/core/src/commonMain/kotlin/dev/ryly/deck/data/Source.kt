@@ -413,9 +413,17 @@ fun Source.staticCaps(): Caps = when (this) {
     is Source.Picture -> Caps(image = true)
 }
 
-// --- Composite items -----------------------------------------------------------------------------
+// --- Stack items ---------------------------------------------------------------------------------
 
-/** How tapping an [Item.Slot] acts on its [Source]. */
+/** Layout direction for a [Visual.Stack] or a 1-level [StackItem.Group]. */
+@Serializable
+enum class StackAxis(val title: String) {
+    @SerialName("row") ROW("Row"),
+    @SerialName("column") COLUMN("Column"),
+    @SerialName("grid") GRID("Grid"),
+}
+
+/** How tapping a [StackItem.Button] acts on its [Source]. */
 @Serializable
 enum class SlotOp(val title: String) {
     @SerialName("default") DEFAULT("Default"),
@@ -425,38 +433,53 @@ enum class SlotOp(val title: String) {
 }
 
 /**
- * One item inside a composite widget ([Visual.Panel] or [Visual.Meters]).
- * All composite items are concrete, editable, reorderable entries stored in the layout.
+ * One item inside a unified [Visual.Stack] card.
+ * All items are concrete, editable, drag-reorderable entries stored in the layout.
+ * [Group] allows at most 1 level of nesting (a [Group] only holds leaf items).
  */
 @Serializable
-sealed interface Item {
+sealed interface StackItem {
     val id: String
-    val label: String
-    val glyph: String?
 
-    /** Live binding to any [Source] (HA entity/scene, OBS scene, PC command/mute, AI limit, web). */
+    /** Slider control inside a Stack (vertical in Row stacks, horizontal in Column stacks). */
     @Serializable
-    @SerialName("slot")
-    data class Slot(
+    @SerialName("slider")
+    data class Slider(
+        override val id: String,
+        val source: Source,
+        val style: SliderLook = SliderLook.TRACK,
+        val showValue: Boolean = false,
+        val absoluteValue: Boolean = false,
+        val iconTap: IconTapMode = IconTapMode.AUTO,
+        val showMeter: Boolean = true,
+        val label: String = "",
+        val glyph: String? = null,
+        val color: String? = null,
+    ) : StackItem
+
+    /** Button or live toggle bound to any [Source] (HA entity/scene, OBS scene, PC command/mute, Deck). */
+    @Serializable
+    @SerialName("button")
+    data class Button(
         override val id: String,
         val source: Source,
         val op: SlotOp = SlotOp.DEFAULT,
-        override val label: String = "",
-        override val glyph: String? = null,
+        val label: String = "",
+        val glyph: String? = null,
         val color: String? = null,
-    ) : Item
+    ) : StackItem
 
     /**
-     * Target state applied to [target] (or [Visual.Panel.main] when null): brightness/level,
-     * color temperature (Kelvin), RGB color, off, or domain mode (e.g. climate hvac_mode).
+     * Target state applied to [target] (or the Stack's primary controllable source when null):
+     * brightness/level, color temperature (Kelvin), RGB color, off, or domain mode.
      */
     @Serializable
     @SerialName("preset")
     data class Preset(
         override val id: String,
         val target: Source? = null,
-        override val label: String = "",
-        override val glyph: String? = null,
+        val label: String = "",
+        val glyph: String? = null,
         /** Target normalized level 0..1 (e.g. light brightness 0.8 = 80%, PC volume 0.3 = 30%). */
         val level: Float? = null,
         /** Light color temperature in Kelvin (e.g. 2700, 4000, 5500). */
@@ -467,7 +490,7 @@ sealed interface Item {
         val off: Boolean = false,
         /** Domain mode (e.g. climate hvac_mode: "heat", "cool", "heat_cool", "off"). */
         val mode: String? = null,
-    ) : Item {
+    ) : StackItem {
         /**
          * Content-driven visual rule: a preset that only sets a color or kelvin (no label, level,
          * mode, or off flag) renders as a circular swatch dot; consecutive swatches pack into a row.
@@ -475,6 +498,119 @@ sealed interface Item {
         val isSwatch: Boolean
             get() = label.isBlank() && level == null && mode == null && !off && (kelvin != null || rgb != null)
     }
+
+    /** Readable meter bar/ring/series bound to any [Source] (AI limit, HA sensor, Battery, Web). */
+    @Serializable
+    @SerialName("meter")
+    data class Meter(
+        override val id: String,
+        val source: Source,
+        val label: String = "",
+        val glyph: String? = null,
+        val color: String? = null,
+    ) : StackItem
+
+    /** 1-level sub-container (Row, Column, or Grid) holding leaf items beside another item (e.g. controls beside a slider). */
+    @Serializable
+    @SerialName("group")
+    data class Group(
+        override val id: String,
+        val axis: StackAxis = StackAxis.COLUMN,
+        val items: List<StackItem> = emptyList(),
+    ) : StackItem
+}
+
+/** Flattens 1-level [StackItem.Group]s into leaf items in visual order. */
+fun List<StackItem>.flattenStackItems(): List<StackItem> = buildList {
+    for (item in this@flattenStackItems) {
+        if (item is StackItem.Group) addAll(item.items.filterNot { it is StackItem.Group })
+        else add(item)
+    }
+}
+
+/** The [Source] directly referenced by a leaf [StackItem], or null for [StackItem.Group] / untargeted preset. */
+fun StackItem.itemSource(): Source? = when (this) {
+    is StackItem.Slider -> source
+    is StackItem.Button -> source
+    is StackItem.Meter -> source
+    is StackItem.Preset -> target
+    is StackItem.Group -> null
+}
+
+/** Human-readable fallback title for any [StackItem]. */
+fun StackItem.displayTitle(): String = when (this) {
+    is StackItem.Slider -> label.ifBlank { source.defaultTitle() }
+    is StackItem.Button -> label.ifBlank { source.defaultTitle() }
+    is StackItem.Meter -> label.ifBlank { source.defaultTitle() }
+    is StackItem.Preset -> label.ifBlank {
+        when {
+            off -> "Off"
+            mode != null -> mode.replace('_', ' ').replaceFirstChar { it.uppercase() }
+            level != null -> "${(level * 100f).toInt()}%"
+            kelvin != null -> "${kelvin}K"
+            rgb != null -> rgb
+            else -> "Preset"
+        }
+    }
+    is StackItem.Group -> "Group · ${axis.title}"
+}
+
+/** Rebinds any desktop-backed source(s) inside a [StackItem] to [desk]. */
+fun StackItem.withDesktop(desk: String?): StackItem = when (this) {
+    is StackItem.Slider -> copy(source = source.withDesktop(desk))
+    is StackItem.Button -> copy(source = source.withDesktop(desk))
+    is StackItem.Meter -> copy(source = source.withDesktop(desk))
+    is StackItem.Preset -> copy(target = target?.withDesktop(desk))
+    is StackItem.Group -> copy(items = items.map { it.withDesktop(desk) })
+}
+
+/** Finds an item by [id] at top level or inside a 1-level [StackItem.Group]. */
+fun List<StackItem>.findStackItem(id: String): StackItem? {
+    for (item in this) {
+        if (item.id == id) return item
+        if (item is StackItem.Group) item.items.find { it.id == id }?.let { return it }
+    }
+    return null
+}
+
+/** Updates an item by [id] at top level or inside a 1-level [StackItem.Group]. */
+fun List<StackItem>.updateStackItem(id: String, transform: (StackItem) -> StackItem): List<StackItem> = map { item ->
+    when {
+        item.id == id -> transform(item)
+        item is StackItem.Group -> item.copy(items = item.items.map { if (it.id == id) transform(it) else it })
+        else -> item
+    }
+}
+
+/** Removes an item by [id] at top level or inside a 1-level [StackItem.Group]. */
+fun List<StackItem>.removeStackItem(id: String): List<StackItem> = mapNotNull { item ->
+    when {
+        item.id == id -> null
+        item is StackItem.Group -> item.copy(items = item.items.filterNot { it.id == id })
+        else -> item
+    }
+}
+
+/** Adds [item] to top level (if [groupId] is null) or to a specific [StackItem.Group] (enforcing 1-level max depth). */
+fun List<StackItem>.addStackItem(item: StackItem, groupId: String? = null): List<StackItem> {
+    if (groupId == null) return this + item
+    if (item is StackItem.Group) return this // max 1 level deep
+    return map { cur ->
+        if (cur is StackItem.Group && cur.id == groupId) cur.copy(items = cur.items + item) else cur
+    }
+}
+
+/** Moves an item from index [from] to index [to] at top level or inside [groupId]. */
+fun List<StackItem>.moveStackItem(from: Int, to: Int, groupId: String? = null): List<StackItem> {
+    fun List<StackItem>.reorder(): List<StackItem> {
+        if (from !in indices || to !in indices || from == to) return this
+        val out = toMutableList()
+        val moved = out.removeAt(from)
+        out.add(to, moved)
+        return out
+    }
+    return if (groupId == null) reorder()
+    else map { cur -> if (cur is StackItem.Group && cur.id == groupId) cur.copy(items = cur.items.reorder()) else cur }
 }
 
 // --- Unified Actions -----------------------------------------------------------------------------
@@ -488,7 +624,7 @@ sealed interface SourceAction {
     data object Toggle : SourceAction
     data class SetOn(val on: Boolean) : SourceAction
     data class SetLevel(val fraction: Float) : SourceAction
-    data class SetPreset(val preset: Item.Preset) : SourceAction
+    data class SetPreset(val preset: StackItem.Preset) : SourceAction
     data object IconTap : SourceAction
     data class Media(val key: MediaKey) : SourceAction
     data class Hold(val down: Boolean) : SourceAction

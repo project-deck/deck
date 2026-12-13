@@ -18,7 +18,7 @@ import kotlinx.serialization.json.Json
  * [DeckMsg.Invoke] and desktops push live [PcMsg.State] back. Every frame is one JSON object with a
  * "t" type field; unknown fields are ignored so either side can add fields without breaking the other.
  */
-const val PROTOCOL_VERSION = 2
+const val PROTOCOL_VERSION = 3
 
 /** TCP port the desktop listens on (TLS WebSocket at [WS_PATH]). Also used for `adb reverse`. */
 const val DEFAULT_PORT = 47811

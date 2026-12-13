@@ -42,8 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.data.COLOR_PRESETS
 import dev.ryly.deck.data.Caps
-import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.LiveState
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.kelvinToHex
 import dev.ryly.deck.res.Res
 import dev.ryly.deck.res.ic_check
@@ -53,18 +53,18 @@ import dev.ryly.deck.res.ic_play_arrow
 import kotlin.math.roundToInt
 
 /**
- * Shared editor for an [Item.Preset] (used by both the deck's popup and the desktop editor).
+ * Shared editor for a [StackItem.Preset] (used by both the deck's popup and the desktop editor).
  * Supports Brightness/Level, Kelvin color temperature gradient, RGB color swatches,
  * "Use current" (captures live state), and "Try" (live preview on the device).
  */
 @Composable
 fun PresetEditorContent(
-    initial: Item.Preset,
+    initial: StackItem.Preset,
     targetCaps: Caps,
     liveState: LiveState?,
-    onSave: (Item.Preset) -> Unit,
+    onSave: (StackItem.Preset) -> Unit,
     onCancel: () -> Unit,
-    onTry: ((Item.Preset) -> Unit)? = null,
+    onTry: ((StackItem.Preset) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -78,7 +78,7 @@ fun PresetEditorContent(
     var useRgb by remember(initial) { mutableStateOf(initial.rgb != null) }
     var rgb by remember(initial) { mutableStateOf(initial.rgb ?: "#FF9800") }
 
-    fun currentPreset(): Item.Preset = initial.copy(
+    fun currentPreset(): StackItem.Preset = initial.copy(
         label = label.trim(),
         off = off,
         level = if (!off && useLevel) level.coerceIn(0.01f, 1f) else null,

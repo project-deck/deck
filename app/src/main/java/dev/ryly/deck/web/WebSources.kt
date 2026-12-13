@@ -112,7 +112,7 @@ class WebSources(
         for (w in list) {
             val isGraph = when (val v = w.visual) {
                 is Visual.Meter -> v.style == ProgressLook.GRAPH
-                is Visual.Meters -> v.style == MetersStyle.GRAPH
+                is Visual.Stack -> v.isPureMeters && v.metersStyle == MetersStyle.GRAPH
                 else -> false
             }
             for (s in w.sources()) {

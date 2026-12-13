@@ -1,6 +1,6 @@
 package dev.ryly.deck.web
 
-import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.SliderLook
 import dev.ryly.deck.data.Source
 import dev.ryly.deck.data.Visual
@@ -190,19 +190,18 @@ fun Widget.withPlugin(plugins: List<PluginDto>): Widget {
         is Visual.Media -> visual.copy(source = visual.source.withPlugin(plugins))
         is Visual.Picture -> (visual.source.withPlugin(plugins) as? Source.Picture)?.let { visual.copy(source = it) } ?: visual
         is Visual.Drawing -> (visual.source.withPlugin(plugins) as? Source.Web)?.let { visual.copy(source = it) } ?: visual
-        is Visual.Panel -> visual.copy(
-            main = visual.main?.withPlugin(plugins),
-            items = visual.items.map {
-                when (it) {
-                    is Item.Slot -> it.copy(source = it.source.withPlugin(plugins))
-                    is Item.Preset -> it.copy(target = it.target?.withPlugin(plugins))
-                }
-            },
-        )
-        is Visual.Meters -> visual.copy(items = visual.items.map { it.copy(source = it.source.withPlugin(plugins)) })
+        is Visual.Stack -> visual.copy(items = visual.items.map { it.withPlugin(plugins) })
         is Visual.Clock, is Visual.Text, Visual.Icon -> visual
     }
     return if (v == visual) this else copy(visual = v)
+}
+
+private fun StackItem.withPlugin(plugins: List<PluginDto>): StackItem = when (this) {
+    is StackItem.Slider -> copy(source = source.withPlugin(plugins))
+    is StackItem.Button -> copy(source = source.withPlugin(plugins))
+    is StackItem.Meter -> copy(source = source.withPlugin(plugins))
+    is StackItem.Preset -> copy(target = target?.withPlugin(plugins))
+    is StackItem.Group -> copy(items = items.map { it.withPlugin(plugins) })
 }
 
 private val SECRET_TEMPLATE = Regex("""\{secret:[^}]*\}""")

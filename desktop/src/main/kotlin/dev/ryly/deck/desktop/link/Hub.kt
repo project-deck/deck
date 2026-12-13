@@ -528,14 +528,17 @@ class Hub(private val scope: CoroutineScope) {
     /** Mixer widgets with a meter, on any connected deck that's live: only their levels are sent. */
     private fun updateMeters() {
         val inputs = decks.toList().filter { it.active }.flatMap { it.layout?.layout?.widgets.orEmpty() }
-            .mapNotNull { w ->
-                val v = w.visual
-                val src = when (v) {
-                    is dev.ryly.deck.data.Visual.Slider -> if (v.showMeter) v.source else null
-                    is dev.ryly.deck.data.Visual.Panel -> v.main
-                    else -> null
-                } as? dev.ryly.deck.data.Source.Obs ?: return@mapNotNull null
-                if (src.desk == config.pcId && src.what == dev.ryly.deck.data.ObsControl.INPUT) src.name else null
+            .flatMap { w ->
+                when (val v = w.visual) {
+                    is dev.ryly.deck.data.Visual.Slider -> if (v.showMeter) listOf(v.source) else emptyList()
+                    is dev.ryly.deck.data.Visual.Stack -> v.leafItems.filterIsInstance<dev.ryly.deck.data.StackItem.Slider>()
+                        .filter { it.showMeter }.map { it.source }
+                    else -> emptyList()
+                }
+            }
+            .mapNotNull { src ->
+                val obsSrc = src as? dev.ryly.deck.data.Source.Obs ?: return@mapNotNull null
+                if (obsSrc.desk == config.pcId && obsSrc.what == dev.ryly.deck.data.ObsControl.INPUT) obsSrc.name else null
             }
             .toSet()
         obs.setMeterInputs(inputs)

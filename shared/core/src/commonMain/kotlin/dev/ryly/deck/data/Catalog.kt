@@ -68,8 +68,9 @@ object WidgetCatalog {
             tpl("text", "Text", Visual.Text(), 2, 1),
             tpl("icon", "Icon", Visual.Icon, 1, 1),
             tpl("picture", "Picture", Visual.Picture(Source.Picture()), 2, 2),
-            tpl("panel", "Panel", Visual.Panel(), 3, 2, color = "primary"),
-            tpl("meters", "Meters", Visual.Meters(), 2, 2, color = "primary"),
+            tpl("stack", "Stack", Visual.Stack(StackAxis.ROW), 3, 2, color = "primary"),
+            tpl("stack.buttons", "Button pad", Visual.Stack(StackAxis.GRID), 2, 2, color = "primary"),
+            tpl("stack.mixer", "Mixer", Visual.Stack(StackAxis.ROW), 3, 2, color = "primary"),
         ),
     )
 
@@ -129,9 +130,9 @@ object WidgetCatalog {
                     autoPickVisual = true,
                 ),
                 tpl(
-                    "ha.light_panel",
-                    "Light panel",
-                    Visual.Panel(main = Source.Ha(), mainStyle = SliderLook.TRACK),
+                    "ha.light_card",
+                    "Light card",
+                    Visual.Stack(StackAxis.ROW, listOf(StackItem.Slider("s:main", Source.Ha()))),
                     3,
                     2,
                     pickHaEntity = true,
@@ -140,7 +141,7 @@ object WidgetCatalog {
                 tpl(
                     "ha.sensors",
                     "Sensors",
-                    Visual.Meters(),
+                    Visual.Stack(StackAxis.COLUMN),
                     2,
                     2,
                     color = AUTO_COLOR,
@@ -171,6 +172,19 @@ object WidgetCatalog {
                 tpl("pc.mute", "Mute", Visual.Toggle(Source.Desktop(what = DesktopControl.VOLUME)), 1, 1),
                 tpl("pc.mic", "Mic", Visual.Slider(Source.Desktop(what = DesktopControl.MIC), style = SliderLook.TRACK), 1, 2),
                 tpl("pc.mic_mute", "Mic mute", Visual.Toggle(Source.Desktop(what = DesktopControl.MIC)), 1, 1),
+                tpl(
+                    "pc.mixer",
+                    "Mixer",
+                    Visual.Stack(
+                        axis = StackAxis.ROW,
+                        items = listOf(
+                            StackItem.Slider("s:vol", Source.Desktop(what = DesktopControl.VOLUME), style = SliderLook.TRACK, label = "Master"),
+                            StackItem.Slider("s:mic", Source.Desktop(what = DesktopControl.MIC), style = SliderLook.TRACK, label = "Mic"),
+                        ),
+                    ),
+                    2,
+                    2,
+                ),
             ),
         ),
         TemplateGroup(
@@ -210,7 +224,7 @@ object WidgetCatalog {
             "Limits from a CLIProxyAPI hub",
             listOf(
                 tpl("ai.limit", "Usage limit", Visual.Meter(Source.Ai()), 2, 1),
-                tpl("ai.overview", "All limits", Visual.Meters(), 2, 2, color = "primary"),
+                tpl("ai.overview", "All limits", Visual.Stack(StackAxis.COLUMN), 2, 2, color = "primary"),
             ),
         ),
     )

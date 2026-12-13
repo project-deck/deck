@@ -75,20 +75,19 @@ import dev.ryly.deck.data.DeckLayout
 import dev.ryly.deck.data.DesktopControl
 import dev.ryly.deck.data.FillDir
 import dev.ryly.deck.data.IconTapMode
-import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.Look
 import dev.ryly.deck.data.MetersStyle
 import dev.ryly.deck.data.ObsControl
 import dev.ryly.deck.data.PALETTE_STYLES
-import dev.ryly.deck.data.PanelArrange
 import dev.ryly.deck.data.ProgressLook
 import dev.ryly.deck.data.ROLE_COLORS
 import dev.ryly.deck.data.SEED_SYSTEM
 import dev.ryly.deck.data.SEED_WHITE
 import dev.ryly.deck.data.SHAPE_COUNT
 import dev.ryly.deck.data.SliderLook
-import dev.ryly.deck.data.SlotOp
 import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.StackAxis
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.TextAlignMode
 import dev.ryly.deck.data.TextSize
 import dev.ryly.deck.data.ThemeMode
@@ -96,8 +95,10 @@ import dev.ryly.deck.data.Tone
 import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.VisualKind
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.addStackItem
 import dev.ryly.deck.data.canConfirm
 import dev.ryly.deck.data.defaultTitle
+import dev.ryly.deck.data.displayTitle
 import dev.ryly.deck.data.effectiveFillDir
 import dev.ryly.deck.data.effectiveStyle
 import dev.ryly.deck.data.hasColor
@@ -107,19 +108,25 @@ import dev.ryly.deck.data.hasShape
 import dev.ryly.deck.data.isWebLike
 import dev.ryly.deck.data.kelvinToHex
 import dev.ryly.deck.data.kind
+import dev.ryly.deck.data.moveStackItem
 import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.removeStackItem
 import dev.ryly.deck.data.setupNeedKey
 import dev.ryly.deck.data.stateKey
 import dev.ryly.deck.data.staticCaps
 import dev.ryly.deck.data.supportsTone
 import dev.ryly.deck.data.toLiveState
+import dev.ryly.deck.data.updateStackItem
 import dev.ryly.deck.data.viewSwitchTitle
 import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.ui.common.BalancedSwatchGrid
+import dev.ryly.deck.ui.common.DragHandle
 import dev.ryly.deck.ui.common.Field
 import dev.ryly.deck.ui.common.FieldNote
 import dev.ryly.deck.ui.common.OptionChips
-import dev.ryly.deck.ui.common.panelVisibleItemCount
+import dev.ryly.deck.ui.common.ReorderableColumn
+import dev.ryly.deck.ui.common.sourceGlyph
+import dev.ryly.deck.web.buildLightCardStack
 import dev.ryly.deck.web.haEntityCaps
 import dev.ryly.deck.web.suggestItems
 import dev.ryly.deck.web.withPlugin
@@ -141,6 +148,7 @@ import dev.ryly.deck.ui.common.aiProviderIcon
 import dev.ryly.deck.ui.common.badgeGlyph
 import dev.ryly.deck.ui.common.defaultBadgeGlyph
 import dev.ryly.deck.ui.common.defaultGlyph
+import dev.ryly.deck.ui.common.glyph
 import dev.ryly.deck.ui.common.glyphName
 import dev.ryly.deck.ui.common.hex
 import dev.ryly.deck.ui.common.iconOr
@@ -225,8 +233,17 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
     var menuOpen by remember(w.id) { mutableStateOf(false) }
     var picking by remember(w.id) { mutableStateOf(false) }
     var pickingBadge by remember(w.id) { mutableStateOf(false) }
-    var editingPreset by remember(w.id) { mutableStateOf<Item.Preset?>(null) }
-    var addingItem by remember(w.id) { mutableStateOf(false) }
+    var editingPreset by remember(w.id) { mutableStateOf<Pair<StackItem.Preset, String?>?>(null) }
+    var editingItem by remember(w.id) { mutableStateOf<StackItem?>(null) }
+    var addingToGroup by remember(w.id) { mutableStateOf<Pair<Boolean, String?>>(false to null) }
+    var stackPickHa by remember(w.id) { mutableStateOf<PendingHaPick?>(null) }
+    LaunchedEffect(st.pickEntity) {
+        val req = st.pickEntity
+        if (w.visual is Visual.Stack && req != null && req.first == w.id) {
+            st.pickEntity = null
+            stackPickHa = req.second
+        }
+    }
 
     val ai by hub.ai.state.collectAsState()
     val view = primary?.let { deck.web.states[it.stateKey()] }
@@ -315,7 +332,7 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                 hub.setupNeeds.forType(key)?.let { n -> SetupNotice(n, "this desktop") { hub.openSetup(n.id) } }
                             }
                         }
-                        when {
+                        if (w.visual !is Visual.Stack) when {
                             w.visual is Visual.Picture -> PictureFields(hub, deck, w, ::set)
                             primary is Source.Desktop && primary.what == DesktopControl.COMMAND -> CommandField(hub, deck, w, primary, ::set)
                             primary is Source.Desktop && primary.what == DesktopControl.KEYS -> KeysFields(w, primary, ::set)
@@ -326,89 +343,89 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                             }
                             primary is Source.App -> Field("App") { Text(primary.component.substringBefore('/').ifBlank { "Pick on the deck" }, color = c.onSurfaceVariant) }
                             primary is Source.Obs -> ObsFields(hub, deck, w, primary, ::set)
-                            primary is Source.Ai && w.visual !is Visual.Meters -> AiFields(hub, deck, w, primary, ::set)
+                            primary is Source.Ai -> AiFields(hub, deck, w, primary, ::set)
                             primary is Source.Ha -> HaFields(hub, deck, layout, w, st, ::set, ::place)
                             primary is Source.Web -> WebFields(hub, deck, w, ::set)
                         }
 
-                        // Composite Panel items editor
-                        if (w.visual is Visual.Panel) {
-                            val panel = w.visual as Visual.Panel
-                            val shownCount = panelVisibleItemCount(w.w, w.h, panel.items, panel.main != null, panel.arrange)
+                        // Unified Stack items editor (drag-to-reorder + 1-level Group support)
+                        if (w.visual is Visual.Stack) {
+                            val stack = w.visual as Visual.Stack
+                            if (!stack.isPureMeters) {
+                                Field("Layout") {
+                                    Choice(StackAxis.entries.map { it to it.title }, stack.axis) {
+                                        set(w.copy(visual = stack.copy(axis = it)))
+                                    }
+                                }
+                            }
+                            var expandedGroupId by remember(w.id) { mutableStateOf<String?>(null) }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Items (${panel.items.size})", style = MaterialTheme.typography.titleSmall, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
-                                    panel.main?.let { main ->
-                                        val catalog = if (main is Source.Ha) deck.haEntitiesFor(deck.ha.instance(main.instance)?.id).entities else emptyList()
-                                        val suggested = suggestItems(main, panel.items, catalog, null)
+                                    Text("Items (${stack.items.size})", style = MaterialTheme.typography.titleSmall, color = c.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                    stack.primaryTarget?.let { target ->
+                                        val catalog = if (target is Source.Ha) deck.haEntitiesFor(deck.ha.instance(target.instance)?.id).entities else emptyList()
+                                        val suggested = suggestItems(target, stack.items, catalog, null)
                                         if (suggested.isNotEmpty()) {
-                                            TextButton({ set(w.copy(visual = panel.copy(items = panel.items + suggested))) }) { Text("Suggest") }
+                                            TextButton({
+                                                val existingGroup = stack.items.filterIsInstance<StackItem.Group>().firstOrNull()
+                                                val nextItems = if (existingGroup != null) {
+                                                    stack.items.updateStackItem(existingGroup.id) { g ->
+                                                        (g as StackItem.Group).copy(items = g.items + suggested)
+                                                    }
+                                                } else if (stack.items.size == 1 && stack.items.first() is StackItem.Slider) {
+                                                    stack.items + StackItem.Group("g:${System.nanoTime()}", StackAxis.COLUMN, suggested)
+                                                } else {
+                                                    stack.items + suggested
+                                                }
+                                                set(w.copy(visual = stack.copy(items = nextItems)))
+                                            }) { Text("Suggest") }
                                         }
                                     }
                                 }
-                                if (shownCount < panel.items.size) {
-                                    Text(
-                                        "Shows $shownCount of ${panel.items.size} at this size (rest open from +${panel.items.size - shownCount}).",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.onSurfaceVariant,
-                                    )
-                                }
-                                panel.items.forEachIndexed { idx, item ->
-                                    DesktopCompositeItemRow(
-                                        item = item,
-                                        canMoveUp = idx > 0,
-                                        canMoveDown = idx < panel.items.lastIndex,
-                                        onEdit = {
-                                            when (item) {
-                                                is Item.Preset -> editingPreset = item
-                                                is Item.Slot -> {
-                                                    val ops = SlotOp.entries
-                                                    val nextOp = ops[(ops.indexOf(item.op) + 1) % ops.size]
-                                                    set(w.copy(visual = panel.copy(items = panel.items.map { if (it.id == item.id) item.copy(op = nextOp) else it })))
+                                ReorderableColumn(
+                                    items = stack.items,
+                                    itemKey = { it.id },
+                                    onMove = { from, to -> set(w.copy(visual = stack.copy(items = stack.items.moveStackItem(from, to)))) },
+                                ) { _, item, isDragging, handleMod ->
+                                    if (item is StackItem.Group) {
+                                        val expanded = expandedGroupId == item.id
+                                        DesktopStackGroupCard(
+                                            group = item,
+                                            expanded = expanded,
+                                            isDragging = isDragging,
+                                            handleMod = handleMod,
+                                            canReorder = stack.items.size > 1,
+                                            onToggleExpand = { expandedGroupId = if (expanded) null else item.id },
+                                            onAxis = { ax -> set(w.copy(visual = stack.copy(items = stack.items.updateStackItem(item.id) { item.copy(axis = ax) }))) },
+                                            onDeleteGroup = { set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(item.id)))) },
+                                            onMoveChild = { from, to -> set(w.copy(visual = stack.copy(items = stack.items.moveStackItem(from, to, groupId = item.id)))) },
+                                            onEditChild = { child ->
+                                                when (child) {
+                                                    is StackItem.Preset -> editingPreset = child to item.id
+                                                    else -> editingItem = child
                                                 }
-                                            }
-                                        },
-                                        onMove = { delta ->
-                                            val list = panel.items.toMutableList()
-                                            val moved = list.removeAt(idx)
-                                            list.add((idx + delta).coerceIn(0, list.size), moved)
-                                            set(w.copy(visual = panel.copy(items = list)))
-                                        },
-                                        onDelete = {
-                                            set(w.copy(visual = panel.copy(items = panel.items.filterNot { it.id == item.id })))
-                                        },
-                                    )
+                                            },
+                                            onDeleteChild = { child -> set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(child.id)))) },
+                                            onAddChild = { addingToGroup = true to item.id },
+                                        )
+                                    } else {
+                                        DesktopStackItemRow(
+                                            item = item,
+                                            isDragging = isDragging,
+                                            handleMod = handleMod,
+                                            canReorder = stack.items.size > 1,
+                                            onEdit = {
+                                                when (item) {
+                                                    is StackItem.Preset -> editingPreset = item to null
+                                                    else -> editingItem = item
+                                                }
+                                            },
+                                            onDelete = { set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(item.id)))) },
+                                        )
+                                    }
                                 }
-                                FilledTonalButton({ addingItem = true }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+                                FilledTonalButton({ addingToGroup = true to null }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
                                     Ico(Res.drawable.ic_add, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Add item")
-                                }
-                            }
-                        }
-
-                        // Composite Meters items editor
-                        if (w.visual is Visual.Meters) {
-                            val meters = w.visual as Visual.Meters
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Meters (${meters.items.size})", style = MaterialTheme.typography.titleSmall, color = c.onSurfaceVariant)
-                                meters.items.forEachIndexed { idx, slot ->
-                                    DesktopCompositeItemRow(
-                                        item = slot,
-                                        canMoveUp = idx > 0,
-                                        canMoveDown = idx < meters.items.lastIndex,
-                                        onEdit = {},
-                                        onMove = { delta ->
-                                            val list = meters.items.toMutableList()
-                                            val moved = list.removeAt(idx)
-                                            list.add((idx + delta).coerceIn(0, list.size), moved)
-                                            set(w.copy(visual = meters.copy(items = list)))
-                                        },
-                                        onDelete = {
-                                            set(w.copy(visual = meters.copy(items = meters.items.filterNot { it.id == slot.id })))
-                                        },
-                                    )
-                                }
-                                FilledTonalButton({ addingItem = true }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
-                                    Ico(Res.drawable.ic_add, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Add meter")
                                 }
                             }
                         }
@@ -451,7 +468,7 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SwitchLine("Label", w.look.showLabel) { set(w.copy(look = w.look.copy(showLabel = it))) }
                                 if (w.look.showLabel) {
-                                    val fallback = when (primary) {
+                                    val fallback = if (w.visual is Visual.Stack) null else when (primary) {
                                         is Source.Desktop -> if (primary.what == DesktopControl.COMMAND) hub.config.commands.find { it.id == primary.arg }?.name else null
                                         is Source.Ai -> ai.find(primary.provider, primary.window, primary.account)?.second?.title
                                             ?: primary.fallbackTitle
@@ -505,17 +522,12 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                         when (val v = w.visual) {
                             is Visual.Slider -> {
                                 val src = v.source
-                                SwitchLine("Always show value", v.alwaysShowValue) { set(w.copy(visual = v.copy(alwaysShowValue = it))) }
-                                if (src is Source.Deck && (src.what == DeckControl.BRIGHTNESS || src.what == DeckControl.VOLUME)) {
+                                SwitchLine("Show value", v.showValue) { set(w.copy(visual = v.copy(showValue = it))) }
+                                if (v.showValue && src is Source.Deck && (src.what == DeckControl.BRIGHTNESS || src.what == DeckControl.VOLUME)) {
                                     Field("Value") { Choice(listOf(false to "Percent", true to "Absolute"), v.absoluteValue) { set(w.copy(visual = v.copy(absoluteValue = it))) } }
                                 }
                                 if (src is Source.Obs && src.what == ObsControl.INPUT) {
                                     SwitchLine("Levels", v.showMeter) { set(w.copy(visual = v.copy(showMeter = it))) }
-                                }
-                            }
-                            is Visual.Panel -> {
-                                if (v.main != null) {
-                                    SwitchLine("Always show value", v.alwaysShowValue) { set(w.copy(visual = v.copy(alwaysShowValue = it))) }
                                 }
                             }
                             is Visual.Meter -> {
@@ -523,8 +535,8 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                     SwitchLine("Pace", v.showPace) { set(w.copy(visual = v.copy(showPace = it))) }
                                 }
                             }
-                            is Visual.Meters -> {
-                                if (v.items.any { it.source is Source.Ai }) {
+                            is Visual.Stack -> {
+                                if (v.hasAiMeters || v.isPureMeters) {
                                     SwitchLine("Pace", v.showPace) { set(w.copy(visual = v.copy(showPace = it))) }
                                 }
                             }
@@ -598,16 +610,11 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                     }
                                 }
                             }
-                            is Visual.Panel -> {
-                                if (v.main != null) {
-                                    Field("Slider style") {
-                                        OptionChips(SliderLook.entries.map { it to it.title }, v.mainStyle) {
-                                            set(w.copy(visual = v.copy(mainStyle = it)))
-                                        }
-                                    }
-                                    Field("Layout") {
-                                        Choice(PanelArrange.entries.map { it to it.title }, v.arrange) {
-                                            set(w.copy(visual = v.copy(arrange = it)))
+                            is Visual.Stack -> {
+                                if (v.isPureMeters) {
+                                    Field("Style") {
+                                        OptionChips(MetersStyle.entries.map { it to it.title }, v.metersStyle) {
+                                            set(w.copy(visual = v.copy(metersStyle = it)))
                                         }
                                     }
                                 }
@@ -631,13 +638,6 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                         Choice(listOf(false to "Flat", true to "Wave"), v.wave) {
                                             set(w.copy(visual = v.copy(wave = it)))
                                         }
-                                    }
-                                }
-                            }
-                            is Visual.Meters -> {
-                                Field("Style") {
-                                    OptionChips(MetersStyle.entries.map { it to it.title }, v.style) {
-                                        set(w.copy(visual = v.copy(style = it)))
                                     }
                                 }
                             }
@@ -730,7 +730,7 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
                                 set(w.copy(visual = w.visual.withPrimarySource(primary.copy(hold = it))))
                             }
                         }
-                        if (primary is Source.Ha) {
+                        if (primary is Source.Ha && w.visual !is Visual.Stack) {
                             HaAdvancedRow(w, ::set)
                         }
                     }
@@ -742,81 +742,132 @@ fun Inspector(hub: Hub, deck: DeckConn, layout: DeckLayout, w: Widget, st: Edito
     if (picking) GlyphPicker(w.look.glyph, onDismiss = { picking = false }) { set(w.copy(look = w.look.copy(glyph = it))); picking = false }
     if (pickingBadge) GlyphPicker(w.look.badgeGlyph, onDismiss = { pickingBadge = false }) { set(w.copy(look = w.look.copy(badgeGlyph = it))); pickingBadge = false }
 
-    editingPreset?.let { preset ->
-        val panel = w.visual as? Visual.Panel
-        if (panel != null) {
-            val target = preset.target ?: panel.main
+    editingPreset?.let { (preset, groupId) ->
+        val stack = w.visual as? Visual.Stack
+        if (stack != null) {
+            val target = preset.target ?: stack.primaryTarget
             val currentLive = target?.let { t -> deck.web.states[t.stateKey()]?.toLiveState(t, online = true) }
+            val isExisting = stack.leafItems.any { it.id == preset.id }
             PresetEditorDialog(
                 initial = preset,
                 target = target,
                 currentLive = currentLive,
                 onDismiss = { editingPreset = null },
                 onSave = { updated ->
-                    set(w.copy(visual = panel.copy(items = panel.items.map { if (it.id == updated.id) updated else it })))
+                    val nextItems = if (isExisting) stack.items.updateStackItem(updated.id) { updated }
+                    else stack.items.addStackItem(updated, groupId)
+                    set(w.copy(visual = stack.copy(items = nextItems)))
                     editingPreset = null
                 },
+                onDelete = if (isExisting) {
+                    {
+                        set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(preset.id))))
+                        editingPreset = null
+                    }
+                } else null,
+            )
+        }
+    }
+
+    editingItem?.let { item ->
+        val stack = w.visual as? Visual.Stack
+        if (stack != null) {
+            StackItemEditorDialog(
+                item = item,
+                onDismiss = { editingItem = null },
+                onSave = { updated ->
+                    set(w.copy(visual = stack.copy(items = stack.items.updateStackItem(item.id) { updated })))
+                    editingItem = null
+                },
                 onDelete = {
-                    set(w.copy(visual = panel.copy(items = panel.items.filterNot { it.id == preset.id })))
-                    editingPreset = null
+                    set(w.copy(visual = stack.copy(items = stack.items.removeStackItem(item.id))))
+                    editingItem = null
                 },
             )
         }
     }
 
-    if (addingItem) {
-        AddCompositeItemDialog(hub, deck, w, onDismiss = { addingItem = false }) { item ->
-            when (val v = w.visual) {
-                is Visual.Panel -> set(w.copy(visual = v.copy(items = v.items + item)))
-                is Visual.Meters -> if (item is Item.Slot) set(w.copy(visual = v.copy(items = v.items + item)))
-                else -> {}
+    if (addingToGroup.first) {
+        val groupId = addingToGroup.second
+        val stack = w.visual as? Visual.Stack
+        AddCompositeItemDialog(
+            hub = hub,
+            deck = deck,
+            w = w,
+            groupId = groupId,
+            onDismiss = { addingToGroup = false to null },
+            onAddItem = { item ->
+                if (stack != null) set(w.copy(visual = stack.copy(items = stack.items.addStackItem(item, groupId))))
+            },
+            onNewPreset = if (stack?.primaryTarget != null) {
+                { editingPreset = StackItem.Preset(id = "p:${System.nanoTime()}") to groupId }
+            } else null,
+        )
+    }
+
+    stackPickHa?.let { req ->
+        if (w.visual is Visual.Stack) {
+            HaEntityPickerDialog(
+                hub = hub,
+                deck = deck,
+                domainFilter = req.domainFilter,
+                onDismiss = { stackPickHa = null },
+            ) { instanceId, e ->
+                val src = Source.Ha(instance = instanceId, entity = e.id)
+                val catalog = deck.haEntitiesFor(instanceId).entities
+                set(w.copy(visual = buildLightCardStack(src, catalog, null), look = w.look.copy(showLabel = false)))
+                stackPickHa = null
             }
-            if (item is Item.Preset) editingPreset = item
         }
     }
 }
 
 @Composable
-private fun DesktopCompositeItemRow(
-    item: Item,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+private fun DesktopStackItemRow(
+    item: StackItem,
+    isDragging: Boolean,
+    handleMod: Modifier,
+    canReorder: Boolean,
     onEdit: () -> Unit,
-    onMove: (Int) -> Unit,
     onDelete: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
-    val title = when (item) {
-        is Item.Preset -> item.label.ifBlank {
-            listOfNotNull(
-                if (item.off) "Off" else null,
-                item.level?.let { "${(it * 100f).roundToInt()}%" },
-                item.kelvin?.let { "${it}K" },
-                item.rgb,
-            ).joinToString(" · ").ifBlank { "Preset" }
-        }
-        is Item.Slot -> item.label.ifBlank { item.source.defaultTitle() }
-    }
+    val title = item.displayTitle()
     val sub = when (item) {
-        is Item.Preset -> listOfNotNull(
+        is StackItem.Slider -> "Slider · ${item.style.title}"
+        is StackItem.Button -> "Button · ${item.op.title}"
+        is StackItem.Meter -> "Meter"
+        is StackItem.Preset -> listOfNotNull(
             if (item.off) "Off" else null,
             item.level?.let { "${(it * 100f).roundToInt()}%" },
             item.kelvin?.let { "${it}K" },
             item.rgb,
         ).joinToString(" · ")
-        is Item.Slot -> if (item.op != SlotOp.DEFAULT) item.op.name.lowercase().replaceFirstChar { it.uppercase() } else ""
+        is StackItem.Group -> "${item.items.size} items"
     }
-    val dotColor = (item as? Item.Preset)?.let { p ->
+    val dotColor = (item as? StackItem.Preset)?.let { p ->
         val h = p.rgb ?: p.kelvin?.let { kelvinToHex(it) }
         h?.let { parseHex(it) }?.let { androidx.compose.ui.graphics.Color(it) }
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
-            .clickable(onClick = onEdit).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (isDragging) c.secondaryContainer else c.surfaceContainerHigh)
+            .clickable(onClick = onEdit).padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        DragHandle(handleMod, enabled = canReorder)
         if (dotColor != null) {
             Box(Modifier.size(16.dp).clip(CircleShape).background(dotColor).border(1.dp, c.outlineVariant, CircleShape))
+            Spacer(Modifier.width(10.dp))
+        } else {
+            val icon = when (item) {
+                is StackItem.Slider -> sourceGlyph(item.source)
+                is StackItem.Button -> sourceGlyph(item.source)
+                is StackItem.Meter -> sourceGlyph(item.source)
+                is StackItem.Preset -> Res.drawable.ic_g_lightbulb.glyph
+                is StackItem.Group -> Res.drawable.ic_grid_view.glyph
+            }
+            Ico(icon, tint = c.onSurfaceVariant, size = 18.dp)
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -825,9 +876,74 @@ private fun DesktopCompositeItemRow(
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (canMoveUp) IconAction(Res.drawable.ic_g_arrow_upward, "Move up") { onMove(-1) }
-        if (canMoveDown) IconAction(Res.drawable.ic_g_arrow_downward, "Move down") { onMove(1) }
         IconAction(Res.drawable.ic_delete, "Remove", onClick = onDelete)
+    }
+}
+
+@Composable
+private fun DesktopStackGroupCard(
+    group: StackItem.Group,
+    expanded: Boolean,
+    isDragging: Boolean,
+    handleMod: Modifier,
+    canReorder: Boolean,
+    onToggleExpand: () -> Unit,
+    onAxis: (StackAxis) -> Unit,
+    onDeleteGroup: () -> Unit,
+    onMoveChild: (Int, Int) -> Unit,
+    onEditChild: (StackItem) -> Unit,
+    onDeleteChild: (StackItem) -> Unit,
+    onAddChild: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(if (isDragging) c.secondaryContainer else c.surfaceContainerHigh)
+            .padding(bottom = if (expanded) 10.dp else 0.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggleExpand).padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DragHandle(handleMod, enabled = canReorder)
+            Ico(Res.drawable.ic_grid_view, tint = c.primary, size = 18.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Group · ${group.axis.title}", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Text(
+                    if (group.items.isEmpty()) "Empty group" else group.items.joinToString(" · ") { it.displayTitle() },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Ico(if (expanded) Res.drawable.ic_g_expand_less else Res.drawable.ic_g_expand_more, tint = c.onSurfaceVariant, size = 18.dp)
+            IconAction(Res.drawable.ic_delete, "Remove", onClick = onDeleteGroup)
+        }
+        if (expanded) {
+            Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choice(StackAxis.entries.map { it to it.title }, group.axis, onAxis)
+                ReorderableColumn(
+                    items = group.items,
+                    itemKey = { it.id },
+                    onMove = onMoveChild,
+                    spacing = 6.dp,
+                ) { _, child, childDrag, childHandle ->
+                    DesktopStackItemRow(
+                        item = child,
+                        isDragging = childDrag,
+                        handleMod = childHandle,
+                        canReorder = group.items.size > 1,
+                        onEdit = { onEditChild(child) },
+                        onDelete = { onDeleteChild(child) },
+                    )
+                }
+                FilledTonalButton(onAddChild, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
+                    Ico(Res.drawable.ic_add, size = 16.dp); Spacer(Modifier.width(6.dp)); Text("Add to group")
+                }
+            }
+        }
     }
 }
 
@@ -835,15 +951,14 @@ private fun desktopHasContent(w: Widget): Boolean {
     val v = w.visual
     val primary = v.primarySource
     return v is Visual.Text || v is Visual.Value || v is Visual.Clock ||
-        v.hasLabel || v.hasIcon || v is Visual.Slider || v is Visual.Meter || v is Visual.Meters ||
-        (v is Visual.Panel && v.main != null) ||
+        v.hasLabel || v.hasIcon || v is Visual.Slider || v is Visual.Meter || v is Visual.Stack ||
         primary is Source.Ai
 }
 
 private fun desktopHasAppearance(w: Widget, haCaps: Caps?): Boolean {
     val v = w.visual
-    return v.hasColor || v.hasShape || v is Visual.Slider || v is Visual.Meter || v is Visual.Meters ||
-        (v is Visual.Panel && v.main != null) || w.compatibleVisuals(haCaps).size > 1
+    return v.hasColor || v.hasShape || v is Visual.Slider || v is Visual.Meter || v is Visual.Stack ||
+        w.compatibleVisuals(haCaps).size > 1
 }
 
 private fun desktopHasBehavior(w: Widget, view: dev.ryly.deck.web.ViewState?, haCaps: Caps?): Boolean {
@@ -851,7 +966,7 @@ private fun desktopHasBehavior(w: Widget, view: dev.ryly.deck.web.ViewState?, ha
     val caps = haCaps ?: primary?.staticCaps()
     val iconTap = w.visual is Visual.Slider && (caps?.toggle != null || (primary is Source.Web && (primary.onIconPress != null || view?.onIconPress != null)))
     val keysHold = primary is Source.Desktop && primary.what == DesktopControl.KEYS && primary.mode != "text"
-    return iconTap || w.visual.canConfirm || keysHold || primary is Source.Ha
+    return iconTap || w.visual.canConfirm || keysHold || (primary is Source.Ha && w.visual !is Visual.Stack)
 }
 
 private fun desktopContentSummary(w: Widget): String {
@@ -865,10 +980,10 @@ private fun desktopContentSummary(w: Widget): String {
     if (v.hasLabel && w.look.showLabel) parts += "Label"
     if (v.hasIcon && w.look.showIcon) parts += "Icon"
     if (v.hasIcon && w.look.showBadge) parts += "Badge"
-    if (v is Visual.Slider && v.alwaysShowValue) parts += "Value"
+    if (v is Visual.Slider && v.showValue) parts += "Value"
     if (v is Visual.Slider && v.source is Source.Obs && v.showMeter) parts += "Levels"
     if (v is Visual.Meter && v.source is Source.Ai && v.showPace) parts += "Pace"
-    if (v is Visual.Meters && v.items.any { it.source is Source.Ai } && v.showPace) parts += "Pace"
+    if (v is Visual.Stack && (v.hasAiMeters || v.isPureMeters) && v.showPace) parts += "Pace"
     return parts.ifEmpty { listOf("Minimal") }.joinToString(" · ")
 }
 
@@ -879,8 +994,7 @@ private fun desktopAppearanceSummary(w: Widget, view: dev.ryly.deck.web.ViewStat
     when (v) {
         is Visual.Slider -> parts += v.style.title
         is Visual.Meter -> parts += v.effectiveStyle(viewLook).title
-        is Visual.Meters -> parts += v.style.title
-        is Visual.Panel -> parts += v.arrange.title
+        is Visual.Stack -> parts += if (v.isPureMeters) v.metersStyle.title else v.axis.title
         else -> {}
     }
     val primary = v.primarySource

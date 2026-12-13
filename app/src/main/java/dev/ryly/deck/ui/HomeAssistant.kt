@@ -62,31 +62,35 @@ import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.Panel
 import dev.ryly.deck.data.DeckControl
 import dev.ryly.deck.data.DesktopControl
-import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.SlotOp
 import dev.ryly.deck.data.Source
 import dev.ryly.deck.data.SourceAction
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
+import dev.ryly.deck.data.addStackItem
 import dev.ryly.deck.data.defH
 import dev.ryly.deck.data.defW
+import dev.ryly.deck.data.findStackItem
 import dev.ryly.deck.data.kind
 import dev.ryly.deck.data.minH
 import dev.ryly.deck.data.minW
 import dev.ryly.deck.data.primarySource
+import dev.ryly.deck.data.removeStackItem
 import dev.ryly.deck.data.stateKey
 import dev.ryly.deck.data.staticCaps
+import dev.ryly.deck.data.updateStackItem
 import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.web.HA_DECK_CLIENT
 import dev.ryly.deck.web.HA_DECK_REDIRECT
 import dev.ryly.deck.web.HaEntity
 import dev.ryly.deck.web.HaView
 import dev.ryly.deck.web.bestVisualForHa
+import dev.ryly.deck.web.buildLightCardStack
 import dev.ryly.deck.web.haAuthorizeUrl
 import dev.ryly.deck.web.haBaseUrl
 import dev.ryly.deck.web.haDomain
 import dev.ryly.deck.web.haIcon
-import dev.ryly.deck.web.suggestItems
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
@@ -293,12 +297,10 @@ fun EntityPickerPanel(vm: MainViewModel, w: Widget, p: Panel.PickEntity) {
         val domainOk = p.domainFilter == null || haDomain(e.id) == p.domainFilter
         val viewOk = when {
             p.autoPickVisual || p.domainFilter != null -> true
-            p.addToComposite && w.visual is Visual.Meters -> HaView.METER.key in e.views || HaView.VALUE.key in e.views
-            p.addToComposite && w.visual is Visual.Panel -> HaView.BUTTON.key in e.views
             w.visual is Visual.Slider -> HaView.SLIDER.key in e.views
             w.visual is Visual.Meter -> HaView.METER.key in e.views
             w.visual is Visual.Button || w.visual is Visual.Toggle -> HaView.BUTTON.key in e.views
-            w.visual is Visual.Panel -> HaView.CONTROL.key in e.views || HaView.SLIDER.key in e.views || HaView.BUTTON.key in e.views
+            w.visual is Visual.Stack -> true
             else -> true
         }
         domainOk && viewOk && (query.isBlank() || matches(query, "${e.name} ${e.id} ${e.area.orEmpty()}"))
@@ -308,16 +310,6 @@ fun EntityPickerPanel(vm: MainViewModel, w: Widget, p: Panel.PickEntity) {
     fun pick(e: HaEntity) {
         val nextSrc = Source.Ha(instance = activeId, entity = e.id)
         val updated: Widget = when {
-            p.addToComposite && w.visual is Visual.Panel -> {
-                val panel = w.visual as Visual.Panel
-                val slot = Item.Slot("ha:${System.nanoTime()}", nextSrc, op = SlotOp.DEFAULT, label = e.name.take(18))
-                w.copy(visual = panel.copy(items = panel.items + slot))
-            }
-            p.addToComposite && w.visual is Visual.Meters -> {
-                val m = w.visual as Visual.Meters
-                val slot = Item.Slot("ha:${System.nanoTime()}", nextSrc, op = SlotOp.DEFAULT, label = e.name.take(18))
-                w.copy(visual = m.copy(items = m.items + slot))
-            }
             p.autoPickVisual -> {
                 val best = bestVisualForHa(e, activeId)
                 val nw = best.defW.coerceIn(best.minW, vm.layout.maxW(best))
@@ -330,10 +322,9 @@ fun EntityPickerPanel(vm: MainViewModel, w: Widget, p: Panel.PickEntity) {
                     visual = best,
                 )
             }
-            w.visual is Visual.Panel -> {
-                val panel = w.visual as Visual.Panel
-                val suggested = suggestItems(nextSrc, panel.items, catalog, ha.stateOf(activeId, e.id))
-                w.copy(visual = panel.copy(main = nextSrc, items = panel.items + suggested))
+            w.visual is Visual.Stack -> {
+                val built = buildLightCardStack(nextSrc, catalog, ha.stateOf(activeId, e.id))
+                w.copy(visual = built, look = w.look.copy(showLabel = false))
             }
             else -> w.copy(visual = w.visual.withPrimarySource(nextSrc))
         }
@@ -433,11 +424,11 @@ fun HaEntityField(vm: MainViewModel, w: Widget, haSrc: Source.Ha) {
 
 /** Panel.EditPreset: shared Preset editor popup on the deck with live "Use current" and "Try". */
 @Composable
-fun PresetEditorPanel(vm: MainViewModel, w: Widget, itemId: String?) {
-    val panel = w.visual as? Visual.Panel ?: return
-    val existing = itemId?.let { id -> panel.items.filterIsInstance<Item.Preset>().find { it.id == id } }
-    val initial = existing ?: Item.Preset(id = "p:${System.nanoTime()}")
-    val target = initial.target ?: panel.main
+fun PresetEditorPanel(vm: MainViewModel, w: Widget, itemId: String?, groupId: String? = null) {
+    val stack = w.visual as? Visual.Stack ?: return
+    val existing = itemId?.let { id -> stack.items.findStackItem(id) as? StackItem.Preset }
+    val initial = existing ?: StackItem.Preset(id = "p:${System.nanoTime()}")
+    val target = initial.target ?: stack.primaryTarget
     val env = rememberDeckEnv(vm)
     val live = target?.let { env.live(it) }
     val caps = live?.caps ?: target?.staticCaps() ?: dev.ryly.deck.data.Caps(level = true, kelvin = true, color = true)
@@ -455,79 +446,98 @@ fun PresetEditorPanel(vm: MainViewModel, w: Widget, itemId: String?) {
             onTry = if (target != null) { preset -> env.act(w.id, target, SourceAction.SetPreset(preset)) } else null,
             onDelete = if (existing != null) {
                 {
-                    vm.updateWidget(w.copy(visual = panel.copy(items = panel.items.filterNot { it.id == existing.id })))
+                    vm.updateWidget(w.copy(visual = stack.copy(items = stack.items.removeStackItem(existing.id))))
                     vm.panel = null
                 }
             } else null,
             onCancel = { vm.panel = null },
             onSave = { saved ->
                 val next = if (existing != null) {
-                    panel.items.map { if (it.id == existing.id) saved else it }
+                    stack.items.updateStackItem(existing.id) { saved }
                 } else {
-                    panel.items + saved
+                    stack.items.addStackItem(saved, groupId)
                 }
-                vm.updateWidget(w.copy(visual = panel.copy(items = next)))
+                vm.updateWidget(w.copy(visual = stack.copy(items = next)))
                 vm.panel = null
             },
         )
     }
 }
 
-/** Panel.AddCompositeItem: choose what kind of item to add to a Panel or Meters card. */
+/** Panel.EditStackItem: shared editor for a Slider, Button, or Meter inside a Visual.Stack. */
 @Composable
-fun AddCompositeItemPanel(vm: MainViewModel, w: Widget) {
-    val isPanel = w.visual is Visual.Panel
-    val isMeters = w.visual is Visual.Meters
-    Column(Modifier.width(460.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Add item", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, bottom = 10.dp))
-        if (isPanel) {
-            val panel = w.visual as Visual.Panel
-            if (panel.main != null) {
-                MenuItem(Res.drawable.ic_g_lightbulb, "Preset (brightness / color / level)") {
-                    vm.panel = Panel.EditPreset(w.id, itemId = null)
-                }
-            }
-            if (vm.web.ha.status.configured) {
-                MenuItem(Res.drawable.ic_home, "Home Assistant entity or scene") {
-                    vm.panel = Panel.PickEntity(w.id, addToComposite = true)
-                }
-            }
-            val pc = vm.link.pcs.firstOrNull()
-            if (pc != null) {
-                MenuItem(Res.drawable.ic_volume_off, "${pc.pc.name}: Mute speaker") {
-                    val slot = Item.Slot("pc:${System.nanoTime()}", Source.Desktop(pc.pc.id, DesktopControl.VOLUME), SlotOp.TOGGLE, "Mute")
-                    vm.updateWidget(w.copy(visual = panel.copy(items = panel.items + slot)))
-                    vm.panel = null
-                }
-                MenuItem(Res.drawable.ic_g_mic_off, "${pc.pc.name}: Mute mic") {
-                    val slot = Item.Slot("pc:${System.nanoTime()}", Source.Desktop(pc.pc.id, DesktopControl.MIC), SlotOp.TOGGLE, "Mic")
-                    vm.updateWidget(w.copy(visual = panel.copy(items = panel.items + slot)))
-                    vm.panel = null
-                }
-            }
-            MenuItem(Res.drawable.ic_do_not_disturb_on, "This deck: Do not disturb") {
-                val slot = Item.Slot("deck:${System.nanoTime()}", Source.Deck(DeckControl.DND), SlotOp.TOGGLE, "DND")
-                vm.updateWidget(w.copy(visual = panel.copy(items = panel.items + slot)))
+fun StackItemEditorPanel(vm: MainViewModel, w: Widget, itemId: String) {
+    val stack = w.visual as? Visual.Stack ?: return
+    val item = stack.items.findStackItem(itemId) ?: return
+    Column(Modifier.width(480.dp).heightIn(max = 540.dp)) {
+        Text(
+            when (item) {
+                is StackItem.Slider -> "Edit slider"
+                is StackItem.Button -> "Edit button"
+                is StackItem.Meter -> "Edit meter"
+                else -> "Edit item"
+            },
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        StackItemEditorContent(
+            item = item,
+            onSave = { updated ->
+                vm.updateWidget(w.copy(visual = stack.copy(items = stack.items.updateStackItem(itemId) { updated })))
                 vm.panel = null
-            }
-        }
-        if (isMeters) {
-            val m = w.visual as Visual.Meters
-            if (vm.link.pcs.any { it.ai.accounts.isNotEmpty() }) {
-                MenuItem(Res.drawable.ic_g_auto_awesome, "AI usage limit") {
-                    vm.panel = Panel.PickAiLimit(w.id, addToComposite = true)
-                }
-            }
-            if (vm.web.ha.status.configured) {
-                MenuItem(Res.drawable.ic_home, "Home Assistant sensor") {
-                    vm.panel = Panel.PickEntity(w.id, addToComposite = true)
-                }
-            }
-            MenuItem(Res.drawable.ic_battery_full, "Deck battery") {
-                val slot = Item.Slot("bat:${System.nanoTime()}", Source.Deck(DeckControl.BATTERY), label = "Battery", glyph = "battery_full")
-                vm.updateWidget(w.copy(visual = m.copy(items = m.items + slot)))
+            },
+            onDelete = {
+                vm.updateWidget(w.copy(visual = stack.copy(items = stack.items.removeStackItem(itemId))))
                 vm.panel = null
-            }
+            },
+            onCancel = { vm.panel = null },
+        )
+    }
+}
+
+/** Panel.AddCompositeItem: polished shared Source Picker for Visual.Stack (and 1-level Groups). */
+@Composable
+fun AddCompositeItemPanel(vm: MainViewModel, w: Widget, groupId: String? = null) {
+    val stack = w.visual as? Visual.Stack ?: return
+    val ha = vm.web.ha
+    val instances = ha.status.allInstances
+    LaunchedEffect(instances) {
+        instances.filter { it.connected }.forEach { inst ->
+            if (ha.catalogFor(inst.id).isEmpty()) ha.entities(inst.id)
         }
     }
+    val data = SourcePickerData(
+        desktops = vm.link.pcs.map { conn ->
+            PickerDesktop(
+                id = conn.pc.id,
+                name = conn.pc.name,
+                commands = conn.commands,
+                obs = conn.obs,
+                ai = conn.ai,
+            )
+        },
+        haInstances = instances.map { inst ->
+            PickerHaInstance(
+                id = inst.id,
+                name = inst.displayName,
+                entities = ha.catalogFor(inst.id),
+            )
+        },
+        defaultPresetTarget = stack.primaryTarget,
+        allowGroup = groupId == null,
+        initialSource = stack.primaryTarget,
+    )
+    SourcePickerContent(
+        data = data,
+        title = if (groupId != null) "Add to group" else "Add to stack",
+        onPick = { item ->
+            vm.updateWidget(w.copy(visual = stack.copy(items = stack.items.addStackItem(item, groupId))))
+            vm.panel = null
+        },
+        onNewPreset = if (stack.primaryTarget != null) {
+            { vm.panel = Panel.EditPreset(w.id, itemId = null, groupId = groupId) }
+        } else null,
+        onClose = { vm.panel = null },
+        modifier = Modifier.width(560.dp).heightIn(max = 560.dp),
+    )
 }

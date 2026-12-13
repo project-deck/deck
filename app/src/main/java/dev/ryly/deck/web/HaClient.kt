@@ -310,7 +310,7 @@ class HaClient(
         for (w in widgets) {
             val isGraph = when (val v = w.visual) {
                 is Visual.Meter -> v.style == ProgressLook.GRAPH
-                is Visual.Meters -> v.style == MetersStyle.GRAPH
+                is Visual.Stack -> v.isPureMeters && v.metersStyle == MetersStyle.GRAPH
                 else -> false
             }
             for (s in w.sources()) {
@@ -406,7 +406,7 @@ class HaClient(
         return true
     }
 
-    private fun preset(widgetId: Long, source: Source.Ha, p: dev.ryly.deck.data.Item.Preset): Boolean {
+    private fun preset(widgetId: Long, source: Source.Ha, p: dev.ryly.deck.data.StackItem.Preset): Boolean {
         val inst = instanceFor(source) ?: return false
         val key = source.stateKey()
         val entity = source.entity.takeIf { it.isNotBlank() } ?: return false

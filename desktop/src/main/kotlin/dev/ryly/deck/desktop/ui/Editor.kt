@@ -279,7 +279,7 @@ fun EditorScreen(hub: Hub, deck: DeckConn, st: EditorState) {
         val pendingHa = st.awaitHa ?: return@LaunchedEffect
         if (before == null) return@LaunchedEffect
         layout.widgets.firstOrNull { w ->
-            w.id !in before && (w.visual.primarySource is Source.Ha || w.visual is Visual.Panel || w.visual is Visual.Meters)
+            w.id !in before && (w.visual.primarySource is Source.Ha || w.visual is Visual.Stack)
         }?.let {
             st.awaitHa = null
             st.selected = it.id

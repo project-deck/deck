@@ -191,12 +191,14 @@ internal fun MeterWidget(
     enabled: Boolean,
     edit: () -> Unit,
 ) {
-    // Web endpoints that return ViewState.series render cleanly through MetersWidget.
+    // Web endpoints that return ViewState.series render cleanly through StackMetersView.
     if (live.series.isNotEmpty()) {
-        MetersWidget(
+        StackMetersView(
             env = env,
             w = w,
-            meters = Visual.Meters(style = if (meter.effectiveStyle(live.progressLook) == ProgressLook.GRAPH) dev.ryly.deck.data.MetersStyle.GRAPH else dev.ryly.deck.data.MetersStyle.BARS, showPace = meter.showPace),
+            items = emptyList(),
+            style = if (meter.effectiveStyle(live.progressLook) == ProgressLook.GRAPH) dev.ryly.deck.data.MetersStyle.GRAPH else dev.ryly.deck.data.MetersStyle.BARS,
+            showPace = meter.showPace,
             colors = colors,
             effectiveTone = effectiveTone,
             enabled = enabled,
@@ -323,14 +325,21 @@ internal fun MeterWidget(
                 contentAlignment = Alignment.Center,
             ) {
                 val compact = maxWidth < 170.dp
-                val pad = if (compact) 14.dp else 18.dp
+                val short = maxHeight < 115.dp
+                val ultraShort = maxHeight < 78.dp
+                val hPad = if (compact) 14.dp else 18.dp
+                val vPad = if (short) 9.dp else hPad
+                val inlineCaption = ultraShort && !compact && caption != null
                 val d = LocalDensity.current
                 val valSize = with(d) {
-                    min(maxHeight.toPx() * (if (compact) 0.22f else 0.26f), maxWidth.toPx() * (if (compact) 0.22f else 0.15f)).coerceIn(14.dp.toPx(), 34.dp.toPx()).toSp()
+                    val hMul = if (short) 0.21f else if (compact) 0.22f else 0.26f
+                    val wMul = if (compact) 0.20f else 0.15f
+                    val maxPx = if (short) 20.dp.toPx() else 34.dp.toPx()
+                    min(maxHeight.toPx() * hMul, maxWidth.toPx() * wMul).coerceIn(13.dp.toPx(), maxPx).toSp()
                 }
-                val iconSize = (min(maxWidth.value, maxHeight.value) * 0.18f).dp.coerceIn(18.dp, 28.dp)
-                val barH = (maxHeight * 0.12f).coerceIn(10.dp, 16.dp)
-                Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.Center) {
+                val iconSize = (min(maxWidth.value, maxHeight.value) * (if (short) 0.20f else 0.18f)).dp.coerceIn(16.dp, if (short) 22.dp else 28.dp)
+                val barH = if (short) 8.dp else (maxHeight * 0.12f).coerceIn(10.dp, 16.dp)
+                Column(Modifier.fillMaxSize().padding(horizontal = hPad, vertical = vPad), verticalArrangement = Arrangement.Center) {
                     if (compact) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             if (w.look.showIcon) {
@@ -341,8 +350,8 @@ internal fun MeterWidget(
                         }
                         if (label != null) {
                             Text(
-                                label, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.8f),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                                label, style = if (short) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.8f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp),
                             )
                         }
                     } else {
@@ -353,17 +362,25 @@ internal fun MeterWidget(
                             }
                             if (label != null) {
                                 Text(
-                                    label, style = MaterialTheme.typography.titleMedium, color = fg,
+                                    label, style = if (short) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium, color = fg,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                                 )
                                 Spacer(Modifier.width(8.dp))
                             } else {
                                 Spacer(Modifier.weight(1f))
                             }
+                            if (inlineCaption) {
+                                captionIcon?.let { Ico(it, tint = fg.copy(alpha = 0.7f), size = 12.dp) }
+                                Text(
+                                    caption, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.7f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = if (captionIcon != null) 3.dp else 0.dp, end = 8.dp),
+                                )
+                            }
                             ValueText(valSize, fg)
                         }
                     }
-                    Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
+                    Spacer(Modifier.height(if (short) 5.dp else if (compact) 8.dp else 10.dp))
                     Canvas(Modifier.fillMaxWidth().height(barH)) {
                         val r = CornerRadius(size.height / 2f)
                         drawRoundRect(trackBg, Offset.Zero, size, r)
@@ -375,11 +392,11 @@ internal fun MeterWidget(
                             drawLine(mc, Offset(mx, 0f), Offset(mx, size.height), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
                         }
                     }
-                    if (caption != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                            captionIcon?.let { Ico(it, tint = fg.copy(alpha = 0.7f), size = 14.dp) }
+                    if (caption != null && !inlineCaption) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (short) 4.dp else 6.dp)) {
+                            captionIcon?.let { Ico(it, tint = fg.copy(alpha = 0.7f), size = if (short) 12.dp else 14.dp) }
                             Text(
-                                caption, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.7f),
+                                caption, style = if (short) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.7f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (captionIcon != null) 4.dp else 0.dp),
                             )
                         }

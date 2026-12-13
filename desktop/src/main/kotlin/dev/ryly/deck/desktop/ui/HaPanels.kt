@@ -38,21 +38,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.ryly.deck.data.DeckControl
 import dev.ryly.deck.data.DeckLayout
-import dev.ryly.deck.data.DesktopControl
-import dev.ryly.deck.data.Item
 import dev.ryly.deck.data.LiveState
-import dev.ryly.deck.data.ObsControl
-import dev.ryly.deck.data.SlotOp
 import dev.ryly.deck.data.Source
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
 import dev.ryly.deck.data.minH
 import dev.ryly.deck.data.minW
 import dev.ryly.deck.data.primarySource
 import dev.ryly.deck.data.stateKey
-import dev.ryly.deck.data.toLiveState
 import dev.ryly.deck.data.withPrimarySource
 import dev.ryly.deck.desktop.link.DeckConn
 import dev.ryly.deck.desktop.link.Hub
@@ -61,14 +56,18 @@ import dev.ryly.deck.res.*
 import dev.ryly.deck.ui.common.Field
 import dev.ryly.deck.ui.common.GLYPHS
 import dev.ryly.deck.ui.common.Ico
+import dev.ryly.deck.ui.common.PickerDesktop
+import dev.ryly.deck.ui.common.PickerHaInstance
 import dev.ryly.deck.ui.common.PresetEditorContent
-import dev.ryly.deck.ui.common.aiProviderIcon
+import dev.ryly.deck.ui.common.SourcePickerContent
+import dev.ryly.deck.ui.common.SourcePickerData
+import dev.ryly.deck.ui.common.StackItemEditorContent
 import dev.ryly.deck.web.HaEntity
 import dev.ryly.deck.web.bestVisualForHa
+import dev.ryly.deck.web.buildLightCardStack
 import dev.ryly.deck.web.haAuthorizeUrl
 import dev.ryly.deck.web.haBaseUrl
 import dev.ryly.deck.web.haIcon
-import dev.ryly.deck.web.suggestItems
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -342,7 +341,7 @@ fun HaFields(
         Field("Entity") {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainerHigh)
-                    .clickable { picking = PendingHaPick(domainFilter = if (w.visual is Visual.Panel && entity == null) "light" else null) }
+                    .clickable { picking = PendingHaPick() }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -389,10 +388,8 @@ fun HaFields(
                     val nh = w.h.coerceIn(best.minH, layout.maxH(best))
                     w.copy(visual = best, w = nw, h = nh)
                 }
-                w.visual is Visual.Panel -> {
-                    val p = w.visual as Visual.Panel
-                    val items = if (p.items.isEmpty()) suggestItems(updatedSrc, emptyList(), catalog, null) else p.items
-                    w.copy(visual = p.copy(main = updatedSrc, items = items))
+                w.visual is Visual.Stack -> {
+                    w.copy(visual = buildLightCardStack(updatedSrc, catalog, null), look = w.look.copy(showLabel = false))
                 }
                 else -> w.copy(visual = w.visual.withPrimarySource(updatedSrc))
             }
@@ -553,11 +550,11 @@ fun HaEntityPickerDialog(
 /** Shared Preset editor dialog for Desktop, backed by shared/ui [PresetEditorContent]. */
 @Composable
 fun PresetEditorDialog(
-    initial: Item.Preset,
+    initial: StackItem.Preset,
     target: Source?,
     currentLive: LiveState?,
     onDismiss: () -> Unit,
-    onSave: (Item.Preset) -> Unit,
+    onSave: (StackItem.Preset) -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
     val caps = target?.let { dev.ryly.deck.data.Caps(
@@ -584,170 +581,102 @@ fun PresetEditorDialog(
     )
 }
 
-/** Centered dialog to add an item to a Panel or Meters composite widget on Desktop. */
+/** Shared item editor dialog for a Slider, Button, or Meter inside a Visual.Stack on Desktop. */
+@Composable
+fun StackItemEditorDialog(
+    item: StackItem,
+    onDismiss: () -> Unit,
+    onSave: (StackItem) -> Unit,
+    onDelete: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                when (item) {
+                    is StackItem.Slider -> "Edit slider"
+                    is StackItem.Button -> "Edit button"
+                    is StackItem.Meter -> "Edit meter"
+                    else -> "Edit item"
+                },
+            )
+        },
+        text = {
+            Box(Modifier.width(420.dp)) {
+                StackItemEditorContent(
+                    item = item,
+                    onSave = onSave,
+                    onDelete = onDelete,
+                    onCancel = onDismiss,
+                )
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+/** Centered dialog backed by the shared [SourcePickerContent] for adding items to a Visual.Stack on Desktop. */
 @Composable
 fun AddCompositeItemDialog(
     hub: Hub,
     deck: DeckConn,
     w: Widget,
+    groupId: String? = null,
     onDismiss: () -> Unit,
-    onAddItem: (Item) -> Unit,
+    onAddItem: (StackItem) -> Unit,
+    onNewPreset: (() -> Unit)? = null,
 ) {
-    val c = MaterialTheme.colorScheme
-    val isMeters = w.visual is Visual.Meters
-    var sub by remember { mutableStateOf<String?>(null) }
-
-    when (sub) {
-        "ha" -> {
-            HaEntityPickerDialog(
-                hub = hub,
-                deck = deck,
-                requiredView = if (isMeters) "meter" else null,
-                onDismiss = { sub = null },
-            ) { instanceId, e ->
-                val src = Source.Ha(instance = instanceId, entity = e.id)
-                onAddItem(Item.Slot("slot:${System.nanoTime()}", src, SlotOp.DEFAULT, e.name.take(18), haIcon(e.id)))
-                onDismiss()
-            }
-            return
-        }
-        "ai" -> {
-            val ai = hub.ai.state.value
-            val providers = ai.accounts.groupingBy { it.provider }.eachCount()
-            val all = ai.accounts.flatMap { a ->
-                val multi = (providers[a.provider] ?: 0) > 1
-                a.windows.map { win -> Triple(a, win, multi) }
-            }
-            AlertDialog(
-                onDismissRequest = { sub = null },
-                title = { Text("Add AI limit") },
-                text = {
-                    LazyColumn(Modifier.width(440.dp).height(360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(all, key = { (a, win, _) -> "${a.provider}:${a.email}:${win.id}" }) { (a, win, multi) ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
-                                    .clickable {
-                                        val src = Source.Ai(hub.config.pcId, a.provider, win.id, if (multi) a.email else null, fallbackTitle = win.title)
-                                        onAddItem(Item.Slot("ai:${System.nanoTime()}", src, SlotOp.DEFAULT, win.title.take(18), a.provider))
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Ico(aiProviderIcon(a.provider), tint = c.onSurfaceVariant)
-                                Spacer(Modifier.width(12.dp))
-                                Text(win.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton({ sub = null }) { Text("Back") } },
-            )
-            return
-        }
-        "obs" -> {
-            val obs = hub.obs.state.value
-            AlertDialog(
-                onDismissRequest = { sub = null },
-                title = { Text("Add OBS scene") },
-                text = {
-                    LazyColumn(Modifier.width(440.dp).height(340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(obs.scenes, key = { it.name }) { s ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
-                                    .clickable {
-                                        val src = Source.Obs(hub.config.pcId, ObsControl.SCENE, scene = s.name)
-                                        onAddItem(Item.Slot("obs:${System.nanoTime()}", src, SlotOp.DEFAULT, s.name.take(18), "slideshow"))
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Ico(Res.drawable.ic_g_slideshow, tint = c.onSurfaceVariant)
-                                Spacer(Modifier.width(12.dp))
-                                Text(s.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton({ sub = null }) { Text("Back") } },
-            )
-            return
+    val stack = w.visual as? Visual.Stack ?: return
+    val instances = deck.ha.allInstances
+    LaunchedEffect(instances) {
+        instances.filter { it.connected }.forEach { inst ->
+            val cat = deck.haEntitiesFor(inst.id)
+            if (cat.entities.isEmpty()) hub.send(deck, PcMsg.HaListEntities(inst.id))
         }
     }
-
+    val data = SourcePickerData(
+        desktops = listOf(
+            PickerDesktop(
+                id = hub.config.pcId,
+                name = hub.config.name,
+                commands = hub.config.commands,
+                obs = hub.obs.state.value,
+                ai = hub.ai.state.value,
+            ),
+        ),
+        haInstances = instances.map { inst ->
+            PickerHaInstance(
+                id = inst.id,
+                name = inst.displayName,
+                entities = deck.haEntitiesFor(inst.id).entities,
+            )
+        },
+        defaultPresetTarget = stack.primaryTarget,
+        allowGroup = groupId == null,
+        initialSource = stack.primaryTarget,
+    )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isMeters) "Add meter" else "Add item") },
+        title = null,
         text = {
-            Column(Modifier.width(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!isMeters) {
-                    val panel = w.visual as? Visual.Panel
-                    if (panel?.main != null) {
-                        val isLight = panel.main is Source.Ha && (panel.main as Source.Ha).entity.startsWith("light.")
-                        AddItemOption(Res.drawable.ic_g_lightbulb, "Preset", if (isLight) "Brightness, warmth, or color" else "Jump to a target level") {
-                            onAddItem(
-                                Item.Preset(
-                                    id = "p:${System.nanoTime()}",
-                                    label = if (isLight) "Warm" else "50%",
-                                    level = if (isLight) 0.8f else 0.5f,
-                                    kelvin = if (isLight) 2700 else null,
-                                ),
-                            )
+            Box(Modifier.width(500.dp)) {
+                SourcePickerContent(
+                    data = data,
+                    title = if (groupId != null) "Add to group" else "Add to stack",
+                    onPick = { item ->
+                        onAddItem(item)
+                        onDismiss()
+                    },
+                    onNewPreset = onNewPreset?.let { fn ->
+                        {
                             onDismiss()
+                            fn()
                         }
-                    }
-                    if (deck.ha.configured) {
-                        AddItemOption(Res.drawable.ic_home, "Home Assistant", "Entity, toggle, scene, or script") { sub = "ha" }
-                    }
-                    if (hub.obs.state.value.scenes.isNotEmpty()) {
-                        AddItemOption(Res.drawable.ic_g_slideshow, "OBS scene", "Switch to an OBS scene") { sub = "obs" }
-                    }
-                    AddItemOption(Res.drawable.ic_volume_off, "Mute desktop", "Toggle this desktop's mute") {
-                        onAddItem(Item.Slot("pc:${System.nanoTime()}", Source.Desktop(hub.config.pcId, DesktopControl.VOLUME), SlotOp.TOGGLE, "Mute", "volume_off"))
-                        onDismiss()
-                    }
-                    AddItemOption(Res.drawable.ic_g_mic_off, "Mute mic", "Toggle this desktop's microphone") {
-                        onAddItem(Item.Slot("mic:${System.nanoTime()}", Source.Desktop(hub.config.pcId, DesktopControl.MIC), SlotOp.TOGGLE, "Mic", "mic_off"))
-                        onDismiss()
-                    }
-                } else {
-                    if (hub.ai.state.value.accounts.any { it.windows.isNotEmpty() }) {
-                        AddItemOption(Res.drawable.ic_g_auto_awesome, "AI limit", "Claude, Codex, or Gemini window") { sub = "ai" }
-                    }
-                    if (deck.ha.configured) {
-                        AddItemOption(Res.drawable.ic_home, "Home Assistant sensor", "Numeric entity or meter") { sub = "ha" }
-                    }
-                    AddItemOption(Res.drawable.ic_battery_full, "Deck battery", "Battery percentage") {
-                        onAddItem(Item.Slot("bat:${System.nanoTime()}", Source.Deck(DeckControl.BATTERY), SlotOp.DEFAULT, "Battery", "battery_full"))
-                        onDismiss()
-                    }
-                }
+                    },
+                    onClose = onDismiss,
+                )
             }
         },
-        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+        confirmButton = {},
     )
-}
-
-@Composable
-private fun AddItemOption(
-    icon: org.jetbrains.compose.resources.DrawableResource,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    val c = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.surfaceContainerHigh)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Ico(icon, tint = c.primary, size = 22.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Ico(Res.drawable.ic_chevron_right, tint = c.onSurfaceVariant, size = 18.dp)
-    }
 }

@@ -251,8 +251,8 @@ data class AccentColors(val container: Color, val onContainer: Color, val fill: 
  * Chunky expressive slider (Android 16 QS style). Drag is relative, a tap jumps.
  * Focusable for the gamepad: the d-pad along its axis nudges the value.
  *
- * The value shows big in the middle while touched and for a moment after, or always with
- * [alwaysShowValue]. It's a percentage unless [absolute] maps the value to a raw number.
+ * The value shows big in the middle when [showValue] is on (or while touched when
+ * [showValueOnTouch] is on). It's a percentage unless [absolute] maps the value to a raw number.
  */
 @Composable
 fun BigSlider(
@@ -265,7 +265,8 @@ fun BigSlider(
     enabled: Boolean = true,
     corner: Dp = 28.dp,
     showIcon: Boolean = true,
-    alwaysShowValue: Boolean = false,
+    showValue: Boolean = false,
+    showValueOnTouch: Boolean = false,
     absolute: ((Float) -> Int)? = null,
     format: ((Float) -> String)? = null,
     track: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -287,7 +288,8 @@ fun BigSlider(
     var touching by remember { mutableStateOf(false) }
     var poke by remember { mutableIntStateOf(0) }
     var lingering by remember { mutableStateOf(false) }
-    LaunchedEffect(poke, touching) {
+    LaunchedEffect(poke, touching, showValueOnTouch) {
+        if (!showValueOnTouch) { lingering = false; return@LaunchedEffect }
         if (touching) { lingering = true; return@LaunchedEffect }
         if (poke == 0) return@LaunchedEffect
         lingering = true
@@ -295,7 +297,7 @@ fun BigSlider(
         lingering = false
     }
     val valueAlpha by animateFloatAsState(
-        if (alwaysShowValue || touching || lingering) 1f else 0f,
+        if (showValue || (showValueOnTouch && (touching || lingering))) 1f else 0f,
         MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "value",
     )
@@ -581,7 +583,7 @@ fun TrackSlider(
     vertical: Boolean = true,
     enabled: Boolean = true,
     showIcon: Boolean = true,
-    alwaysShowValue: Boolean = false,
+    showValue: Boolean = false,
     absolute: ((Float) -> Int)? = null,
     format: ((Float) -> String)? = null,
     commitOnRelease: Boolean = false,
@@ -599,20 +601,6 @@ fun TrackSlider(
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf<Float?>(null) }
     var touching by remember { mutableStateOf(false) }
-    var poke by remember { mutableIntStateOf(0) }
-    var lingering by remember { mutableStateOf(false) }
-    LaunchedEffect(poke, touching) {
-        if (touching) { lingering = true; return@LaunchedEffect }
-        if (poke == 0) return@LaunchedEffect
-        lingering = true
-        delay(VALUE_LINGER_MS)
-        lingering = false
-    }
-    val valueAlpha by animateFloatAsState(
-        if (alwaysShowValue || touching || lingering) 1f else 0f,
-        MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "trackVal",
-    )
     // M3E split thumb: 5 dp at rest, narrowing to 3 dp on press.
     val thumbThick by animateFloatAsState(
         if (touching) 3f else 5f,
@@ -686,7 +674,6 @@ fun TrackSlider(
                 dragValue = null
                 dragging = false
                 touching = false
-                poke++
             }
         }
     }
@@ -702,7 +689,6 @@ fun TrackSlider(
                 else -> return@onKeyEvent false
             }
             onChange((current + step).coerceIn(0f, 1f))
-            poke++
             true
         }
 
@@ -713,7 +699,7 @@ fun TrackSlider(
             val compact = h < 92.dp
             val pillSize = (h * 0.50f).coerceIn(36.dp, 48.dp)
             val touchSize = if (compact) pillSize else maxOf(pillSize, 48.dp)
-            val hasHeaderRow = showValueSlot && (label != null || alwaysShowValue)
+            val hasHeaderRow = showValueSlot && (label != null || showValue)
             Box(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp)) {
                 androidx.compose.foundation.layout.Column(
                     Modifier.fillMaxWidth().fillMaxHeight(),
@@ -736,15 +722,16 @@ fun TrackSlider(
                             } else {
                                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                             }
-                            // Always composed so fading the value in/out never shifts the header or track.
-                            androidx.compose.material3.Text(
-                                displayVal,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                                color = c.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.graphicsLayer { alpha = valueAlpha }.padding(start = 8.dp),
-                            )
+                            if (showValue) {
+                                androidx.compose.material3.Text(
+                                    displayVal,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                                    color = c.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
                         }
                     }
                     androidx.compose.foundation.layout.Row(
@@ -780,55 +767,35 @@ fun TrackSlider(
                         }
                     }
                 }
-                // When no permanent header row is shown, float value at top-end without resizing or shifting the track.
-                if (showValueSlot && !hasHeaderRow && !compact) {
-                    androidx.compose.material3.Text(
-                        displayVal,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                        color = c.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = valueAlpha }.padding(end = 6.dp),
-                    )
-                }
             }
         } else {
-            // Vertical frameless track slider: fixed top slot (so value fade never resizes the track), track in middle, icon pill at bottom.
+            // Vertical frameless track slider: optional top header (value / label), track fills remaining space, icon pill at bottom.
             val tight = h < 165.dp
             val pillSize = if (tight) (w * 0.38f).coerceIn(32.dp, 40.dp) else (w * 0.42f).coerceIn(36.dp, 48.dp)
             val touchSize = if (tight) pillSize else maxOf(pillSize, 48.dp)
             val valStyle = (if (tight) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium)
                 .copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+            val hasLabel = label != null && !tight
+            val hasTopSlot = showValueSlot && (showValue || hasLabel)
             androidx.compose.foundation.layout.Column(
                 Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 6.dp, vertical = if (tight) 6.dp else 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (showValueSlot) {
+                if (hasTopSlot) {
                     androidx.compose.foundation.layout.Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(bottom = if (tight) 4.dp else 8.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (!alwaysShowValue && label != null && !tight) {
-                                androidx.compose.material3.Text(
-                                    label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = c.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.graphicsLayer { alpha = 1f - valueAlpha },
-                                )
-                            }
+                        if (showValue) {
                             androidx.compose.material3.Text(
                                 displayVal,
                                 style = valStyle,
                                 color = c.onSurface,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.graphicsLayer { alpha = valueAlpha },
                             )
                         }
-                        if (alwaysShowValue && label != null && !tight) {
+                        if (hasLabel) {
                             androidx.compose.material3.Text(
                                 label,
                                 style = MaterialTheme.typography.labelMedium,

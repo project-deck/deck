@@ -52,7 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ryly.deck.MainViewModel
 import dev.ryly.deck.data.AppEntry
-import dev.ryly.deck.data.Item
+import dev.ryly.deck.data.StackItem
 import dev.ryly.deck.data.Source
 import dev.ryly.deck.data.Visual
 import dev.ryly.deck.data.Widget
@@ -342,8 +342,8 @@ fun AiLimitPickerPanel(vm: MainViewModel, w: Widget, addToComposite: Boolean = f
     }
     val curAi = w.visual.primarySource as? Source.Ai
     fun isSelected(o: AiLimitOption): Boolean {
-        if (addToComposite && w.visual is Visual.Meters) {
-            return (w.visual as Visual.Meters).items.any {
+        if (addToComposite && w.visual is Visual.Stack) {
+            return (w.visual as Visual.Stack).leafItems.filterIsInstance<StackItem.Meter>().any {
                 val s = it.source as? Source.Ai
                 s != null && s.provider == o.account.provider && s.window == o.window.id && (s.account == null || s.account == o.account.email)
             }
@@ -358,15 +358,15 @@ fun AiLimitPickerPanel(vm: MainViewModel, w: Widget, addToComposite: Boolean = f
             account = if (o.multi) o.account.email else null,
             fallbackTitle = o.window.title,
         )
-        if (addToComposite && w.visual is Visual.Meters) {
-            val m = w.visual as Visual.Meters
-            val slot = Item.Slot(
+        if (addToComposite && w.visual is Visual.Stack) {
+            val st = w.visual as Visual.Stack
+            val meter = StackItem.Meter(
                 id = "ai:${System.nanoTime()}",
                 source = nextSrc,
                 label = o.window.title,
                 glyph = o.account.provider,
             )
-            vm.updateWidget(w.copy(visual = m.copy(items = m.items + slot)))
+            vm.updateWidget(w.copy(visual = st.copy(items = st.items + meter)))
         } else {
             vm.updateWidget(w.copy(visual = w.visual.withPrimarySource(nextSrc)))
         }
