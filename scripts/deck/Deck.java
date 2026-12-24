@@ -8,11 +8,15 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -84,6 +88,8 @@ public class Deck {
             (kona, blazer), the start of either (b), or the adb serial. ./deck devices shows them.
             DECK_DEVICE sets the device the same way, for one terminal.
             tv goes onto Google TV devices only: the one connected, unless --onto names one.
+            On Linux, the Android apps build in RAM (/tmp) while there's plenty, to spare the SSD, so a
+            restart clears those builds. DECK_BUILD=disk builds them in build/ instead.
             On Windows, use deck.cmd instead of ./deck.""";
 
     static final String OS = System.getProperty("os.name").toLowerCase(Locale.ROOT);
@@ -264,14 +270,22 @@ public class Deck {
         if (!doing.isEmpty()) {
             step(verbs(doing.toArray(String[]::new)) + " " + what + (devices.isEmpty() ? "" : " onto " + names(devices)));
         }
-        if (o.build) gradle(app.module + ":assemble" + capitalize(o.type));
-        Path apk = root.resolve(app.dir).resolve("build/outputs/apk").resolve(o.type).resolve(app.dir + "-" + o.type + ".apk");
-        if (!dryRun && !Files.isRegularFile(apk)) {
-            throw new Fail(o.build ? "the build made no " + root.relativize(apk)
-                    : "there's no " + o.type + " build yet; run without --no-build");
+        if (o.build) {
+            startRamBuilds();
+            gradle(app.module + ":assemble" + capitalize(o.type));
         }
+        Path ram = ramBuilds();
+        Path onDisk = root.resolve(app.dir).resolve("build/outputs/apk").resolve(o.type);
+        Path apk = (ram != null ? ram.resolve(app.dir).resolve("outputs/apk").resolve(o.type) : onDisk)
+                .resolve(app.dir + "-" + o.type + ".apk");
+        if (!dryRun && !Files.isRegularFile(apk)) {
+            throw new Fail(o.build ? "the build made no " + shown(apk)
+                    : "there's no " + o.type + " build; run without --no-build");
+        }
+        // Once a restart clears the RAM, --no-build must not find an older build here.
+        if (o.build && ram != null && !dryRun) deleteTree(onDisk);
         if (devices.isEmpty()) {
-            step(verbs("built") + " " + paint(DIM, root.relativize(apk).toString()));
+            step(verbs("built") + " " + paint(DIM, shown(apk)));
             return;
         }
 
@@ -1118,11 +1132,69 @@ public class Deck {
 
     static String adbOutput(Device d, String... args) throws Exception { return capture(adbArgs(d, args)); }
 
+    // ---- Android builds in RAM ----
+
+    static final Path RAM_BUILDS = Path.of("/tmp/deck-builds-" + System.getProperty("user.name")); // one folder per checkout
+    static final int RAM_TO_START = 16, RAM_TO_CONTINUE = 6; // GB available: Gradle needs about 8 of it
+
+    static Path ramFolder() {
+        return RAM_BUILDS.resolve(root.getFileName() + "-" + Integer.toHexString(root.toString().hashCode()));
+    }
+
+    // This checkout's builds in RAM, or null if they're in the usual build/ folders.
+    static Path ramBuilds() throws IOException {
+        return Files.isRegularFile(ramFolder().resolve("checkout")) && isOurs(RAM_BUILDS) ? ramFolder() : null;
+    }
+
+    // Anyone can make a folder in /tmp.
+    static boolean isOurs(Path dir) throws IOException {
+        return Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                && Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS).getName().equals(System.getProperty("user.name"));
+    }
+
+    // Before a build: makes this checkout's folder in RAM if there's room, else removes it.
+    // Also removes the builds of deleted checkouts.
+    static void startRamBuilds() throws IOException {
+        if (dryRun || WINDOWS || MAC) return;
+        if ("disk".equals(System.getenv("DECK_BUILD"))) { deleteTree(ramFolder()); return; }
+        Path tmp = RAM_BUILDS.getParent();
+        if (!Files.getFileStore(tmp).type().equals("tmpfs")) return;
+        try {
+            Files.createDirectory(RAM_BUILDS, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        } catch (FileAlreadyExistsException e) {
+            if (!isOurs(RAM_BUILDS)) return;
+        }
+        try (Stream<Path> folders = Files.list(RAM_BUILDS)) {
+            for (Path folder : folders.toList()) {
+                Path checkout = folder.resolve("checkout");
+                if (Files.isRegularFile(checkout) && !Files.exists(Path.of(Files.readString(checkout), "deck"))) deleteTree(folder);
+            }
+        } catch (IOException | UncheckedIOException ignored) {
+            // Another ./deck is removing the same one.
+        }
+        Path mine = ramFolder();
+        long available = Files.getFileStore(tmp).getUsableSpace();
+        for (String line : Files.readAllLines(Path.of("/proc/meminfo"))) {
+            if (line.startsWith("MemAvailable:")) available = Math.min(available, Long.parseLong(line.replaceAll("\\D", "")) << 10);
+        }
+        if (available >> 30 < (Files.exists(mine) ? RAM_TO_CONTINUE : RAM_TO_START)) {
+            step("RAM is low, so this builds on the disk");
+            deleteTree(mine);
+            return;
+        }
+        Files.createDirectories(mine);
+        Files.writeString(mine.resolve("checkout"), root.toString());
+    }
+
+    // A path to show: relative to the checkout if it's in it.
+    static String shown(Path p) { return (p.startsWith(root) ? root.relativize(p) : p).toString(); }
+
     static void gradle(String... tasks) throws Exception {
         List<String> cmd = new ArrayList<>(WINDOWS
                 ? List.of("cmd.exe", "/c", root.resolve("gradlew.bat").toString())
                 : List.of(root.resolve("gradlew").toString()));
         cmd.addAll(List.of(tasks));
+        if (ramBuilds() != null) cmd.add("-Pdeck.buildRoot=" + ramBuilds());
         exec(cmd);
     }
 

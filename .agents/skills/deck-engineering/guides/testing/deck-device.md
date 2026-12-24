@@ -31,6 +31,8 @@ Use `./deck` from the repo root (`deck.cmd` on Windows). `./deck help` lists eve
 ./deck run --dry-run           # show the device and commands, without building or installing
 ```
 
+On Linux, `./deck` builds the Android apps in RAM (`/tmp/deck-builds-<user>/`) to spare the SSD, or in `build/` when RAM is low. `./deck build` prints where the APK is. Plain `./gradlew` and the desktop app still use `build/`.
+
 DeckTV (`./deck run tv`) goes onto the TV, not the deck: [tv-device](tv-device.md).
 
 - Don't test `debug` builds on the device. Compose debug builds are much slower.
